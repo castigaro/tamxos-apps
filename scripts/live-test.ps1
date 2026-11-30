@@ -1,4 +1,4 @@
-﻿# Installs the programs on tamxos-next with a shortcut for tam and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
@@ -160,17 +160,19 @@ $madeShortcut = $false
 $game = "TamX Invaders"
 
 try {
-    # 1: the programs go to /programs/ with tam's shortcut and its picture, unless tam has the shortcut already.
+    # 1: the game is installed as its page says: its folder goes to /programs/, and tam's shortcut with its picture comes along unless tam has it already.
+    $folder = Join-Path $AppsRoot "programs\tamxinvaders"
+    $scpOut = (& scp -O -r -P $Port @common $folder "${target}:/programs/" 2>&1 | Out-String)
+    Check ($LASTEXITCODE -eq 0) "scp copied programs/tamxinvaders to /programs/ on $Container" $scpOut
+    $listing = Remote "ls /programs/tamxinvaders"
+    Check ($listing -match "main\.tmxl" -and $listing -match "icon\.ppm") "/programs/tamxinvaders holds main.tmxl and icon.ppm" $listing
     $had = (Remote "shortcut") -match "(?m)^$([regex]::Escape($game)): "
-    $installArgs = @{ Instance = "next"; User = $User; Port = $Port }
-    if (-not $had) { $installArgs["Shortcut"] = $true }
-    $install = (& (Join-Path $PSScriptRoot "install.ps1") @installArgs 2>&1 | Out-String)
-    Write-Output $install.TrimEnd()
-    Check ($LASTEXITCODE -eq 0) "install.ps1 installed the programs on $Container" ""
     if (-not $had) {
-        $madeShortcut = $true
-        $list = Remote "shortcut"
-        Check ($list -match "(?m)^$([regex]::Escape($game)): start /programs/tamxinvaders") "tam's shortcut $game starts /programs/tamxinvaders" $list
+        $added = Remote "shortcut add `"$game`" start /programs/tamxinvaders"
+        $madeShortcut = $added -match "added $([regex]::Escape($game)): "
+        Check $madeShortcut "tam added the shortcut $game" $added
+        $icon = Remote "shortcut icon `"$game`" /programs/tamxinvaders/icon.ppm"
+        Check ($icon -match "icon /programs/tamxinvaders/icon\.ppm") "tam gave $game its picture" $icon
     }
 
     $probe = Invoke-Qmp @()

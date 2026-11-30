@@ -49,10 +49,11 @@ zeigt:
   einer, die nur behebt. Ein neues Programm oder eine neue Version ändert
   die Tabelle in `README.md` in beiden Sprachen.
 - **Doku:** Jedes Programm hat seine Seite, `docs/<Name>.md` und
-  `docs/de/<Name>.md`: zuerst, wie man es spielt oder benutzt, dann, wie
-  es gebaut ist.
-- **Installieren:** `scripts/install.ps1` kopiert die Quellen ohne die
-  Tests, die Bilder und `app.txt`.
+  `docs/de/<Name>.md`: wie man es installiert, wie man es spielt oder
+  benutzt, dann, wie es gebaut ist.
+- **Installieren** ist Sache des Nutzers, nach der Seite des Programms:
+  das TamXOs, das es braucht, was es sonst braucht und woher das kommt,
+  und die Schritte von Hand. Das Repository hat kein Installationsprogramm.
 
 ## Testen
 
@@ -63,5 +64,5 @@ zeigt:
    seine Log-Zeilen über SSH, sodass eine Änderung an ihnen auch den Test
    ändert. Er läuft allein, nie neben einem Test des TamXOs-Repositorys,
    der den Bildschirm benutzt.
-3. **Auf einem echten PC:** `scripts/install.ps1 -HostName <Adresse>
-   -User <Name>` und einmal spielen.
+3. **Auf einem echten PC:** es installieren, wie seine Seite es sagt, und
+   einmal spielen.

@@ -5,16 +5,32 @@ what the system can do: floating point, raw keys and mouse, the FM
 synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
 
+## Installing
+
+The game needs TamXOs 1.1.0 or later; `version` in a shell names the
+running one. It needs nothing else.
+
+1. Copy the folder `programs/tamxinvaders` of this repository to
+   `/programs/` on the TamXOs, as an admin, since only admins may
+   create entries there:
+
+   ```
+   scp -O -r programs/tamxinvaders <admin>@<address>:/programs/
+   ```
+
+2. It starts with `start /programs/tamxinvaders`. To put it on the
+   desktop with its own picture, press the right button on free space
+   and choose `new shortcut...`, or type in a shell:
+
+   ```
+   shortcut add "TamX Invaders" start /programs/tamxinvaders
+   shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
+   ```
+
+A newer version is installed the same way over the old one; the best
+runs stay in the home.
+
 ## Playing
-
-Installed, it lies in `/programs/tamxinvaders/` and starts with
-`start /programs/tamxinvaders`; a shortcut puts it on the desktop with
-its own picture:
-
-```
-shortcut add "TamX Invaders" start /programs/tamxinvaders
-shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
-```
 
 You fly freely through a space without walls – what leaves it on one
 side comes back on the other – and shoot the rocks that drift through

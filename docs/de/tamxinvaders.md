@@ -6,16 +6,33 @@ FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
 [tamxinvaders.md](../tamxinvaders.md).
 
+## Installieren
+
+Das Spiel braucht TamXOs ab 1.1.0; `version` in einer Shell nennt das
+laufende. Sonst braucht es nichts.
+
+1. Den Ordner `programs/tamxinvaders` dieses Repositorys nach
+   `/programs/` auf dem TamXOs kopieren, als Admin, da nur Admins dort
+   Einträge anlegen dürfen:
+
+   ```
+   scp -O -r programs/tamxinvaders <Admin>@<Adresse>:/programs/
+   ```
+
+2. Es startet mit `start /programs/tamxinvaders`. Um es mit seinem
+   eigenen Bild auf den Desktop zu legen, auf freier Fläche die rechte
+   Maustaste drücken und `new shortcut...` wählen oder in einer Shell
+   eingeben:
+
+   ```
+   shortcut add "TamX Invaders" start /programs/tamxinvaders
+   shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
+   ```
+
+Eine neuere Version wird genauso über die alte installiert; die besten
+Läufe bleiben im Home.
+
 ## Spielen
-
-Installiert liegt es in `/programs/tamxinvaders/` und startet mit
-`start /programs/tamxinvaders`; eine Verknüpfung legt es mit seinem
-eigenen Bild auf den Desktop:
-
-```
-shortcut add "TamX Invaders" start /programs/tamxinvaders
-shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
-```
 
 Sie fliegen frei durch einen Raum ohne Wände – was ihn auf einer Seite
 verlässt, kommt auf der anderen wieder herein – und schießen die

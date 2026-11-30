@@ -23,6 +23,9 @@ apart.
   VS Code extension the language, so each changes with the system.
 - **A version per program** in its `app.txt`, with `needs`, the oldest
   TamXOs it runs on; a program does not change TamXOs' version.
+- **Installed by hand:** each program's page says what it needs and how
+  to install it; the user takes care of the rest. The repository ships
+  no installer, and TamXOs knows nothing of the programs here.
 - **Built against a checkout:** the scripts take `tamxlc` and `lib/`
   from a TamXOs checkout named in `scripts/site.env` and the Docker
   host from that checkout's settings.

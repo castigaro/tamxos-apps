@@ -14,15 +14,8 @@ in its own repository. German: [docs/de/README.md](docs/de/README.md).
 
 ## Installing
 
-On a running TamXOs, by hand: copy a program's folder to
-`/programs/<name>/` (`scp -O -r programs/tamxinvaders <user>@<address>:/programs/`),
-then put it on the desktop with the right button on free space,
-`new shortcut...`, or in a shell:
-
-```
-shortcut add "TamX Invaders" start /programs/tamxinvaders
-shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
-```
+Each program is installed on its own, as its page says: which TamXOs
+it needs, what else it needs, and the steps.
 
 ## Testing and the scripts
 
@@ -35,13 +28,8 @@ checkout's `lib/`.
    come from that checkout's `scripts/site.env`.
 2. `scripts/test.ps1` checks every program's `main.tmxl` and runs its
    host tests.
-3. `scripts/install.ps1` copies the programs to `tamxos-next`
-   (`-Instance ""` for `tamxos`, `-HostName <address> -User <name>` for
-   a PC, `-Key <file>` for its key) after checking the TamXOs version each one needs; `-Shortcut`
-   puts each on that user's desktop with its picture, `-Program <name>`
-   takes one.
-4. `scripts/live-test.ps1` installs on `tamxos-next` and plays each
-   program on its screen through QEMU's monitor.
+3. `scripts/live-test.ps1` installs each program on `tamxos-next` as
+   its page says and plays it on its screen through QEMU's monitor.
 
 How a program is laid out and what a change needs:
 [CONTRIBUTING.md](CONTRIBUTING.md).

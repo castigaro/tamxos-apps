@@ -15,15 +15,8 @@ bleiben in seinem eigenen Repository. Englisch: [README.md](../../README.md).
 
 ## Installieren
 
-Auf einem laufenden TamXOs von Hand: den Ordner eines Programms nach
-`/programs/<Name>/` kopieren (`scp -O -r programs/tamxinvaders <Nutzer>@<Adresse>:/programs/`)
-und es dann mit der rechten Maustaste auf freier Fläche,
-`new shortcut...`, auf den Desktop legen oder in einer Shell:
-
-```
-shortcut add "TamX Invaders" start /programs/tamxinvaders
-shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
-```
+Jedes Programm wird für sich installiert, wie seine Seite es sagt:
+welches TamXOs es braucht, was es sonst braucht, und die Schritte.
 
 ## Testen und die Skripte
 
@@ -36,13 +29,9 @@ gegen die `lib/` des Checkouts übersetzt.
    `tam` kommen aus der `scripts/site.env` jenes Checkouts.
 2. `scripts/test.ps1` prüft die `main.tmxl` jedes Programms und führt
    seine Host-Tests aus.
-3. `scripts/install.ps1` kopiert die Programme nach `tamxos-next`
-   (`-Instance ""` für `tamxos`, `-HostName <Adresse> -User <Name>` für
-   einen PC, `-Key <Datei>` für seinen Schlüssel), nachdem es die TamXOs-Version geprüft hat, die jedes
-   braucht; `-Shortcut` legt jedes mit seinem Bild auf den Desktop
-   jenes Nutzers, `-Program <Name>` nimmt eines.
-4. `scripts/live-test.ps1` installiert auf `tamxos-next` und spielt
-   jedes Programm über den Monitor von QEMU auf dessen Bildschirm.
+3. `scripts/live-test.ps1` installiert jedes Programm auf `tamxos-next`,
+   wie seine Seite es sagt, und spielt es über den Monitor von QEMU auf
+   dessen Bildschirm.
 
 Wie ein Programm aufgebaut ist und was eine Änderung braucht:
 [CONTRIBUTING.md](CONTRIBUTING.md).
