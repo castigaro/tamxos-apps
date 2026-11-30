@@ -21,6 +21,9 @@ apart.
   programs its tests and its course use, and its tools: `tamfs` follows
   the disk format, the viewer and the web client the protocol, the
   VS Code extension the language, so each changes with the system.
+- **One repository for convenience only:** each program stands alone,
+  apart from what its page names as needed; the repository has no
+  version, tags or releases of its own.
 - **A version per program** in its `app.txt`, with `needs`, the oldest
   TamXOs it runs on; a program does not change TamXOs' version.
 - **Installed by hand:** each program's page says what it needs and how

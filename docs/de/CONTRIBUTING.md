@@ -7,6 +7,10 @@ Sprache, ihre Bibliothek und die Dienste sind die von TamXOs: Sein
 
 ## Regeln
 
+- **Ein Repository, nur der Einfachheit halber:** Jedes Programm steht
+  für sich, bis auf das, was seine Seite als nötig nennt. Das Repository
+  selbst hat keine Version, keine Tags und keine Releases; nur die
+  Programme haben Versionen.
 - **Sprache:** Code, Bezeichner, Kommentare, Commit-Nachrichten, PR- und
   Issue-Texte und die Entscheidungen unter `docs/decisions/` sind
   englisch. Jede andere Seite wird zuerst englisch geschrieben und hat
