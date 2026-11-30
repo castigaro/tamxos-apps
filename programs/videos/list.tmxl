@@ -1,0 +1,90 @@
+-- The video list's parts without a window: the names out of the guest's directory listing and the label each row shows.
+
+const VL_NAMES_CAP: u64 = 16384
+const VL_MAX: u64 = 128
+
+-- The video files: their names one after the other, where each starts and how long it is.
+record VideoList
+    names  : [u8; 16384]
+    used   : u64
+    starts : [u64; 128]
+    lens   : [u64; 128]
+    count  : u64
+end
+
+proc vl_init(l: @VideoList) in any
+    l.used <- 0
+    l.count <- 0
+end
+
+-- True for a name with a video's extension, compared without case.
+proc vl_is_video(p: @u8, n: u64) -> bool in any
+    return vl_ends(p, n, ".mp4") or vl_ends(p, n, ".mkv") or vl_ends(p, n, ".webm") or vl_ends(p, n, ".mov") or vl_ends(p, n, ".avi") or vl_ends(p, n, ".m4v")
+end
+
+proc vl_ends(p: @u8, n: u64, s: str) -> bool in any
+    if n < s.len then return false end
+    for i in 0 .. s.len do
+        var c = p[n - s.len + i]
+        if c >= 'A' and c <= 'Z' then c <- c + 32 end
+        if c != s.bytes[i] then return false end
+    end
+    return true
+end
+
+-- Takes the lines of a directory listing, one name per line, and keeps the video files in their order; the count kept.
+proc vl_parse(l: @VideoList, p: @u8, n: u64) -> u64 in any
+    vl_init(l)
+    var at: u64 = 0
+    while at < n do
+        var e = at
+        while e < n and p[e] != 10 do e <- e + 1 end
+        var a = at
+        while a < e and (p[a] == ' ' or p[a] == 9) do a <- a + 1 end
+        var b = e
+        while b > a and (p[b - 1] == 13 or p[b - 1] == ' ' or p[b - 1] == 9) do b <- b - 1 end
+        len = b - a
+        if len > 0 and vl_is_video(&p[a], len) and l.count < VL_MAX and l.used + len <= VL_NAMES_CAP then
+            mem.copy(&l.names[l.used], &p[a], len)
+            k = l.count % VL_MAX
+            l.starts[k] <- l.used
+            l.lens[k] <- len
+            l.used <- l.used + len
+            l.count <- l.count + 1
+        end
+        at <- e + 1
+    end
+    return l.count
+end
+
+-- Where the sound goes (0.60.0), in the order a tap steps through: the browser, this PC's speakers, both, none.
+const VL_SOUNDS: u64 = 4
+
+-- The word of sound choice k as the player takes it after sound=.
+proc vl_sound_name(k: u64) -> str in any
+    if k % VL_SOUNDS == 0 then return "browser" end
+    if k % VL_SOUNDS == 1 then return "pc" end
+    if k % VL_SOUNDS == 2 then return "both" end
+    return "off"
+end
+
+-- Copies the file name of video i to out, at most cap bytes; its length.
+proc vl_name(l: @VideoList, i: u64, out: @u8, cap: u64) -> u64 in any
+    if i >= l.count then return 0 end
+    var n = l.lens[i % VL_MAX]
+    if n > cap then n <- cap end
+    if n > 0 then mem.copy(out, &l.names[l.starts[i % VL_MAX] % VL_NAMES_CAP], n) end
+    return n
+end
+
+-- The label of video i: its name without the extension, dashes and underscores as spaces.
+proc vl_label(l: @VideoList, i: u64, out: @u8, cap: u64) -> u64 in any
+    var n = vl_name(l, i, out, cap)
+    var dot = n
+    while dot > 0 and out[dot - 1] != '.' do dot <- dot - 1 end
+    if dot > 1 then n <- dot - 1 end
+    for k in 0 .. n do
+        if out[k] == '-' or out[k] == '_' then out[k] <- ' ' end
+    end
+    return n
+end

@@ -1,0 +1,390 @@
+-- The video list: the videos on the disk of a guest (gpu by default) under /mnt/disk/videos, one row each; a tap or Enter plays one with /programs/video/main.tmxl, the list stays below it; a tap on the title or s chooses where the sound goes.
+
+use "/lib/sys.tmxl"
+use "/lib/guest.tmxl"
+use "/lib/ui/ui.tmxl"
+use "/lib/ui/keys.tmxl"
+use "/lib/ui/widgets.tmxl"
+use "list.tmxl"
+
+const VL_START_W: u64 = 480
+const VL_START_H: u64 = 400
+const VL_MIN_W: u64 = 200
+const VL_MIN_H: u64 = 150
+const VL_HEAD_H: u64 = 20
+const VL_FOOT_H: u64 = 16
+const VL_ROW_H: u64 = 24
+const VL_PAD: u64 = 8
+const VL_ANSWER_CAP: u64 = 16384
+const VL_DIR: str = "/mnt/disk/videos/"
+const VL_PLAYER: str = "/programs/video/main.tmxl"
+
+static vl_px : UiPixels
+static vl_ui : Ui
+static vl_req : WinReq
+static vl_ev : Event
+static vl_keys : UiKeys
+static vl_key : UiKey
+static vl_quit : bool
+static vl_w : u64
+static vl_h : u64
+static vl_aw : u64
+static vl_ah : u64
+static vl_args : [u8; 256]
+static vl_guest : [u8; 64]
+static vl_guest_n : u64
+static vl_id : u64
+static vl_list : VideoList
+static vl_answer : [u8; 16384]
+static vl_cursor : u64
+static vl_top : u64
+static vl_status : [u8; 160]
+static vl_status_n : u64
+static vl_spawn : SpawnReq
+static vl_diag : Diag
+static vl_play : [u8; 512]
+static vl_child : u64
+static vl_info_req : InfoReq
+static vl_info : ProcInfo
+static vl_sound : u64
+
+-- Layout and drawing
+
+proc vl_rows() -> u64 in any
+    if vl_h <= VL_HEAD_H + VL_FOOT_H then return 1 end
+    var r = (vl_h - VL_HEAD_H - VL_FOOT_H) / VL_ROW_H
+    if r == 0 then r <- 1 end
+    return r
+end
+
+proc vl_cols() -> u64 in any
+    if vl_w <= 2 * VL_PAD then return 1 end
+    return (vl_w - 2 * VL_PAD) / UI_GLYPH_W
+end
+
+-- Keeps the cursor inside the list and the view around it.
+proc vl_clamp() in any
+    count = vl_list.count
+    if count == 0 then
+        vl_cursor <- 0
+        vl_top <- 0
+        return
+    end
+    if vl_cursor >= count then vl_cursor <- count - 1 end
+    rows = vl_rows()
+    if vl_cursor < vl_top then vl_top <- vl_cursor end
+    if vl_cursor >= vl_top + rows then vl_top <- vl_cursor + 1 - rows end
+    if vl_top + rows > count and count >= rows then vl_top <- count - rows end
+end
+
+proc vl_say(s: str) in any
+    vl_status_n <- ui_copy_str(&vl_status[0], 160, s)
+end
+
+-- Appends the n bytes at p to the status line.
+proc vl_say_more(p: @u8, n: u64) in any
+    var m = n
+    if m > 160 - vl_status_n then m <- 160 - vl_status_n end
+    if m > 0 then mem.copy(&vl_status[vl_status_n], p, m) end
+    vl_status_n <- vl_status_n + m
+end
+
+proc vl_draw_head() in any
+    var line: [u8; 96]
+    var n = ui_copy_str(&line[0], 96, "Videos  ")
+    var m = vl_guest_n
+    if m > 40 then m <- 40 end
+    mem.copy(&line[n], &vl_guest[0], m)
+    n <- n + m
+    if vl_list.count > 0 then
+        n <- n + ui_copy_str(&line[n], 96 - n, "  ")
+        n <- ui_put_dec(&line[0], n, vl_list.count)
+    end
+    n <- n + ui_copy_str(&line[n], 96 - n, "  sound ")
+    n <- n + ui_copy_str(&line[n], 96 - n, vl_sound_name(vl_sound))
+    ui_fill(&vl_ui, 0, 0, vl_w, VL_HEAD_H, UI_PANEL)
+    ui_text_cols(&vl_ui, VL_PAD, 6, &line[0], n, vl_cols(), UI_ACCENT, UI_PANEL)
+end
+
+proc vl_draw_rows() in any
+    var label: [u8; 256]
+    rows = vl_rows()
+    cols = vl_cols()
+    for r in 0 .. rows do
+        y = VL_HEAD_H + r * VL_ROW_H
+        if y + VL_ROW_H > vl_h then return end
+        index = vl_top + r
+        var bg = UI_BG
+        if index < vl_list.count and index == vl_cursor then bg <- UI_SELECT end
+        ui_fill(&vl_ui, 0, y, vl_w, VL_ROW_H, bg)
+        if index < vl_list.count then
+            n = vl_label(&vl_list, index, &label[0], 256)
+            ui_text_cols(&vl_ui, VL_PAD, y + (VL_ROW_H - UI_GLYPH_H) / 2, &label[0], n, cols, UI_TEXT, bg)
+            ui_fill(&vl_ui, 0, y + VL_ROW_H - 1, vl_w, 1, UI_PANEL_DIM)
+        end
+    end
+    below = VL_HEAD_H + rows * VL_ROW_H
+    if below + VL_FOOT_H < vl_h then ui_fill(&vl_ui, 0, below, vl_w, vl_h - VL_FOOT_H - below, UI_BG) end
+end
+
+proc vl_draw_foot() in any
+    y = vl_h - VL_FOOT_H
+    ui_fill(&vl_ui, 0, y, vl_w, VL_FOOT_H, UI_PANEL_DIM)
+    ui_text_cols(&vl_ui, VL_PAD, y + 4, &vl_status[0], vl_status_n, vl_cols(), UI_TEXT_DIM, UI_PANEL_DIM)
+end
+
+proc vl_draw_all() in any
+    vl_clamp()
+    vl_draw_head()
+    vl_draw_rows()
+    vl_draw_foot()
+end
+
+-- The guest and its videos
+
+-- guest_find for the program's guest name.
+proc vl_find() -> u64 in any
+    var r: GuestFindReq
+    r.name <- &vl_guest[0]
+    r.n <- vl_guest_n
+    code = sys.call(SYS_GUEST_FIND, &r, 0, 0)
+    if code == SYS_FAIL then return 0 end
+    return code
+end
+
+-- Asks the guest for its videos and takes the list anew.
+proc vl_load() in any
+    vl_init(&vl_list)
+    vl_id <- vl_find()
+    if vl_id == 0 then
+        vl_say("no guest ")
+        vl_say_more(&vl_guest[0], vl_guest_n)
+        sys_print("videos: no guest\n")
+        return
+    end
+    var got: u64 = 0
+    code = guest_ask_str(vl_id, "run ls /mnt/disk/videos", &vl_answer[0], VL_ANSWER_CAP, &got)
+    if code != GUEST_OK then
+        vl_say("the guest gave no list, F5 asks again")
+        sys_print("videos: no list\n")
+        return
+    end
+    count = vl_parse(&vl_list, &vl_answer[0], got)
+    if count == 0 then vl_say("no videos in /mnt/disk/videos") else vl_say("tap plays, tap the title for the sound") end
+    sys_print("videos: ")
+    sys_print_dec(count)
+    sys_print(" videos\n")
+end
+
+-- Starts the player on video i of the list, the guest's name after the file.
+proc vl_play_at(i: u64) in any
+    if i >= vl_list.count then return end
+    var n = ui_copy_str(&vl_play[0], 512, VL_DIR)
+    n <- n + vl_name(&vl_list, i, &vl_play[n], 400)
+    vl_play[n] <- ' '
+    n <- n + 1
+    mem.copy(&vl_play[n], &vl_guest[0], vl_guest_n)
+    n <- n + vl_guest_n
+    n <- n + ui_copy_str(&vl_play[n], 512 - n, " sound=")
+    n <- n + ui_copy_str(&vl_play[n], 512 - n, vl_sound_name(vl_sound))
+    path = VL_PLAYER
+    vl_spawn.path <- &path.bytes[0]
+    vl_spawn.path_len <- path.len
+    vl_spawn.args <- &vl_play[0]
+    vl_spawn.args_len <- n
+    vl_spawn.flags <- 0
+    vl_spawn.diag <- &vl_diag
+    pid = sys_spawn_with(&vl_spawn)
+    var label: [u8; 128]
+    ln = vl_label(&vl_list, i, &label[0], 128)
+    if pid == SYS_FAIL then
+        vl_say("the player did not start: ")
+        vl_child <- 0
+    else
+        vl_say("playing ")
+        vl_child <- pid
+    end
+    vl_say_more(&label[0], ln)
+    sys_print("videos: play ")
+    sys.write(&vl_play[0], n)
+    sys_print("\n")
+end
+
+-- The player told of itself: once it ended, the status says so.
+proc vl_child_news() in any
+    if vl_child == 0 then return end
+    vl_info_req.pid <- vl_child
+    vl_info_req.out <- &vl_info
+    if not sys_info(&vl_info_req) then return end
+    if vl_info.state == PROC_STATE_ENDED then
+        vl_child <- 0
+        vl_say("tap plays, tap the title for the sound")
+    end
+end
+
+-- Input
+
+proc vl_move(to: u64) in any
+    vl_cursor <- to
+    vl_draw_all()
+end
+
+proc vl_on_key(k: @UiKey) in any
+    rows = vl_rows()
+    if k.code == UI_KEY_F1 + 9 or k.code == UI_KEY_ESC or (k.code == UI_KEY_CHAR and k.ch == 'q') then
+        vl_quit <- true
+    elif k.code == UI_KEY_CHAR and k.ch == 's' then
+        vl_next_sound()
+    elif k.code == UI_KEY_F1 + 4 or (k.code == UI_KEY_CHAR and k.ch == 'r') then
+        vl_load()
+        vl_draw_all()
+    elif k.code == UI_KEY_ENTER then
+        vl_play_at(vl_cursor)
+        vl_draw_foot()
+    elif k.code == UI_KEY_UP then
+        if vl_cursor > 0 then vl_move(vl_cursor - 1) end
+    elif k.code == UI_KEY_DOWN then
+        vl_move(vl_cursor + 1)
+    elif k.code == UI_KEY_PGUP then
+        if vl_cursor > rows then vl_move(vl_cursor - rows) else vl_move(0) end
+    elif k.code == UI_KEY_PGDN then
+        vl_move(vl_cursor + rows)
+    elif k.code == UI_KEY_HOME then
+        vl_move(0)
+    elif k.code == UI_KEY_END then
+        if vl_list.count > 0 then vl_move(vl_list.count - 1) end
+    end
+end
+
+-- Steps to the next place for the sound and shows it.
+proc vl_next_sound() in any
+    vl_sound <- (vl_sound + 1) % VL_SOUNDS
+    vl_say("sound ")
+    s = vl_sound_name(vl_sound)
+    vl_say_more(&s.bytes[0], s.len)
+    vl_draw_head()
+    vl_draw_foot()
+end
+
+-- A tap on a row plays it, a tap on the title chooses where the sound goes.
+proc vl_press(x: u64, y: u64) in any
+    if y < VL_HEAD_H then
+        vl_next_sound()
+        return
+    end
+    if y >= vl_h - VL_FOOT_H then return end
+    index = vl_top + (y - VL_HEAD_H) / VL_ROW_H
+    if index >= vl_list.count then return end
+    vl_cursor <- index
+    vl_play_at(index)
+    vl_draw_all()
+end
+
+proc vl_wheel(delta: i64) in any
+    count = vl_list.count
+    rows = vl_rows()
+    if count <= rows then return end
+    var top = vl_top as i64 + delta * 3
+    if top < 0 then top <- 0 end
+    if top > (count - rows) as i64 then top <- (count - rows) as i64 end
+    vl_top <- top as u64
+    if vl_cursor < vl_top then vl_cursor <- vl_top end
+    if vl_cursor >= vl_top + rows then vl_cursor <- vl_top + rows - 1 end
+    vl_draw_rows()
+end
+
+-- Takes the size the desktop asks for and draws everything for it.
+proc vl_resize(w: u64, h: u64) in any
+    if w < VL_MIN_W or h < VL_MIN_H or w > 4096 or h > 4096 or w * h > vl_aw * vl_ah then return end
+    vl_w <- w
+    vl_h <- h
+    vl_ui.width <- w
+    vl_ui.height <- h
+    vl_draw_all()
+    sys_resize(w, h)
+    sys_print("videos: size ")
+    sys_print_dec(w)
+    sys_print("x")
+    sys_print_dec(h)
+    sys_print("\n")
+end
+
+proc vl_event(e: @Event) in any
+    if e.kind == EV_KEY then
+        if ui_keys_feed(&vl_keys, e.a as u8, &vl_key) then vl_on_key(&vl_key) end
+    elif e.kind == EV_DOWN then
+        vl_press(e.a, e.b)
+    elif e.kind == EV_WHEEL then
+        vl_wheel(e.a as i64)
+    elif e.kind == EV_RESIZE then
+        vl_resize(e.a, e.b)
+    elif e.kind == EV_CHILD then
+        vl_child_news()
+        vl_draw_foot()
+    elif e.kind == EV_CLOSE then
+        vl_quit <- true
+    end
+end
+
+-- The guest's name, the first word of the arguments, gpu without one.
+proc vl_take_args() in any
+    n = sys_args(&vl_args[0], 256)
+    var i: u64 = 0
+    while i < n and vl_args[i % 256] == ' ' do i <- i + 1 end
+    vl_guest_n <- 0
+    while i < n and vl_args[i % 256] != ' ' and vl_guest_n < 64 do
+        vl_guest[vl_guest_n] <- vl_args[i % 256]
+        vl_guest_n <- vl_guest_n + 1
+        i <- i + 1
+    end
+    if vl_guest_n == 0 then vl_guest_n <- ui_copy_str(&vl_guest[0], 64, "gpu") end
+end
+
+proc kmain(u: u64) -> u64 in boot
+    vl_take_args()
+    area = ui_win_area(VL_START_W, VL_START_H)
+    vl_aw <- area >> 32
+    vl_ah <- area & 0xFFFFFFFF
+    pixels = ui_take_pixels(&vl_px, vl_aw, vl_ah)
+    if pixels == 0 then
+        sys_print("videos: no memory for the window\n")
+        return 3
+    end
+    fit = ui_win_fit(VL_START_W, VL_START_H, VL_MIN_W, VL_MIN_H)
+    vl_w <- fit >> 32
+    vl_h <- fit & 0xFFFFFFFF
+    title = "Videos"
+    vl_req.pixels <- pixels
+    vl_req.width <- vl_w
+    vl_req.height <- vl_h
+    vl_req.title <- &title.bytes[0]
+    vl_req.title_len <- title.len
+    if not sys_window(&vl_req) then
+        sys_print("videos: no window; start it from a desktop session\n")
+        return 1
+    end
+    if not ui_init(&vl_ui, pixels, vl_w, vl_h) then
+        sys_print("videos: no font\n")
+        return 2
+    end
+    sys_resizable(vl_aw, vl_ah)
+    ui_keys_reset(&vl_keys)
+    vl_say("asking the guest")
+    vl_draw_all()
+    ui_flush(&vl_ui)
+    vl_load()
+    vl_draw_all()
+    ui_flush(&vl_ui)
+    loop
+        if not sys_event(&vl_ev, true) then
+            sys_yield()
+        else
+            vl_event(&vl_ev)
+            while sys_event(&vl_ev, false) do vl_event(&vl_ev) end
+            if ui_keys_flush(&vl_keys, &vl_key) then vl_on_key(&vl_key) end
+        end
+        ui_flush(&vl_ui)
+        if vl_quit then return 0 end
+    end
+    return 0
+end

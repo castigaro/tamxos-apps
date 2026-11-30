@@ -1,0 +1,387 @@
+-- The chat's settings (0.56.0): the model, a system prompt, the temperature, the answer's length limit and the model's thinking phase, changed with lines that start with a slash, and the request body built from them; no statics, so the host test drives it with records of its own.
+
+use "json.tmxl"
+
+const CS_MODEL_CAP: u64 = 64
+const CS_SYSTEM_CAP: u64 = 512
+const CS_TEMP_CAP: u64 = 8
+-- What a line did: it was a prompt, it left a text to show, it asks for the models of the guest, or it was refused with a text.
+const CS_PROMPT: u64 = 0
+const CS_SHOWN: u64 = 1
+const CS_MODELS: u64 = 2
+const CS_ERROR: u64 = 3
+-- /clear: the caller forgets the conversation it sends along.
+const CS_CLEAR: u64 = 4
+const CS_BAD: u64 = 0xFFFFFFFFFFFFFFFF
+const CS_DEFAULT_SYSTEM: str = "Answer briefly, in the language of the question. Give one version, without apologies or corrections."
+const CS_DEFAULT_TEMP: str = "0.4"
+const CS_DEFAULT_MAX: u64 = 600
+
+record ChatSettings
+    model    : [u8; 64]
+    model_n  : u64
+    system   : [u8; 512]
+    system_n : u64
+    temp     : [u8; 8]
+    temp_n   : u64
+    max      : u64
+    think    : bool
+end
+
+-- The defaults: no model yet (the caller names it), the default system prompt, temperature 0.4, 600 tokens, no thinking.
+proc cs_init(s: @ChatSettings) in any
+    s.model_n <- 0
+    s.system_n <- CS_DEFAULT_SYSTEM.len
+    mem.copy(&s.system[0], &CS_DEFAULT_SYSTEM.bytes[0], CS_DEFAULT_SYSTEM.len)
+    s.temp_n <- CS_DEFAULT_TEMP.len
+    mem.copy(&s.temp[0], &CS_DEFAULT_TEMP.bytes[0], CS_DEFAULT_TEMP.len)
+    s.max <- CS_DEFAULT_MAX
+    s.think <- false
+end
+
+-- Appends n bytes at p to out at at; a value past cap when they do not fit.
+proc cs_put(out: @u8, cap: u64, at: u64, p: @u8, n: u64) -> u64 in any
+    if at > cap or n > cap - at then return cap + 1 end
+    if n > 0 then mem.copy(&out[at], p, n) end
+    return at + n
+end
+
+proc cs_put_str(out: @u8, cap: u64, at: u64, s: str) -> u64 in any
+    return cs_put(out, cap, at, &s.bytes[0], s.len)
+end
+
+proc cs_put_dec(out: @u8, cap: u64, at: u64, v: u64) -> u64 in any
+    var digits: [u8; 20]
+    var d: u64 = 0
+    var x = v
+    loop
+        digits[19 - d % 20] <- ('0' as u64 + x % 10) as u8
+        d <- d + 1
+        x <- x / 10
+        if x == 0 or d >= 20 then break end
+    end
+    return cs_put(out, cap, at, &digits[20 - d], d)
+end
+
+proc cs_blank(c: u8) -> bool in any
+    return c == ' ' or c == 9
+end
+
+-- The next word of line[0 .. n) from at: start^ gets its first byte, the result its end (equal to start^ when none is left).
+proc cs_word(line: @u8, n: u64, at: u64, start: @u64) -> u64 in any
+    var i = at
+    while i < n and cs_blank(line[i]) do i <- i + 1 end
+    start^ <- i
+    while i < n and not cs_blank(line[i]) do i <- i + 1 end
+    return i
+end
+
+proc cs_is(p: @u8, a: u64, e: u64, s: str) -> bool in any
+    if e - a != s.len then return false end
+    for i in 0 .. s.len do
+        if p[a + i] != s.bytes[i] then return false end
+    end
+    return true
+end
+
+-- A decimal word; CS_BAD for no digits, other characters or more than 9 digits.
+proc cs_dec(p: @u8, a: u64, e: u64) -> u64 in any
+    if e <= a or e - a > 9 then return CS_BAD end
+    var v: u64 = 0
+    for i in a .. e do
+        c = p[i]
+        if c < '0' or c > '9' then return CS_BAD end
+        v <- v * 10 + (c - '0') as u64
+    end
+    return v
+end
+
+-- A temperature from 0 to 2: one digit 0 to 2, then nothing or a point and one or two digits, 2 only with zeros behind it.
+proc cs_temp_ok(p: @u8, a: u64, e: u64) -> bool in any
+    if e <= a or p[a] < '0' or p[a] > '2' then return false end
+    if e - a == 1 then return true end
+    if p[a + 1] != '.' or e - a < 3 or e - a > 4 then return false end
+    for i in a + 2 .. e do
+        if p[i] < '0' or p[i] > '9' then return false end
+        if p[a] == '2' and p[i] != '0' then return false end
+    end
+    return true
+end
+
+-- The lines /settings shows, into out from at.
+proc cs_show(s: @ChatSettings, out: @u8, cap: u64, at: u64) -> u64 in any
+    var w = cs_put_str(out, cap, at, "model: ")
+    w <- cs_put(out, cap, w, &s.model[0], s.model_n)
+    w <- cs_put_str(out, cap, w, "\nsystem: ")
+    if s.system_n == 0 then w <- cs_put_str(out, cap, w, "off") else w <- cs_put(out, cap, w, &s.system[0], s.system_n) end
+    w <- cs_put_str(out, cap, w, "\ntemperature: ")
+    w <- cs_put(out, cap, w, &s.temp[0], s.temp_n)
+    w <- cs_put_str(out, cap, w, "\nmax tokens: ")
+    if s.max == 0 then w <- cs_put_str(out, cap, w, "off") else w <- cs_put_dec(out, cap, w, s.max) end
+    w <- cs_put_str(out, cap, w, "\nthink: ")
+    if s.think then w <- cs_put_str(out, cap, w, "on") else w <- cs_put_str(out, cap, w, "off") end
+    return w
+end
+
+-- The settings in short for the status line: temp 0.4  max 600  think off.
+proc cs_status(s: @ChatSettings, out: @u8, cap: u64) -> u64 in any
+    var w = cs_put_str(out, cap, 0, "temp ")
+    w <- cs_put(out, cap, w, &s.temp[0], s.temp_n)
+    w <- cs_put_str(out, cap, w, "  max ")
+    if s.max == 0 then w <- cs_put_str(out, cap, w, "off") else w <- cs_put_dec(out, cap, w, s.max) end
+    if s.think then w <- cs_put_str(out, cap, w, "  think on") end
+    if s.system_n == 0 then w <- cs_put_str(out, cap, w, "  no system") end
+    if w > cap then return cap end
+    return w
+end
+
+-- Takes a line of the field: a line that does not start with a slash is a prompt (CS_PROMPT, nothing written); a command changes the settings and leaves what to show in out (out_n^ bytes), or asks the caller for the guest's models (CS_MODELS), or is refused (CS_ERROR with the reason in out).
+proc cs_command(s: @ChatSettings, line: @u8, n: u64, out: @u8, cap: u64, out_n: @u64) -> u64 in any
+    out_n^ <- 0
+    if n == 0 or line[0] != '/' then return CS_PROMPT end
+    var a: u64 = 0
+    e = cs_word(line, n, 1, &a)
+    var b: u64 = 0
+    f = cs_word(line, n, e, &b)
+    var rest = b
+    var rest_end = n
+    while rest_end > rest and (cs_blank(line[rest_end - 1]) or line[rest_end - 1] == 13) do rest_end <- rest_end - 1 end
+    var w: u64 = 0
+    var kind = CS_SHOWN
+    if cs_is(line, a, e, "help") then
+        w <- cs_put_str(out, cap, 0, "/model <name>    the model for the next prompt (the guest loads it then)\n/models          the models the guest has\n/system <text>   the system prompt; /system off for none\n/temp <0..2>     the randomness, 0.4 by default\n/max <n>|off     the answer's length in tokens, 600 by default\n/think on|off    the model's own reasoning phase, off by default\n/clear           forget the conversation so far; the next prompt starts afresh\n/settings        show them all")
+    elif cs_is(line, a, e, "models") then
+        kind <- CS_MODELS
+    elif cs_is(line, a, e, "clear") then
+        kind <- CS_CLEAR
+        w <- cs_put_str(out, cap, 0, "the conversation is forgotten; the next prompt starts afresh")
+    elif cs_is(line, a, e, "settings") or cs_is(line, a, e, "show") then
+        w <- cs_show(s, out, cap, 0)
+    elif cs_is(line, a, e, "model") then
+        if f > b then
+            if f - b > CS_MODEL_CAP then
+                kind <- CS_ERROR
+                w <- cs_put_str(out, cap, 0, "model: the name is longer than 64 bytes")
+            else
+                mem.copy(&s.model[0], &line[b], f - b)
+                s.model_n <- f - b
+            end
+        end
+        if kind == CS_SHOWN then
+            w <- cs_put_str(out, cap, 0, "model: ")
+            w <- cs_put(out, cap, w, &s.model[0], s.model_n)
+        end
+    elif cs_is(line, a, e, "system") then
+        if rest_end > rest then
+            if cs_is(line, b, f, "off") and f == rest_end then
+                s.system_n <- 0
+            elif rest_end - rest > CS_SYSTEM_CAP then
+                kind <- CS_ERROR
+                w <- cs_put_str(out, cap, 0, "system: the prompt is longer than 512 bytes")
+            else
+                mem.copy(&s.system[0], &line[rest], rest_end - rest)
+                s.system_n <- rest_end - rest
+            end
+        end
+        if kind == CS_SHOWN then
+            w <- cs_put_str(out, cap, 0, "system: ")
+            if s.system_n == 0 then w <- cs_put_str(out, cap, w, "off") else w <- cs_put(out, cap, w, &s.system[0], s.system_n) end
+        end
+    elif cs_is(line, a, e, "temp") then
+        if f > b then
+            if cs_temp_ok(line, b, f) and f == rest_end then
+                mem.copy(&s.temp[0], &line[b], f - b)
+                s.temp_n <- f - b
+            else
+                kind <- CS_ERROR
+                w <- cs_put_str(out, cap, 0, "temperature: 0 to 2, such as 0.4")
+            end
+        end
+        if kind == CS_SHOWN then
+            w <- cs_put_str(out, cap, 0, "temperature: ")
+            w <- cs_put(out, cap, w, &s.temp[0], s.temp_n)
+        end
+    elif cs_is(line, a, e, "max") then
+        if f > b then
+            v = cs_dec(line, b, f)
+            if cs_is(line, b, f, "off") and f == rest_end then
+                s.max <- 0
+            elif v != CS_BAD and f == rest_end then
+                s.max <- v
+            else
+                kind <- CS_ERROR
+                w <- cs_put_str(out, cap, 0, "max tokens: a number, or off")
+            end
+        end
+        if kind == CS_SHOWN then
+            w <- cs_put_str(out, cap, 0, "max tokens: ")
+            if s.max == 0 then w <- cs_put_str(out, cap, w, "off") else w <- cs_put_dec(out, cap, w, s.max) end
+        end
+    elif cs_is(line, a, e, "think") then
+        if f > b then
+            if cs_is(line, b, f, "on") and f == rest_end then
+                s.think <- true
+            elif cs_is(line, b, f, "off") and f == rest_end then
+                s.think <- false
+            else
+                kind <- CS_ERROR
+                w <- cs_put_str(out, cap, 0, "think: on or off")
+            end
+        end
+        if kind == CS_SHOWN then
+            if s.think then w <- cs_put_str(out, cap, 0, "think: on") else w <- cs_put_str(out, cap, 0, "think: off") end
+        end
+    else
+        kind <- CS_ERROR
+        w <- cs_put_str(out, cap, 0, "unknown command; /help lists them")
+    end
+    if w > cap then w <- cap end
+    out_n^ <- w
+    return kind
+end
+
+-- The conversation the chat sends along (0.57.0): the last exchanges, oldest first, each a prompt and the answer it got, in one buffer as a 2-byte length, the bytes, a 2-byte length, the bytes; a prompt is kept to CH_Q_MAX bytes, an answer to CH_A_MAX.
+const CH_CAP: u64 = 32768
+const CH_Q_MAX: u64 = 2048
+const CH_A_MAX: u64 = 8192
+
+record ChatHistory
+    buf   : [u8; 32768]
+    n     : u64
+    pairs : u64
+end
+
+proc ch_init(h: @ChatHistory) in any
+    h.n <- 0
+    h.pairs <- 0
+end
+
+proc ch_len_at(h: @ChatHistory, at: u64) -> u64 in any
+    return h.buf[at % CH_CAP] as u64 | (h.buf[(at + 1) % CH_CAP] as u64) << 8
+end
+
+-- The bytes of pair i: the prompt from q_at^ for q_len^, the answer from a_at^ for a_len^; false past the last pair.
+proc ch_pair(h: @ChatHistory, i: u64, q_at: @u64, q_len: @u64, a_at: @u64, a_len: @u64) -> bool in any
+    if i >= h.pairs then return false end
+    var at: u64 = 0
+    var k: u64 = 0
+    while k < i do
+        at <- at + 2 + ch_len_at(h, at)
+        at <- at + 2 + ch_len_at(h, at)
+        k <- k + 1
+    end
+    q_len^ <- ch_len_at(h, at)
+    q_at^ <- at + 2
+    at <- at + 2 + q_len^
+    a_len^ <- ch_len_at(h, at)
+    a_at^ <- at + 2
+    return true
+end
+
+-- Forgets the oldest pair.
+proc ch_drop_oldest(h: @ChatHistory) in any
+    if h.pairs == 0 then return end
+    var at: u64 = 0
+    at <- at + 2 + ch_len_at(h, at)
+    at <- at + 2 + ch_len_at(h, at)
+    rest = h.n - at
+    if rest > 0 then mem.copy(&h.buf[0], &h.buf[at], rest) end
+    h.n <- rest
+    h.pairs <- h.pairs - 1
+end
+
+-- Keeps a prompt and its answer as the newest pair, both cut to their limits, the oldest pairs dropped until it fits.
+proc ch_add(h: @ChatHistory, q: @u8, qn: u64, a: @u8, an: u64) in any
+    var ql = qn
+    if ql > CH_Q_MAX then ql <- CH_Q_MAX end
+    var al = an
+    if al > CH_A_MAX then al <- CH_A_MAX end
+    need = 4 + ql + al
+    while h.pairs > 0 and h.n + need > CH_CAP do ch_drop_oldest(h) end
+    if h.n + need > CH_CAP then return end
+    h.buf[h.n] <- (ql & 255) as u8
+    h.buf[h.n + 1] <- (ql >> 8) as u8
+    if ql > 0 then mem.copy(&h.buf[h.n + 2], q, ql) end
+    h.n <- h.n + 2 + ql
+    h.buf[h.n] <- (al & 255) as u8
+    h.buf[h.n + 1] <- (al >> 8) as u8
+    if al > 0 then mem.copy(&h.buf[h.n + 2], a, al) end
+    h.n <- h.n + 2 + al
+    h.pairs <- h.pairs + 1
+end
+
+proc cs_message(out: @u8, cap: u64, at: u64, role: str, p: @u8, n: u64) -> u64 in any
+    var w = cs_put_str(out, cap, at, "{\"role\":\"")
+    w <- cs_put_str(out, cap, w, role)
+    w <- cs_put_str(out, cap, w, "\",\"content\":\"")
+    if w > cap then return w end
+    w <- json_put_escaped(out, cap, w, p, n)
+    return cs_put_str(out, cap, w, "\"}")
+end
+
+-- The request body for /api/chat: the model, the messages (the system prompt when there is one, the pairs of the history, the prompt), stream true, the thinking switch, and the options num_gpu 99 (every layer on the card), the temperature and the length limit when set; a value past cap when it does not fit.
+proc cs_body(s: @ChatSettings, h: @ChatHistory, prompt: @u8, n: u64, out: @u8, cap: u64) -> u64 in any
+    var at = cs_put_str(out, cap, 0, "{\"model\":\"")
+    if at > cap then return at end
+    at <- json_put_escaped(out, cap, at, &s.model[0], s.model_n)
+    at <- cs_put_str(out, cap, at, "\",\"messages\":[")
+    if s.system_n > 0 then
+        at <- cs_message(out, cap, at, "system", &s.system[0], s.system_n)
+        at <- cs_put_str(out, cap, at, ",")
+    end
+    var i: u64 = 0
+    var q_at: u64 = 0
+    var q_len: u64 = 0
+    var a_at: u64 = 0
+    var a_len: u64 = 0
+    while at <= cap and ch_pair(h, i, &q_at, &q_len, &a_at, &a_len) do
+        at <- cs_message(out, cap, at, "user", &h.buf[q_at % CH_CAP], q_len)
+        at <- cs_put_str(out, cap, at, ",")
+        at <- cs_message(out, cap, at, "assistant", &h.buf[a_at % CH_CAP], a_len)
+        at <- cs_put_str(out, cap, at, ",")
+        i <- i + 1
+    end
+    if at > cap then return at end
+    at <- cs_message(out, cap, at, "user", prompt, n)
+    at <- cs_put_str(out, cap, at, "]")
+    if s.think then at <- cs_put_str(out, cap, at, ",\"stream\":true,\"think\":true") else at <- cs_put_str(out, cap, at, ",\"stream\":true,\"think\":false") end
+    at <- cs_put_str(out, cap, at, ",\"options\":{\"num_gpu\":99,\"temperature\":")
+    at <- cs_put(out, cap, at, &s.temp[0], s.temp_n)
+    if s.max > 0 then
+        at <- cs_put_str(out, cap, at, ",\"num_predict\":")
+        at <- cs_put_dec(out, cap, at, s.max)
+    end
+    at <- cs_put_str(out, cap, at, "}}")
+    return at
+end
+
+-- The body with as much of the history as fits: the oldest pairs are forgotten until it does; a value past cap only when the prompt alone does not fit.
+proc cs_body_fit(s: @ChatSettings, h: @ChatHistory, prompt: @u8, n: u64, out: @u8, cap: u64) -> u64 in any
+    var at = cs_body(s, h, prompt, n, out, cap)
+    while at > cap and h.pairs > 0 do
+        ch_drop_oldest(h)
+        at <- cs_body(s, h, prompt, n, out, cap)
+    end
+    return at
+end
+
+-- The names of the models in the answer of GET /api/tags, one per line into out; the bytes written.
+proc cs_names(json: @u8, n: u64, out: @u8, cap: u64) -> u64 in any
+    key = "\"name\":\""
+    var w: u64 = 0
+    var i: u64 = 0
+    while i + key.len <= n do
+        if cs_is(json, i, i + key.len, key) then
+            var e = i + key.len
+            while e < n and json[e] != '"' do e <- e + 1 end
+            if e >= n then return w end
+            w <- cs_put(out, cap, w, &json[i + key.len], e - (i + key.len))
+            w <- cs_put_str(out, cap, w, "\n")
+            if w > cap then return cap end
+            i <- e + 1
+        else
+            i <- i + 1
+        end
+    end
+    return w
+end

@@ -1,16 +1,19 @@
 # Arbeiten an TamXOs-Apps
 
-Die Regeln dieses Repositorys und wie ein Programm aufgebaut ist. Die
+Die Regeln dieses Repositorys und wie ein Paket aufgebaut ist. Die
 Sprache, ihre Bibliothek und die Dienste sind die von TamXOs: Sein
 `docs/language/` und seine `CONTRIBUTING.md` halten sie. Englisch:
 [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 ## Regeln
 
-- **Ein Repository, nur der Einfachheit halber:** Jedes Programm steht
-  für sich, bis auf das, was seine Seite als nötig nennt. Das Repository
+- **Ein Repository, nur der Einfachheit halber:** Jedes Paket steht für
+  sich, bis auf das, was seine Seite als nötig nennt. Das Repository
   selbst hat keine Version, keine Tags und keine Releases; nur die
-  Programme haben Versionen.
+  Pakete haben Versionen.
+- **Installieren heißt einen Ordner kopieren:** Der Ordner eines
+  Programms kommt nach `/programs/<Name>/`, die Dateien eines Gastsets
+  nach `/vm/<Name>/`. Kein Paket braucht ein Installationsprogramm.
 - **Sprache:** Code, Bezeichner, Kommentare, Commit-Nachrichten, PR- und
   Issue-Texte und die Entscheidungen unter `docs/decisions/` sind
   englisch. Jede andere Seite wird zuerst englisch geschrieben und hat
@@ -24,7 +27,14 @@ Sprache, ihre Bibliothek und die Dienste sind die von TamXOs: Sein
   Diensten, sodass seine Host-Tests unter `tamxlc run` laufen; die
   Dienste sitzen in `main.tmxl`.
 - **Von Grund auf,** wie TamXOs: kein fremder Code, keine fremden Bilder
-  oder Klänge; ein Programm macht seine eigenen.
+  oder Klänge; ein Programm macht seine eigenen. Die einzige Ausnahme
+  sind wie in TamXOs Gastsysteme: Ein Gastset wird außerhalb des
+  Repositorys aus Debians Linux, dem Treiber und der Firmware eines
+  Herstellers und Werkzeugen wie Ollama oder ffmpeg gebaut, und sein
+  Daemon `tamxd` kommt aus dem TamXOs-Checkout.
+- **Dem System folgen:** TamXOs hält seinen Hypervisor kompatibel zu den
+  Gästen, die es gibt; eine Änderung, die sie bricht, kommt als Issue in
+  dieses Repository.
 - **Code-Kommentare:** ein sachlicher Satz.
 - **Keine persönlichen Daten:** keine echten Namen, Hostnamen, Adressen
   eines Heimnetzes oder Pfade einer Maschine; der Pfad des Checkouts
@@ -35,29 +45,56 @@ Sprache, ihre Bibliothek und die Dienste sind die von TamXOs: Sein
   Squash, kein Rebase). Commit-Nachrichten: eine kurze englische
   Betreffzeile, der Text sagt, warum.
 
-## Ein Programm
+## Ein Paket
 
-Jedes Programm ist ein Ordner unter `programs/`, so benannt, wie `ps` es
-zeigt:
+Ein Paket ist ein Ordner: ein Programm unter `programs/<Name>/`, so
+benannt, wie `ps` es zeigt, oder der Bau eines Gastsets unter
+`guests/<Name>/`, so benannt wie der Ordner des Sets unter `/vm/`. Jedes
+hat eine `app.txt`, eine Angabe je Zeile:
+
+| Zeile | Enthält |
+| --- | --- |
+| `name` | seinen Namen, wie auf dem Desktop |
+| `version` | seine Version |
+| `needs` | das älteste TamXOs, auf dem es läuft |
+| `uses` | wahlweise die Pakete, die vorher installiert sein müssen, nach Ordnernamen |
+| `kind` | wahlweise `game`, `app` oder `guest` |
+| `icon` | wahlweise das Bild eines Programms für eine Verknüpfung |
+
+Der Ordner eines Programms enthält:
 
 | Datei | Enthält |
 | --- | --- |
-| `app.txt` | `name` (wie auf dem Desktop), `version`, `needs` (das älteste TamXOs, auf dem es läuft), wahlweise `icon` |
+| `app.txt` | wie oben |
 | `main.tmxl` | den Start mit dem Fenster und den Diensten; `start /programs/<Name>` führt ihn aus |
 | `*.tmxl` | den Rest des Programms, von `main.tmxl` benutzt |
 | `*_test.tmxl` | Host-Tests; jeder endet mit `result: 0` |
 | `icon.ppm` | sein Bild für eine Verknüpfung, ein PPM von bis zu 30 × 30 Pixeln |
 
-- **Version:** Jedes Programm hat seine eigene in `app.txt`; die mittlere
+Der Ordner eines Gastsets enthält:
+
+| Datei | Enthält |
+| --- | --- |
+| `app.txt` | wie oben, mit `kind guest` |
+| `Dockerfile` | das Image, das das Set auf einem PC mit Docker baut; es übersetzt `tamxd.c`, hineinkopiert aus dem TamXOs-Checkout |
+| `make.sh` | schreibt das Set nach `/out`: `kernel`, `initrd`, `cmdline`, wahlweise `disk`, und `about` |
+
+- **Die `about` des Sets** ist die Beschreibung, die TamXOs liest, wenn
+  es ein Set vom Stick übernimmt (Titel, Texte, Speicher, VT-d, die
+  passenden Karten, die Startwörter, wie TamXOs'
+  `docs/de/guide/guests.md` es beschreibt); `make.sh` ergänzt eine Zeile
+  `version` aus der `app.txt`.
+- **Version:** Jedes Paket hat seine eigene in `app.txt`; die mittlere
   Zahl steigt mit einer Änderung, die etwas hinzufügt, die letzte mit
-  einer, die nur behebt. Ein neues Programm oder eine neue Version ändert
+  einer, die nur behebt. Ein neues Paket oder eine neue Version ändert
   die Tabelle in `README.md` in beiden Sprachen.
-- **Doku:** Jedes Programm hat seine Seite, `docs/<Name>.md` und
-  `docs/de/<Name>.md`: wie man es installiert, wie man es spielt oder
-  benutzt, dann, wie es gebaut ist.
-- **Installieren** ist Sache des Nutzers, nach der Seite des Programms:
-  das TamXOs, das es braucht, was es sonst braucht und woher das kommt,
-  und die Schritte von Hand. Das Repository hat kein Installationsprogramm.
+- **Doku:** Jedes Paket hat seine Seite, `docs/<Name>.md` und
+  `docs/de/<Name>.md`: was es braucht und wie man es installiert, wie man
+  es benutzt, dann, wie es gebaut ist.
+- **Installieren** ist Sache des Nutzers, nach der Seite des Pakets: das
+  TamXOs, das es braucht, die Pakete, die es benutzt, was es sonst
+  braucht und woher das kommt, und die Schritte von Hand. Das Repository
+  hat kein Installationsprogramm.
 
 ## Testen
 
@@ -68,5 +105,7 @@ zeigt:
    seine Log-Zeilen über SSH, sodass eine Änderung an ihnen auch den Test
    ändert. Er läuft allein, nie neben einem Test des TamXOs-Repositorys,
    der den Bildschirm benutzt.
-3. **Auf einem echten PC:** es installieren, wie seine Seite es sagt, und
-   einmal spielen.
+3. **Wenn sich ein Gastset geändert hat:** es bauen, wie seine Seite es
+   sagt, und auf einem PC starten, der hat, was es braucht.
+4. **Auf einem echten PC:** es installieren, wie seine Seite es sagt, und
+   einmal benutzen.

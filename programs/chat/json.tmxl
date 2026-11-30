@@ -1,0 +1,212 @@
+-- JSON for the language model programs (M64a): the string or boolean value of a key in one line of JSON, read in place without allocation.
+
+-- No value: the key is absent, its string does not end, or the offset lies past the line.
+const JSON_NONE: u64 = 0xFFFFFFFFFFFFFFFF
+const JSON_BACKSLASH: u8 = 92
+
+proc json_space(c: u8) -> bool in any
+    return c == ' ' or c == 9 or c == 10 or c == 13
+end
+
+-- The first offset from at on that is not white space, n at the line's end.
+proc json_skip(line: @u8, n: u64, at: u64) -> u64 in any
+    var i = at
+    while i < n and json_space(line[i]) do i <- i + 1 end
+    return i
+end
+
+-- The offset after the string whose opening quote is at line[at], JSON_NONE when it does not end within n bytes.
+proc json_string_end(line: @u8, n: u64, at: u64) -> u64 in any
+    var i = at + 1
+    while i < n do
+        c = line[i]
+        if c == '"' then return i + 1 end
+        if c == JSON_BACKSLASH then i <- i + 2 else i <- i + 1 end
+    end
+    return JSON_NONE
+end
+
+-- True when the string from line[at] (its opening quote) to line[fin - 1] (its closing quote) holds exactly the bytes of key.
+proc json_is_key(line: @u8, at: u64, fin: u64, key: str) -> bool in any
+    if fin - at != key.len + 2 then return false end
+    for k in 0 .. key.len do
+        if line[at + 1 + k] != key.bytes[k] then return false end
+    end
+    return true
+end
+
+-- The offset of the value of the first member named key at any depth, JSON_NONE when there is none; strings are skipped whole, so a key inside a value never matches.
+proc json_find(line: @u8, n: u64, key: str) -> u64 in any
+    var i: u64 = 0
+    while i < n do
+        if line[i] == '"' then
+            fin = json_string_end(line, n, i)
+            if fin == JSON_NONE then return JSON_NONE end
+            colon = json_skip(line, n, fin)
+            if colon < n and line[colon] == ':' then
+                if json_is_key(line, i, fin, key) then return json_skip(line, n, colon + 1) end
+            end
+            i <- fin
+        else
+            i <- i + 1
+        end
+    end
+    return JSON_NONE
+end
+
+-- The value of the hex digit c, 16 for any other byte.
+proc json_hex(c: u8) -> u64 in any
+    if c >= '0' and c <= '9' then return (c - '0') as u64 end
+    if c >= 'a' and c <= 'f' then return (c - 'a') as u64 + 10 end
+    if c >= 'A' and c <= 'F' then return (c - 'A') as u64 + 10 end
+    return 16
+end
+
+-- The four hex digits at line[at] as a number, JSON_NONE when they are not four digits within n bytes.
+proc json_hex4(line: @u8, n: u64, at: u64) -> u64 in any
+    if at > n or n - at < 4 then return JSON_NONE end
+    var v: u64 = 0
+    for k in 0 .. 4 do
+        d = json_hex(line[at + k])
+        if d == 16 then return JSON_NONE end
+        v <- v * 16 + d
+    end
+    return v
+end
+
+-- Puts the UTF-8 bytes of the code point c at out[at] when all of them fit below cap; the new end, at itself when they do not.
+proc json_put_utf8(out: @u8, cap: u64, at: u64, c: u64) -> u64 in any
+    var b: [u8; 4]
+    var m: u64 = 0
+    if c < 0x80 then
+        b[0] <- c as u8
+        m <- 1
+    elif c < 0x800 then
+        b[0] <- (0xC0 | (c >> 6)) as u8
+        b[1] <- (0x80 | (c & 0x3F)) as u8
+        m <- 2
+    elif c < 0x10000 then
+        b[0] <- (0xE0 | (c >> 12)) as u8
+        b[1] <- (0x80 | ((c >> 6) & 0x3F)) as u8
+        b[2] <- (0x80 | (c & 0x3F)) as u8
+        m <- 3
+    else
+        b[0] <- (0xF0 | ((c >> 18) & 0x7)) as u8
+        b[1] <- (0x80 | ((c >> 12) & 0x3F)) as u8
+        b[2] <- (0x80 | ((c >> 6) & 0x3F)) as u8
+        b[3] <- (0x80 | (c & 0x3F)) as u8
+        m <- 4
+    end
+    if at > cap or cap - at < m then return at end
+    for k in 0 .. m do out[at + k] <- b[k & 3] end
+    return at + m
+end
+
+-- Finds "key":"..." in the n bytes of line and writes the string's value, unescaped, to out (at most cap bytes, whole characters only); the bytes written, 0 when the key is absent, its value is not a string or the string does not end.
+proc json_str_field(line: @u8, n: u64, key: str, out: @u8, cap: u64) -> u64 in any
+    at = json_find(line, n, key)
+    if at == JSON_NONE or at >= n or line[at] != '"' then return 0 end
+    fin = json_string_end(line, n, at)
+    if fin == JSON_NONE then return 0 end
+    last = fin - 1
+    var w: u64 = 0
+    var full = false
+    var i = at + 1
+    while i < last do
+        c = line[i]
+        var cp: u64 = JSON_NONE
+        if c != JSON_BACKSLASH then
+            var m: u64 = 1
+            if c >= 0xF0 then
+                m <- 4
+            elif c >= 0xE0 then
+                m <- 3
+            elif c >= 0xC0 then
+                m <- 2
+            end
+            if m > last - i then m <- last - i end
+            if not full and w <= cap and cap - w >= m then
+                for k in 0 .. m do out[w + k] <- line[i + k] end
+                w <- w + m
+            else
+                full <- true
+            end
+            i <- i + m
+        else
+            e = line[i + 1]
+            i <- i + 2
+            if e == 'n' then
+                cp <- 10
+            elif e == 't' then
+                cp <- 9
+            elif e == 'r' then
+                cp <- 13
+            elif e == 'b' then
+                cp <- 8
+            elif e == 'f' then
+                cp <- 12
+            elif e == 'u' then
+                cp <- json_hex4(line, last, i)
+                if cp == JSON_NONE then return 0 end
+                i <- i + 4
+                if cp >= 0xD800 and cp <= 0xDBFF then
+                    var low = JSON_NONE
+                    if i + 1 < last and line[i] == JSON_BACKSLASH and line[i + 1] == 'u' then low <- json_hex4(line, last, i + 2) end
+                    if low != JSON_NONE and low >= 0xDC00 and low <= 0xDFFF then
+                        cp <- 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00)
+                        i <- i + 6
+                    else
+                        cp <- 0xFFFD
+                    end
+                elif cp >= 0xDC00 and cp <= 0xDFFF then
+                    cp <- 0xFFFD
+                end
+            else
+                cp <- e as u64
+            end
+        end
+        if cp != JSON_NONE and not full then
+            put = json_put_utf8(out, cap, w, cp)
+            if put == w then full <- true end
+            w <- put
+        end
+    end
+    return w
+end
+
+-- 1 when the value of key in the n bytes of line is true, 0 when it is false, anything else or absent.
+proc json_bool_field(line: @u8, n: u64, key: str) -> u64 in any
+    at = json_find(line, n, key)
+    if at == JSON_NONE or at > n or n - at < 4 then return 0 end
+    if line[at] == 't' and line[at + 1] == 'r' and line[at + 2] == 'u' and line[at + 3] == 'e' then return 1 end
+    return 0
+end
+
+-- Appends the n bytes at p to out at at as the inside of a JSON string, quote and backslash escaped and control bytes as \u00XX; the new end, past cap when they do not fit.
+proc json_put_escaped(out: @u8, cap: u64, at: u64, p: @u8, n: u64) -> u64 in any
+    var w = at
+    for k in 0 .. n do
+        c = p[k]
+        var esc: [u8; 6]
+        var m: u64 = 1
+        esc[0] <- c
+        if c == '"' or c == JSON_BACKSLASH then
+            esc[0] <- JSON_BACKSLASH
+            esc[1] <- c
+            m <- 2
+        elif c < 32 then
+            esc[0] <- JSON_BACKSLASH
+            esc[1] <- 'u'
+            esc[2] <- '0'
+            esc[3] <- '0'
+            esc[4] <- ('0' as u64 + (c >> 4) as u64) as u8
+            v = (c & 15) as u64
+            if v < 10 then esc[5] <- ('0' as u64 + v) as u8 else esc[5] <- ('a' as u64 + v - 10) as u8 end
+            m <- 6
+        end
+        if w > cap or cap - w < m then return cap + 1 end
+        for j in 0 .. m do out[w + j] <- esc[j % 6] end
+        w <- w + m
+    end
+    return w
+end
