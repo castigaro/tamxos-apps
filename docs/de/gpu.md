@@ -31,14 +31,16 @@ docker run --rm -v /tmp/gpu:/out tamxos-gpu /make.sh
 
 Der Lauf schreibt das Set nach `/tmp/gpu/`: `kernel`, `initrd`,
 `cmdline`, das Plattenabbild `disk` mit Ollama, dem Modell
-`qwen2.5:0.5b`, ffmpeg und ffprobe, und `about`. Weitere oder größere
-Modelle, etwa `qwen3.5:4b` für eine Karte mit 4 GB, nennt man beim Bau;
-sie machen die Platte größer:
+`qwen2.5:0.5b`, ffmpeg und ffprobe, und `about`. Ein Modell reicht, um
+das Set auszuprobieren; wer andere will, etwa `qwen3.5:4b` für eine
+Karte mit 4 GB, nennt sie beim Bau, und sie machen die Platte größer:
 
 ```
 docker build -t tamxos-gpu --build-arg OLLAMA_MODELS_PULL="qwen2.5:0.5b qwen3.5:4b" guests/gpu
-``` Videos für die
-Platte kommen aus einem Ordner, der unter `/videos` eingehängt ist:
+```
+
+Videos für die Platte kommen aus einem Ordner, der unter `/videos`
+eingehängt ist; ein Video reicht, um den Player auszuprobieren:
 
 ```
 docker run --rm -v /tmp/gpu:/out -v /home/me/videos:/videos tamxos-gpu /make.sh

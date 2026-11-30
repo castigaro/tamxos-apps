@@ -30,13 +30,16 @@ docker run --rm -v /tmp/gpu:/out tamxos-gpu /make.sh
 
 The run writes the set into `/tmp/gpu/`: `kernel`, `initrd`, `cmdline`,
 the disk image `disk` with Ollama, the model `qwen2.5:0.5b`, ffmpeg
-and ffprobe, and `about`. More or bigger models, such as `qwen3.5:4b`
-for a card with 4 GB, are named at the build and make the disk bigger:
+and ffprobe, and `about`. One model is enough to try the set; who wants
+others, such as `qwen3.5:4b` for a card with 4 GB, names them at the
+build, and they make the disk bigger:
 
 ```
 docker build -t tamxos-gpu --build-arg OLLAMA_MODELS_PULL="qwen2.5:0.5b qwen3.5:4b" guests/gpu
-``` Videos for the disk come from a folder
-mounted at `/videos`:
+```
+
+Videos for the disk come from a folder mounted at `/videos`; one video
+is enough to try the player:
 
 ```
 docker run --rm -v /tmp/gpu:/out -v /home/me/videos:/videos tamxos-gpu /make.sh
