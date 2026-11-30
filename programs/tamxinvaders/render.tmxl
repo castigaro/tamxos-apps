@@ -1,0 +1,706 @@
+-- TamXInvaders' drawing: the world through the ship's eyes as glowing vector lines that fade like a phosphor screen, the stars, the dust, the HUD and the texts; it draws only into the pixels it is given, so game_test.tmxl can try it on the host.
+
+-- The ways to draw the world; step 1 has the retro lines.
+const INV_MODE_RETRO: u64 = 0
+const INV_MODES: u64 = 1
+
+const INV_NEAR: f64 = 2.0
+const INV_STARS: u64 = 360
+const INV_DUST: u64 = 48
+const INV_DUST_TILE: f64 = 260.0
+const INV_GLOW: f64 = 0.32
+
+static inv_mode : u64
+static inv_fb : @u32
+static inv_fw : u64
+static inv_fh : u64
+static inv_focal : f64
+static inv_cx0 : f64
+static inv_cy0 : f64
+-- The size of HUD texts and lines: 1 on a small window, 2 from 900 pixels on.
+static inv_ui : u64
+static inv_font : [u8; 1792]
+-- A point in the ship's view: right, up and ahead.
+static inv_vx : f64
+static inv_vy : f64
+static inv_vz : f64
+-- The corners of the mesh being drawn, in the ship's view.
+static inv_tx : [f64; 16]
+static inv_ty : [f64; 16]
+static inv_tz : [f64; 16]
+static inv_star_x : [f64; 360]
+static inv_star_y : [f64; 360]
+static inv_star_z : [f64; 360]
+static inv_star_b : [u32; 360]
+static inv_dust_x : [f64; 48]
+static inv_dust_y : [f64; 48]
+static inv_dust_z : [f64; 48]
+static inv_sky_ready : bool
+-- The blink of HUD warnings, counted in frames.
+static inv_blink : u64
+
+-- Takes the pixels to draw into, w x h, and sets the view's focal length and middle.
+proc inv_frame(px: @u32, w: u64, h: u64) in any
+    inv_fb <- px
+    inv_fw <- w
+    inv_fh <- h
+    inv_focal <- (w as f64) * 0.62
+    inv_cx0 <- (w as f64) * 0.5
+    inv_cy0 <- (h as f64) * 0.5
+    inv_ui <- 1
+    if w >= 900 and h >= 560 then inv_ui <- 2 end
+    inv_blink <- inv_blink + 1
+end
+
+-- The stars and the dust, once, from their own seed so that the world's chance stays the same.
+proc inv_sky_init() in any
+    if inv_sky_ready then return end
+    saved = inv_rng
+    inv_rng <- 0x51A2B3C4D5E6F701
+    for i in 0 .. INV_STARS do
+        inv_rand_dir()
+        inv_star_x[i] <- inv_ux
+        inv_star_y[i] <- inv_uy
+        inv_star_z[i] <- inv_uz
+        r = inv_randf()
+        inv_star_b[i] <- 40 + (r * r * r * 215.0) as u32
+    end
+    for i in 0 .. INV_DUST do
+        inv_dust_x[i] <- inv_randf() * INV_DUST_TILE
+        inv_dust_y[i] <- inv_randf() * INV_DUST_TILE
+        inv_dust_z[i] <- inv_randf() * INV_DUST_TILE
+    end
+    inv_rng <- saved
+    inv_sky_ready <- true
+end
+
+-- Lets the last frame fade to a quarter, as a phosphor screen's afterglow.
+proc inv_fade() in any
+    px = inv_fb
+    for i in 0 .. inv_fw * inv_fh do
+        px[i] <- (px[i] >> 2) & 0x3F3F3F
+    end
+end
+
+-- Adds a of 256 parts of a colour to a pixel, each channel up to its brightest.
+proc inv_add(x: i64, y: i64, color: u32, a: u32) in any
+    if x < 0 or y < 0 or x >= inv_fw as i64 or y >= inv_fh as i64 or a == 0 then return end
+    i = (y as u64) * inv_fw + x as u64
+    p = inv_fb[i]
+    var r = ((p >> 16) & 0xFF) + ((((color >> 16) & 0xFF) * a) >> 8)
+    var g = ((p >> 8) & 0xFF) + ((((color >> 8) & 0xFF) * a) >> 8)
+    var b = (p & 0xFF) + (((color & 0xFF) * a) >> 8)
+    if r > 255 then r <- 255 end
+    if g > 255 then g <- 255 end
+    if b > 255 then b <- 255 end
+    inv_fb[i] <- (r << 16) | (g << 8) | b
+end
+
+-- Adds a filled rectangle of a colour at a of 256.
+proc inv_box(x: u64, y: u64, w: u64, h: u64, color: u32, a: u32) in any
+    for yy in y .. y + h do
+        for xx in x .. x + w do
+            inv_add(xx as i64, yy as i64, color, a)
+        end
+    end
+end
+
+-- The integer below x, for x above -1000.
+proc inv_floor(x: f64) -> i64 in any
+    return (x + 1000.0) as i64 - 1000
+end
+
+-- A glowing line: the two pixels of an antialiased line at full strength and a halo beside them, cut to the window.
+proc inv_line(ax: f64, ay: f64, bx: f64, by: f64, color: u32, a: u32) in any
+    if a == 0 then return end
+    var x0 = ax
+    var y0 = ay
+    var x1 = bx
+    var y1 = by
+    xmin = -2.0
+    ymin = -2.0
+    xmax = (inv_fw as f64) + 1.0
+    ymax = (inv_fh as f64) + 1.0
+    dx = x1 - x0
+    dy = y1 - y0
+    var t0 = 0.0
+    var t1 = 1.0
+    for edge in 0 .. 4 do
+        var p = 0.0
+        var q = 0.0
+        if edge == 0 then
+            p <- -dx
+            q <- x0 - xmin
+        elif edge == 1 then
+            p <- dx
+            q <- xmax - x0
+        elif edge == 2 then
+            p <- -dy
+            q <- y0 - ymin
+        else
+            p <- dy
+            q <- ymax - y0
+        end
+        if p == 0.0 then
+            if q < 0.0 then return end
+        else
+            t = q / p
+            if p < 0.0 then
+                if t > t1 then return end
+                if t > t0 then t0 <- t end
+            else
+                if t < t0 then return end
+                if t < t1 then t1 <- t end
+            end
+        end
+    end
+    x1 <- ax + dx * t1
+    y1 <- ay + dy * t1
+    x0 <- ax + dx * t0
+    y0 <- ay + dy * t0
+    fa = a as f64
+    if inv_absf(x1 - x0) >= inv_absf(y1 - y0) then
+        if x0 > x1 then
+            tx = x0
+            x0 <- x1
+            x1 <- tx
+            ty = y0
+            y0 <- y1
+            y1 <- ty
+        end
+        var g = 0.0
+        if x1 - x0 > 0.0 then g <- (y1 - y0) / (x1 - x0) end
+        xs = inv_floor(x0 + 0.5)
+        xe = inv_floor(x1 + 0.5)
+        var x = xs
+        while x <= xe do
+            yf = y0 + ((x as f64) - x0) * g
+            yb = inv_floor(yf)
+            f = yf - (yb as f64)
+            near = ((1.0 - f) * fa) as u32
+            far = (f * fa) as u32
+            inv_add(x, yb, color, near)
+            inv_add(x, yb + 1, color, far)
+            inv_add(x, yb - 1, color, ((1.0 - f) * fa * INV_GLOW) as u32)
+            inv_add(x, yb + 2, color, (f * fa * INV_GLOW) as u32)
+            x <- x + 1
+        end
+    else
+        if y0 > y1 then
+            tx = x0
+            x0 <- x1
+            x1 <- tx
+            ty = y0
+            y0 <- y1
+            y1 <- ty
+        end
+        var g = 0.0
+        if y1 - y0 > 0.0 then g <- (x1 - x0) / (y1 - y0) end
+        ys = inv_floor(y0 + 0.5)
+        ye = inv_floor(y1 + 0.5)
+        var y = ys
+        while y <= ye do
+            xf = x0 + ((y as f64) - y0) * g
+            xb = inv_floor(xf)
+            f = xf - (xb as f64)
+            near = ((1.0 - f) * fa) as u32
+            far = (f * fa) as u32
+            inv_add(xb, y, color, near)
+            inv_add(xb + 1, y, color, far)
+            inv_add(xb - 1, y, color, ((1.0 - f) * fa * INV_GLOW) as u32)
+            inv_add(xb + 2, y, color, (f * fa * INV_GLOW) as u32)
+            y <- y + 1
+        end
+    end
+end
+
+-- A point of the world in the ship's view, into inv_vx, inv_vy, inv_vz; rel is its way from the ship.
+proc inv_view(rx: f64, ry: f64, rz: f64) in any
+    s = &inv_ship
+    inv_vx <- rx * s.rx + ry * s.ry + rz * s.rz
+    inv_vy <- rx * s.ux + ry * s.uy + rz * s.uz
+    inv_vz <- rx * s.fx + ry * s.fy + rz * s.fz
+end
+
+-- A line between two points of the view, cut at the near plane.
+proc inv_edge3(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, color: u32, a: u32) in any
+    if az < INV_NEAR and bz < INV_NEAR then return end
+    var x0 = ax
+    var y0 = ay
+    var z0 = az
+    var x1 = bx
+    var y1 = by
+    var z1 = bz
+    if z0 < INV_NEAR then
+        t = (INV_NEAR - z0) / (z1 - z0)
+        x0 <- x0 + (x1 - x0) * t
+        y0 <- y0 + (y1 - y0) * t
+        z0 <- INV_NEAR
+    elif z1 < INV_NEAR then
+        t = (INV_NEAR - z1) / (z0 - z1)
+        x1 <- x1 + (x0 - x1) * t
+        y1 <- y1 + (y0 - y1) * t
+        z1 <- INV_NEAR
+    end
+    inv_line(inv_cx0 + x0 * inv_focal / z0, inv_cy0 - y0 * inv_focal / z0, inv_cx0 + x1 * inv_focal / z1, inv_cy0 - y1 * inv_focal / z1, color, a)
+end
+
+-- The strength a thing at distance d shows with, fading into the fog.
+proc inv_fog(d: f64) -> u32 in any
+    if d >= INV_FOG then return 0 end
+    k = d / INV_FOG
+    return ((1.0 - k * k) * 256.0) as u32
+end
+
+-- Draws the world the way inv_mode says.
+proc inv_draw_world() in any
+    inv_draw_retro()
+end
+
+-- The retro world: stars, dust, rocks, aliens, scrap, shots, sparks and the blaster's beam as lines.
+proc inv_draw_retro() in any
+    inv_sky_init()
+    inv_fade()
+    inv_draw_stars()
+    inv_draw_dust()
+    s = &inv_ship
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if rk.live then inv_draw_rock(rk) end
+    end
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if al.live then inv_draw_alien(al) end
+    end
+    for i in 0 .. INV_SCRAPS do
+        sc = &inv_scraps[i]
+        if sc.live then inv_draw_scrap(sc) end
+    end
+    for i in 0 .. INV_SHOTS do
+        sh = &inv_shots[i]
+        if sh.live then
+            var color = INV_C_SHOT
+            var tail = 0.022
+            if sh.kind == INV_SHOT_LASER then
+                color <- INV_C_LASER
+                tail <- 0.03
+            elif sh.kind == INV_SHOT_ALIEN then
+                color <- INV_C_ALIEN_SHOT
+                tail <- 0.06
+            end
+            rx = inv_delta(sh.x - s.x)
+            ry = inv_delta(sh.y - s.y)
+            rz = inv_delta(sh.z - s.z)
+            d = float.sqrt(rx * rx + ry * ry + rz * rz)
+            inv_view(rx, ry, rz)
+            ax = inv_vx
+            ay = inv_vy
+            az = inv_vz
+            inv_view(rx - (sh.vx - s.vx) * tail, ry - (sh.vy - s.vy) * tail, rz - (sh.vz - s.vz) * tail)
+            inv_edge3(ax, ay, az, inv_vx, inv_vy, inv_vz, color, inv_fog(d))
+        end
+    end
+    for i in 0 .. INV_SPARKS do
+        sp = &inv_sparks[i]
+        if sp.live then
+            rx = inv_delta(sp.x - s.x)
+            ry = inv_delta(sp.y - s.y)
+            rz = inv_delta(sp.z - s.z)
+            d = float.sqrt(rx * rx + ry * ry + rz * rz)
+            k = sp.life / sp.span
+            a = ((inv_fog(d) as f64) * k) as u32
+            inv_view(rx, ry, rz)
+            ax = inv_vx
+            ay = inv_vy
+            az = inv_vz
+            inv_view(rx - sp.vx * 0.04, ry - sp.vy * 0.04, rz - sp.vz * 0.04)
+            inv_edge3(ax, ay, az, inv_vx, inv_vy, inv_vz, sp.color, a)
+        end
+    end
+    if inv_beam > 0.0 then
+        rx = inv_delta(inv_beam_x - s.x)
+        ry = inv_delta(inv_beam_y - s.y)
+        rz = inv_delta(inv_beam_z - s.z)
+        inv_view(rx, ry, rz)
+        a = (inv_beam / 0.5 * 256.0) as u32
+        inv_edge3(0.0, -6.0, 8.0, inv_vx, inv_vy, inv_vz, INV_C_LASER, a)
+        inv_edge3(1.0, -6.0, 8.0, inv_vx + 1.0, inv_vy, inv_vz, 0xFFFFFF, a / 2)
+    end
+end
+
+proc inv_draw_stars() in any
+    s = &inv_ship
+    for i in 0 .. INV_STARS do
+        z = inv_star_x[i] * s.fx + inv_star_y[i] * s.fy + inv_star_z[i] * s.fz
+        if z > 0.1 then
+            x = inv_star_x[i] * s.rx + inv_star_y[i] * s.ry + inv_star_z[i] * s.rz
+            y = inv_star_x[i] * s.ux + inv_star_y[i] * s.uy + inv_star_z[i] * s.uz
+            sx = inv_floor(inv_cx0 + x * inv_focal / z)
+            sy = inv_floor(inv_cy0 - y * inv_focal / z)
+            b = inv_star_b[i]
+            var color: u32 = 0xC8D8FF
+            if i % 7 == 0 then color <- 0xFFE0B0 end
+            inv_add(sx, sy, color, b)
+            if b > 160 then
+                inv_add(sx + 1, sy, color, b / 3)
+                inv_add(sx - 1, sy, color, b / 3)
+                inv_add(sx, sy + 1, color, b / 3)
+                inv_add(sx, sy - 1, color, b / 3)
+            end
+        end
+    end
+end
+
+-- The dust: points in a tile around the ship that streak past when it flies, so that speed shows.
+proc inv_draw_dust() in any
+    s = &inv_ship
+    half = INV_DUST_TILE * 0.5
+    for i in 0 .. INV_DUST do
+        rx = inv_tile(inv_dust_x[i] - s.x) - half
+        ry = inv_tile(inv_dust_y[i] - s.y) - half
+        rz = inv_tile(inv_dust_z[i] - s.z) - half
+        d = float.sqrt(rx * rx + ry * ry + rz * rz)
+        if d < half then
+            a = ((1.0 - d / half) * 110.0) as u32
+            inv_view(rx, ry, rz)
+            ax = inv_vx
+            ay = inv_vy
+            az = inv_vz
+            inv_view(rx - s.vx * 0.05, ry - s.vy * 0.05, rz - s.vz * 0.05)
+            inv_edge3(ax, ay, az, inv_vx, inv_vy, inv_vz, 0x8090B0, a)
+        end
+    end
+end
+
+-- A coordinate brought into the dust's tile.
+proc inv_tile(v: f64) -> f64 in any
+    k = inv_floor(v / INV_DUST_TILE)
+    return v - (k as f64) * INV_DUST_TILE
+end
+
+-- The edges of a mesh whose corners are in inv_tx, inv_ty, inv_tz.
+proc inv_draw_edges(e: @u64, n: u64, color: u32, a: u32) in any
+    for k in 0 .. n do
+        i = e[k * 2]
+        j = e[k * 2 + 1]
+        inv_edge3(inv_tx[i], inv_ty[i], inv_tz[i], inv_tx[j], inv_ty[j], inv_tz[j], color, a)
+    end
+end
+
+proc inv_draw_rock(rk: @InvRock) in any
+    s = &inv_ship
+    rx = inv_delta(rk.x - s.x)
+    ry = inv_delta(rk.y - s.y)
+    rz = inv_delta(rk.z - s.z)
+    d = float.sqrt(rx * rx + ry * ry + rz * rz)
+    r = inv_rock_radius(rk.size)
+    a = inv_fog(d)
+    if a == 0 or rx * s.fx + ry * s.fy + rz * s.fz < -r then return end
+    c = inv_cos(rk.ang)
+    n = inv_sin(rk.ang)
+    base = rk.shape * INV_ROCK_VERTS * 3
+    for v in 0 .. INV_ROCK_VERTS do
+        px = inv_rock_v[base + v * 3] * r
+        py = inv_rock_v[base + v * 3 + 1] * r
+        pz = inv_rock_v[base + v * 3 + 2] * r
+        kd = rk.ax * px + rk.ay * py + rk.az * pz
+        qx = px * c + (rk.ay * pz - rk.az * py) * n + rk.ax * kd * (1.0 - c)
+        qy = py * c + (rk.az * px - rk.ax * pz) * n + rk.ay * kd * (1.0 - c)
+        qz = pz * c + (rk.ax * py - rk.ay * px) * n + rk.az * kd * (1.0 - c)
+        inv_view(rx + qx, ry + qy, rz + qz)
+        inv_tx[v] <- inv_vx
+        inv_ty[v] <- inv_vy
+        inv_tz[v] <- inv_vz
+    end
+    inv_draw_edges(&inv_rock_e[0], INV_ROCK_EDGES, INV_C_ROCK, a)
+end
+
+proc inv_draw_alien(al: @InvAlien) in any
+    s = &inv_ship
+    rx = inv_delta(al.x - s.x)
+    ry = inv_delta(al.y - s.y)
+    rz = inv_delta(al.z - s.z)
+    d = float.sqrt(rx * rx + ry * ry + rz * rz)
+    a = inv_fog(d)
+    if a == 0 or rx * s.fx + ry * s.fy + rz * s.fz < -30.0 then return end
+    c = inv_cos(al.ang)
+    n = inv_sin(al.ang)
+    for v in 0 .. INV_ALIEN_VERTS do
+        px = inv_alien_v[v * 3] * 14.0
+        py = inv_alien_v[v * 3 + 1] * 14.0
+        pz = inv_alien_v[v * 3 + 2] * 14.0
+        inv_view(rx + px * c - pz * n, ry + py, rz + px * n + pz * c)
+        inv_tx[v] <- inv_vx
+        inv_ty[v] <- inv_vy
+        inv_tz[v] <- inv_vz
+    end
+    inv_draw_edges(&inv_alien_e[0], INV_ALIEN_EDGES, INV_C_ALIEN, a)
+end
+
+proc inv_draw_scrap(sc: @InvScrap) in any
+    s = &inv_ship
+    rx = inv_delta(sc.x - s.x)
+    ry = inv_delta(sc.y - s.y)
+    rz = inv_delta(sc.z - s.z)
+    d = float.sqrt(rx * rx + ry * ry + rz * rz)
+    var a = inv_fog(d)
+    if a == 0 or rx * s.fx + ry * s.fy + rz * s.fz < -10.0 then return end
+    if sc.life < 5.0 and (inv_blink / 6) % 2 == 0 then a <- a / 3 end
+    c = inv_cos(sc.ang)
+    n = inv_sin(sc.ang)
+    for v in 0 .. 8 do
+        px = inv_cube_v[v * 3] * 5.0
+        py = inv_cube_v[v * 3 + 1] * 5.0
+        pz = inv_cube_v[v * 3 + 2] * 5.0
+        qx = px * c - pz * n
+        qz = px * n + pz * c
+        qy = py * c - qz * n
+        qz2 = py * n + qz * c
+        inv_view(rx + qx, ry + qy, rz + qz2)
+        inv_tx[v] <- inv_vx
+        inv_ty[v] <- inv_vy
+        inv_tz[v] <- inv_vz
+    end
+    var color = INV_C_SCRAP
+    if sc.repair then color <- INV_C_REPAIR end
+    inv_draw_edges(&inv_cube_e[0], INV_CUBE_EDGES, color, a)
+end
+
+-- Texts in the kernel's 8 x 8 font, each pixel a square of scale, added at full strength; the x after them.
+proc inv_text(x: u64, y: u64, p: @u8, n: u64, scale: u64, color: u32) -> u64 in any
+    var at = x
+    for i in 0 .. n do
+        var g = p[i]
+        if g < 32 or (g > 126 and g < 160) then g <- ' ' end
+        base = (g - 32) as u64 * 8
+        for row in 0 .. 8 do
+            bits = inv_font[base + row] as u64
+            for col in 0 .. 8 do
+                if bits & (0x80 >> col) != 0 then inv_box(at + col * scale, y + row * scale, scale, scale, color, 256) end
+            end
+        end
+        at <- at + 8 * scale
+    end
+    return at
+end
+
+proc inv_str(x: u64, y: u64, s: str, scale: u64, color: u32) -> u64 in any
+    return inv_text(x, y, &s.bytes[0], s.len, scale, color)
+end
+
+-- A text centred across the window.
+proc inv_str_mid(y: u64, s: str, scale: u64, color: u32) in any
+    w = s.len * 8 * scale
+    var x: u64 = 0
+    if inv_fw > w then x <- (inv_fw - w) / 2 end
+    inv_str(x, y, s, scale, color)
+end
+
+-- A number with at least digits digits, zeros in front; the x after it.
+proc inv_num(x: u64, y: u64, v: u64, digits: u64, scale: u64, color: u32) -> u64 in any
+    var buf: [u8; 20]
+    var n: u64 = 0
+    var left = v
+    loop
+        buf[n] <- '0' + (left % 10) as u8
+        n <- n + 1
+        left <- left / 10
+        if left == 0 or n >= 20 then break end
+    end
+    while n < digits and n < 20 do
+        buf[n] <- '0'
+        n <- n + 1
+    end
+    var out: [u8; 20]
+    for i in 0 .. n do out[i] <- buf[n - 1 - i] end
+    return inv_text(x, y, &out[0], n, scale, color)
+end
+
+-- The outline of a rectangle as lines.
+proc inv_frame_box(x: u64, y: u64, w: u64, h: u64, color: u32, a: u32) in any
+    x0 = x as f64
+    y0 = y as f64
+    x1 = (x + w) as f64
+    y1 = (y + h) as f64
+    inv_line(x0, y0, x1, y0, color, a)
+    inv_line(x1, y0, x1, y1, color, a)
+    inv_line(x1, y1, x0, y1, color, a)
+    inv_line(x0, y1, x0, y0, color, a)
+end
+
+-- A bar: its frame, the filled part of a share from 0 to 1, a label above.
+proc inv_bar(x: u64, y: u64, w: u64, h: u64, share: f64, color: u32, label: str) in any
+    u = inv_ui
+    inv_str(x, y - 10 * u, label, u, color)
+    inv_frame_box(x, y, w, h, color, 200)
+    fill = ((w as f64 - 4.0) * inv_clampf(share, 0.0, 1.0)) as u64
+    if fill > 0 then inv_box(x + 2, y + 2, fill, h - 3, color, 110) end
+end
+
+-- The next upgrade's name for the scrap bar.
+proc inv_next_name() -> str in any
+    u = inv_ship.ups
+    if u == INV_UP_CANNON3 then return "NEXT: 3RD CANNON" end
+    if u == INV_UP_CANNON4 then return "NEXT: 4TH CANNON" end
+    if u == INV_UP_LASER then return "NEXT: LASER" end
+    if u == INV_UP_BLASTER then return "NEXT: BLASTER" end
+    return "NEXT: 1000 POINTS"
+end
+
+-- The HUD: the crosshair, score and wave, energy, scrap and blaster bars, the scanner, the wave's banner and the red flash of a hit.
+proc inv_draw_hud() in any
+    s = &inv_ship
+    u = inv_ui
+    w = inv_fw
+    h = inv_fh
+    cx = inv_cx0
+    cy = inv_cy0
+    var cross: u32 = 0x9CFFB0
+    g = 6.0 * (u as f64)
+    l = 16.0 * (u as f64)
+    inv_line(cx - l, cy, cx - g, cy, cross, 220)
+    inv_line(cx + g, cy, cx + l, cy, cross, 220)
+    inv_line(cx, cy - l, cx, cy - g, cross, 220)
+    inv_line(cx, cy + g, cx, cy + l, cross, 220)
+    inv_circle(cx, cy, 11.0 * (u as f64), cross, 90)
+    m = 12 * u
+    x = inv_str(m, m, "SCORE ", u, 0xFFE27A)
+    inv_num(x, m, s.score, 6, u, 0xFFE27A)
+    var wx: u64 = 0
+    if w > 10 * 8 * u + m then wx <- w - 10 * 8 * u - m end
+    x2 = inv_str(wx, m, "WAVE ", u, 0x9CC8FF)
+    inv_num(x2, m, inv_wave, 2, u, 0x9CC8FF)
+    gx = inv_str(m, m + 12 * u, "GUNS ", u, 0x9CC8FF)
+    gx2 = inv_num(gx, m + 12 * u, s.cannons, 1, u, 0x9CC8FF)
+    if s.laser then inv_str(gx2, m + 12 * u, " + LASER", u, INV_C_LASER) end
+    bw = 150 * u
+    bh = 8 * u
+    by = h - m - bh
+    var ec: u32 = 0x4AFF7A
+    if s.energy < 60.0 then ec <- 0xFFD24A end
+    if s.energy < 30.0 then ec <- 0xFF4A3A end
+    inv_bar(m, by, bw, bh, s.energy / 100.0, ec, "ENERGY")
+    if s.energy < 25.0 and s.alive and (inv_blink / 10) % 2 == 0 then inv_str(m, by - 22 * u, "WARNING: LOW ENERGY", u, 0xFF4A3A) end
+    var sx: u64 = 0
+    if w > bw + m then sx <- w - bw - m end
+    inv_bar(sx, by, bw, bh, s.scrap / 100.0, INV_C_SCRAP, inv_next_name())
+    if s.blaster then
+        var bc: u32 = 0xFF8A6A
+        var label = "BLASTER"
+        if s.charge >= INV_BLAST_CHARGE then
+            label <- "BLASTER READY"
+            if (inv_blink / 8) % 2 == 0 then bc <- 0xFFFFFF end
+        end
+        inv_bar(sx, by - 24 * u, bw, bh / 2 + 1, s.charge / INV_BLAST_CHARGE, bc, label)
+    end
+    inv_draw_scanner()
+    if inv_banner > 0.0 then
+        a = (inv_minf(1.0, inv_banner) * 255.0) as u32
+        var buf: [u8; 16]
+        word = "WAVE "
+        for i in 0 .. word.len do buf[i] <- word.bytes[i] end
+        var n = word.len
+        var v = inv_wave
+        var digits: [u8; 8]
+        var k: u64 = 0
+        loop
+            digits[k] <- '0' + (v % 10) as u8
+            k <- k + 1
+            v <- v / 10
+            if v == 0 or k >= 8 then break end
+        end
+        while k > 0 do
+            k <- k - 1
+            buf[n] <- digits[k]
+            n <- n + 1
+        end
+        sc = 4 * u
+        tw = n * 8 * sc
+        var tx: u64 = 0
+        if w > tw then tx <- (w - tw) / 2 end
+        inv_text(tx, h / 4, &buf[0], n, sc, ((a * 0x9C / 256) << 16) | ((a * 0xC8 / 256) << 8) | a)
+    end
+    if s.flash > 0.0 then
+        a = (s.flash / 0.35 * 140.0) as u32
+        t = 6 * u
+        inv_box(0, 0, w, t, 0xFF2020, a)
+        inv_box(0, h - t, w, t, 0xFF2020, a)
+        inv_box(0, t, t, h - 2 * t, 0xFF2020, a)
+        inv_box(w - t, t, t, h - 2 * t, 0xFF2020, a)
+    end
+end
+
+-- A circle of 24 lines.
+proc inv_circle(cx: f64, cy: f64, r: f64, color: u32, a: u32) in any
+    var px = cx + r
+    var py = cy
+    for k in 1 .. 25 do
+        t = (k as f64) * INV_TAU / 24.0
+        nx = cx + r * inv_cos(t)
+        ny = cy + r * inv_sin(t)
+        inv_line(px, py, nx, ny, color, a)
+        px <- nx
+        py <- ny
+    end
+end
+
+-- The scanner below the middle: the plane around the ship seen from above, ahead upwards, each thing a dot on a stalk that shows how far above or below it is.
+proc inv_draw_scanner() in any
+    s = &inv_ship
+    u = inv_ui as f64
+    r = 54.0 * u
+    cx = inv_cx0
+    cy = (inv_fh as f64) - r * 0.6 - 14.0 * u
+    inv_ellipse(cx, cy, r, r * 0.45, 0x5A8CFF, 120)
+    inv_line(cx - r, cy, cx + r, cy, 0x5A8CFF, 60)
+    inv_line(cx, cy - r * 0.45, cx, cy + r * 0.45, 0x5A8CFF, 60)
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if rk.live then inv_blip(rk.x, rk.y, rk.z, cx, cy, r, INV_C_ROCK) end
+    end
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if al.live then inv_blip(al.x, al.y, al.z, cx, cy, r, INV_C_ALIEN) end
+    end
+    for i in 0 .. INV_SCRAPS do
+        sc = &inv_scraps[i]
+        if sc.live then
+            var color = INV_C_SCRAP
+            if sc.repair then color <- INV_C_REPAIR end
+            inv_blip(sc.x, sc.y, sc.z, cx, cy, r, color)
+        end
+    end
+end
+
+proc inv_ellipse(cx: f64, cy: f64, rx: f64, ry: f64, color: u32, a: u32) in any
+    var px = cx + rx
+    var py = cy
+    for k in 1 .. 33 do
+        t = (k as f64) * INV_TAU / 32.0
+        nx = cx + rx * inv_cos(t)
+        ny = cy + ry * inv_sin(t)
+        inv_line(px, py, nx, ny, color, a)
+        px <- nx
+        py <- ny
+    end
+end
+
+proc inv_blip(x: f64, y: f64, z: f64, cx: f64, cy: f64, r: f64, color: u32) in any
+    s = &inv_ship
+    dx = inv_delta(x - s.x)
+    dy = inv_delta(y - s.y)
+    dz = inv_delta(z - s.z)
+    k = r / INV_FOG
+    px = (dx * s.rx + dy * s.ry + dz * s.rz) * k
+    pz = (dx * s.fx + dy * s.fy + dz * s.fz) * k
+    py = (dx * s.ux + dy * s.uy + dz * s.uz) * k
+    if px * px + pz * pz > r * r then return end
+    bx = cx + px
+    bz = cy - pz * 0.45
+    by = bz - py * 0.45
+    inv_line(bx, bz, bx, by, color, 110)
+    inv_add(inv_floor(bx), inv_floor(by), color, 256)
+    inv_add(inv_floor(bx) + 1, inv_floor(by), color, 256)
+    inv_add(inv_floor(bx), inv_floor(by) + 1, color, 256)
+    inv_add(inv_floor(bx) + 1, inv_floor(by) + 1, color, 256)
+end

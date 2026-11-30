@@ -1,0 +1,4 @@
+name TamX Invaders
+version 1.0.0
+needs 1.1.0
+icon icon.ppm

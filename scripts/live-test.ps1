@@ -1,0 +1,226 @@
+﻿# Installs the programs on tamxos-next with a shortcut for tam and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH.
+param(
+    [string]$ServerHost = "",
+    [string]$RemoteAlias = "",
+    [int]$Port = 2223,
+    [string]$User = "tam",
+    [string]$Container = "tamxos-next",
+    [int]$TimeoutSeconds = 20
+)
+
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "site.ps1")
+if ($RemoteAlias -eq "") { $RemoteAlias = Get-SiteAlias }
+if ($ServerHost -eq "") { $ServerHost = Get-SiteHost $RemoteAlias }
+
+$common = @("-i", (Get-SiteKey), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$env:TEMP/tamxos-known-hosts", "-o", "ConnectTimeout=$TimeoutSeconds", "-o", "PreferredAuthentications=publickey", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR")
+$sshOptions = @("-p", "$Port") + $common
+$target = "$User@$ServerHost"
+$alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+$iterations = 10000
+$failures = 0
+
+function Check([bool]$ok, [string]$what, [string]$detail) {
+    if ($ok) {
+        Write-Output "OK: $what"
+    } else {
+        Write-Output "FAIL: $what"
+        if ($detail -ne "") { Write-Output $detail }
+        $script:failures++
+    }
+}
+
+# The server takes one SSH session per client slot; a connection right after another may be dropped, so an empty answer is retried.
+function Remote([string]$command) {
+    $out = ""
+    for ($try = 1; $try -le 3; $try++) {
+        $out = (& ssh @sshOptions $target $command 2>&1 | Out-String)
+        if ($out.Trim() -ne "") { return $out }
+        Start-Sleep -Seconds 3
+    }
+    return $out
+}
+
+function New-Secret([int]$length) {
+    $bytes = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes($length)
+    return -join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
+}
+
+# The hash string TamXOs stores, computed here with a fresh salt, so the password never crosses the network.
+function Get-PasswordHash([string]$text) {
+    $salt = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(16)
+    $hash = [System.Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2([System.Text.Encoding]::UTF8.GetBytes($text), $salt, $iterations, [System.Security.Cryptography.HashAlgorithmName]::SHA256, 32)
+    return 'pbkdf2-sha256$' + $iterations + '$' + [Convert]::ToHexString($salt).ToLower() + '$' + [Convert]::ToHexString($hash).ToLower()
+}
+
+# Bash prelude run inside the container: connects to QMP, checks the greeting, negotiates, and gives qmp() which sends one command and waits for its answer; events in between are skipped.
+$qmpPrelude = @'
+exec 3<>/dev/tcp/127.0.0.1/4444 || { echo QMP-NOCONNECT; exit 1; }
+qmp_wait() {
+    local line
+    while IFS= read -r -t 5 line <&3; do
+        case "$line" in
+            '{"return"'*) return 0 ;;
+            '{"error"'*) echo "QMP-ERROR $line"; return 1 ;;
+        esac
+    done
+    echo "QMP-TIMEOUT"
+    return 1
+}
+qmp() {
+    printf '%s\n' "$1" >&3
+    qmp_wait || exit 1
+}
+IFS= read -r -t 5 greeting <&3 || { echo QMP-NOGREETING; exit 1; }
+case "$greeting" in
+    *'"QMP"'*) ;;
+    *) echo "QMP-BADGREETING $greeting"; exit 1 ;;
+esac
+qmp '{"execute":"qmp_capabilities"}'
+'@
+
+function Qmp-Line($command) {
+    return "qmp '" + ($command | ConvertTo-Json -Compress -Depth 10) + "'"
+}
+
+# Runs the steps in one QMP connection; Ok is false when the connection, a command or a timeout failed.
+function Invoke-Qmp([string[]]$steps) {
+    $ErrorActionPreference = "Continue"
+    $text = ($qmpPrelude + "`n" + ($steps -join "`n") + "`necho QMP-DONE`nexit 0`n") -replace "`r", ""
+    $out = ($text | & ssh $RemoteAlias "docker exec -i $Container timeout 300 bash -s" 2>&1 | Out-String)
+    return [pscustomobject]@{ Ok = ($out -match "QMP-DONE"); Output = $out }
+}
+
+# Steps that press and release one key, or a chord of keys, by QEMU qcodes and give the guest time to take the bytes.
+function Key-Steps([string[]]$qcodes) {
+    $keys = @()
+    foreach ($q in $qcodes) { $keys += [ordered]@{ type = "qcode"; data = $q } }
+    $command = [ordered]@{ execute = "send-key"; arguments = [ordered]@{ keys = $keys } }
+    return @((Qmp-Line $command), "sleep 0.06")
+}
+
+$special = @{ ' ' = 'spc'; '/' = 'slash'; '.' = 'dot'; '-' = 'minus' }
+# Steps that type text of a-z, 0-9, space, slash, dot and minus with the us layout.
+function Type-Steps([string]$text, [bool]$enter) {
+    $steps = @()
+    foreach ($c in $text.ToCharArray()) {
+        if ($special.ContainsKey([string]$c)) { $steps += Key-Steps @($special[[string]$c]) }
+        elseif (($c -ge 'a' -and $c -le 'z') -or ($c -ge '0' -and $c -le '9')) { $steps += Key-Steps @([string]$c) }
+        else { throw "cannot type '$c'" }
+    }
+    if ($enter) { $steps += Key-Steps @("ret") }
+    return $steps
+}
+
+# The comma keeps the one step an array, or a list that starts with a pause would be joined into one string.
+function Pause([double]$seconds) { return ,@("sleep $seconds") }
+
+# Steps that hold one key down for the given seconds, so a program with raw keys sees a press and, later, the release.
+function Hold-Steps([string]$qcode, [double]$seconds) {
+    $steps = @()
+    foreach ($down in @($true, $false)) {
+        $events = @([ordered]@{ type = "key"; data = [ordered]@{ down = $down; key = [ordered]@{ type = "qcode"; data = $qcode } } })
+        $steps += Qmp-Line ([ordered]@{ execute = "input-send-event"; arguments = [ordered]@{ events = $events } })
+        if ($down) { $steps += "sleep $seconds" }
+    }
+    return $steps + @("sleep 0.3")
+}
+
+# The id of the newest live process of the throwaway user running the program.
+function Find-Process([string]$program) {
+    $ps = Remote "ps"
+    $id = ""
+    foreach ($line in ($ps -split "`n")) {
+        if ($line -match "^\s*(\d+)\s+$name\s+(wait|ready|running|sleep)\s.*\s$program(\s|$)") { $id = $Matches[1] }
+    }
+    return $id
+}
+
+function Ends-Done([string]$id) {
+    $ps = Remote "ps"
+    return [pscustomobject]@{ Ok = ($ps -match "(?m)^\s*$id\s+$name\s+done 0\s"); Output = $ps }
+}
+
+# True when the log holds the lines in this order.
+function In-Order([string]$log, [string[]]$lines) {
+    $at = 0
+    foreach ($line in $lines) {
+        $i = $log.IndexOf($line, $at)
+        if ($i -lt 0) { return $false }
+        $at = $i + $line.Length
+    }
+    return $true
+}
+
+$name = "lt" + (New-Secret 6)
+$password = New-Secret 16
+$created = $false
+$loggedIn = $false
+$madeShortcut = $false
+$game = "TamX Invaders"
+
+try {
+    # 1: the programs go to /programs/ with tam's shortcut and its picture, unless tam has the shortcut already.
+    $had = (Remote "shortcut") -match "(?m)^$([regex]::Escape($game)): "
+    $installArgs = @{ Instance = "next"; User = $User; Port = $Port }
+    if (-not $had) { $installArgs["Shortcut"] = $true }
+    $install = (& (Join-Path $PSScriptRoot "install.ps1") @installArgs 2>&1 | Out-String)
+    Write-Output $install.TrimEnd()
+    Check ($LASTEXITCODE -eq 0) "install.ps1 installed the programs on $Container" ""
+    if (-not $had) {
+        $madeShortcut = $true
+        $list = Remote "shortcut"
+        Check ($list -match "(?m)^$([regex]::Escape($game)): start /programs/tamxinvaders") "tam's shortcut $game starts /programs/tamxinvaders" $list
+    }
+
+    $probe = Invoke-Qmp @()
+    if (-not $probe.Ok) {
+        Check $false "QMP answers inside $Container" $probe.Output
+        throw "no QMP"
+    }
+    Write-Output "OK: QMP answers inside $Container"
+    $set = Remote "keymap us"
+    Check ($set -match "keymap us") "tam set the layout us" $set
+
+    # 2: a throwaway user logs in at the console and opens a shell window.
+    $added = Remote "useradd $name $(Get-PasswordHash $password)"
+    $created = $added -match "added user $name "
+    Check $created "tam added $name" $added
+    if (-not $created) { throw "no test user" }
+    $login = Invoke-Qmp ((Key-Steps @("esc")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 0.3) + (Type-Steps $name $false) + (Key-Steps @("tab")) + (Pause 0.3) + (Type-Steps $password $true) + (Pause 2) + (Key-Steps @("ret")) + (Pause 1))
+    Check $login.Ok "QMP typed the login with Tab between name and password and opened a shell window" $login.Output
+    $loggedIn = $login.Ok
+
+    # 3: TamX Invaders starts from the shell, Enter starts a run, Space fires while the arrows turn and W thrusts, Esc pauses, the pause menu's last entry goes back to the title and the title's last entry ends the game.
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxinvaders" $true) + (Pause 8))
+    Check $start.Ok "QMP typed start /programs/tamxinvaders" $start.Output
+    $pid3 = Find-Process "tamxinvaders"
+    Check ($pid3 -ne "") "ps shows tamxinvaders running as $name" (Remote "ps")
+    $k = Invoke-Qmp ((Key-Steps @("ret")) + (Pause 1) + (Hold-Steps "spc" 3) + (Hold-Steps "right" 1.5) + (Hold-Steps "w" 1) + (Pause 4) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1.5) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $k.Ok "QMP started a run, fired, turned, thrust, paused and went back to the title and out" $k.Output
+    $log = Remote "log $pid3"
+    Check (In-Order $log @("tamxinvaders: ready", "tamxinvaders: start", "tamxinvaders: fps", "tamxinvaders: pause", "tamxinvaders: bye")) "tamxinvaders logged ready, start, its frame rate, pause and bye in order" $log
+    foreach ($m in [regex]::Matches($log, "tamxinvaders: fps [^\r\n]*")) { Write-Output $m.Value }
+    $done = Ends-Done $pid3
+    Check $done.Ok "ps shows tamxinvaders done with 0" $done.Output
+} catch {
+    Write-Output "FAIL: $($_.Exception.Message)"
+    $failures++
+} finally {
+    # A shell takes Esc as the start of a sequence and would eat the next byte, so Enter comes between.
+    if ($loggedIn) { Invoke-Qmp ((Key-Steps @("esc")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 0.3) + (Type-Steps "logout" $true) + (Pause 1)) | Out-Null }
+    if ($created) {
+        $gone = Remote "userdel $name"
+        # userdel keeps the home, so the throwaway user's goes with it.
+        Remote "rm -r /home/$name" | Out-Null
+        Check ($gone -match "removed user $name") "userdel removed $name" $gone
+    }
+    if ($madeShortcut) {
+        $rm = Remote "shortcut rm `"$game`""
+        Check ($rm -match "removed $([regex]::Escape($game))") "tam's shortcut $game went again" $rm
+    }
+}
+
+if ($failures -eq 0) { Write-Output "OK: live test passed"; exit 0 }
+Write-Output "FAIL: $failures check(s) failed"
+exit 1

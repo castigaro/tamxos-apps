@@ -1,0 +1,546 @@
+-- TamX Invaders: fly through space, shoot the rocks that split and the aliens that keep you from your work, collect scrap for upgrades and chase the best ten runs; start /programs/tamxinvaders from a desktop session or its icon. The mouse aims, W and S thrust, A and D slide, Q and E roll, the left button fires, the right one the blaster, Esc pauses.
+
+use "/lib/sys.tmxl"
+use "/lib/ui/ui.tmxl"
+use "game.tmxl"
+use "render.tmxl"
+use "sound.tmxl"
+
+const INV_START_W: u64 = 1024
+const INV_START_H: u64 = 640
+const INV_MIN_W: u64 = 480
+const INV_MIN_H: u64 = 320
+const INV_TICK_MS: f64 = 1000.0 / 60.0
+-- Radians the ship turns per count of the mouse, and per second on the arrow keys.
+const INV_MOUSE_TURN: f64 = 0.0022
+const INV_KEY_TURN: f64 = 1.8
+
+const INV_ST_TITLE: u64 = 0
+const INV_ST_PLAY: u64 = 1
+const INV_ST_PAUSE: u64 = 2
+const INV_ST_OVER: u64 = 3
+const INV_ST_ENTRY: u64 = 4
+
+-- Scan codes of set 1, the arrows with 0x100 for their E0 prefix.
+const INV_K_ESC: u64 = 0x01
+const INV_K_BACK: u64 = 0x0E
+const INV_K_Q: u64 = 0x10
+const INV_K_W: u64 = 0x11
+const INV_K_E: u64 = 0x12
+const INV_K_ENTER: u64 = 0x1C
+const INV_K_A: u64 = 0x1E
+const INV_K_S: u64 = 0x1F
+const INV_K_D: u64 = 0x20
+const INV_K_F: u64 = 0x21
+const INV_K_SPACE: u64 = 0x39
+const INV_K_UP: u64 = 0x148
+const INV_K_LEFT: u64 = 0x14B
+const INV_K_RIGHT: u64 = 0x14D
+const INV_K_DOWN: u64 = 0x150
+const INV_MENU_ITEMS: u64 = 4
+
+const INV_SCORES: str = "tamxinvaders.scores"
+
+static inv_req : WinReq
+static inv_ev : Event
+static inv_grant : UiPixels
+static inv_px : @u32
+static inv_w : u64
+static inv_h : u64
+static inv_max_w : u64
+static inv_max_h : u64
+static inv_state : u64
+static inv_sel : u64
+static inv_quit : bool
+static inv_keys : [bool; 512]
+static inv_buttons : u64
+static inv_mdx : i64
+static inv_mdy : i64
+static inv_mouse_taken : bool
+static inv_over_time : f64
+static inv_rank : u64
+static inv_name : [u8; 3]
+static inv_name_n : u64
+static inv_new_rank : u64
+static inv_fps_frames : u64
+static inv_fps_since : u64
+-- Milliseconds spent in the ticks, the drawing and the flush since the last frame-rate line.
+static inv_ms_tick : u64
+static inv_ms_draw : u64
+static inv_ms_flush : u64
+static inv_hs_buf : [u8; 512]
+static inv_file : FileReq
+-- The scan codes of A to Z, for the initials.
+static inv_letter_codes : [u64; 26] = [0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C]
+
+proc inv_log_num(text: str, v: u64) in any
+    sys_print(text)
+    sys_print_dec(v)
+end
+
+-- Reads the best runs from the file in the working directory, the home when the icon started the game.
+proc inv_hs_load() in any
+    inv_file.path <- &INV_SCORES.bytes[0]
+    inv_file.path_len <- INV_SCORES.len
+    inv_file.offset <- 0
+    inv_file.buf <- &inv_hs_buf[0]
+    inv_file.len <- 512
+    n = sys_read(&inv_file)
+    if n == SYS_FAIL then
+        inv_hs_n <- 0
+        return
+    end
+    inv_hs_parse(&inv_hs_buf[0], n)
+end
+
+proc inv_hs_save() in any
+    n = inv_hs_text(&inv_hs_buf[0], 512)
+    if sys_save(&INV_SCORES.bytes[0], INV_SCORES.len, &inv_hs_buf[0], n) then
+        sys_print("tamxinvaders: highscores saved\n")
+    else
+        sys_print("tamxinvaders: highscores not saved\n")
+    end
+end
+
+-- Takes the mouse for flying or gives it back for the menus.
+proc inv_take_mouse(on: bool) in any
+    if on == inv_mouse_taken then return end
+    sys_mouse_raw(on)
+    inv_mouse_taken <- on
+    inv_mdx <- 0
+    inv_mdy <- 0
+    inv_buttons <- 0
+end
+
+proc inv_keys_clear() in any
+    for i in 0 .. 512 do inv_keys[i] <- false end
+    inv_buttons <- 0
+end
+
+proc inv_key(code: u64) -> f64 in any
+    if inv_keys[code & 511] then return 1.0 end
+    return 0.0
+end
+
+proc inv_start_game() in any
+    inv_reset(sys_uptime_ms() xor sys_time(TIME_UTC), false)
+    inv_state <- INV_ST_PLAY
+    inv_sel <- 0
+    inv_keys_clear()
+    inv_take_mouse(true)
+    sys_print("tamxinvaders: start\n")
+end
+
+proc inv_to_title() in any
+    inv_reset(sys_uptime_ms(), true)
+    inv_state <- INV_ST_TITLE
+    inv_sel <- 0
+    inv_take_mouse(false)
+end
+
+proc inv_pause() in any
+    inv_state <- INV_ST_PAUSE
+    inv_sel <- 0
+    inv_keys_clear()
+    inv_take_mouse(false)
+    sys_print("tamxinvaders: pause\n")
+end
+
+proc inv_resume() in any
+    inv_state <- INV_ST_PLAY
+    inv_keys_clear()
+    inv_take_mouse(true)
+end
+
+-- Acts on menu entry k of the title or the pause.
+proc inv_choose(k: u64) in any
+    if k == 0 then
+        if inv_state == INV_ST_TITLE then inv_start_game() else inv_resume() end
+    elif k == 1 then
+        inv_mode <- (inv_mode + 1) % INV_MODES
+    elif k == 2 then
+        inv_music_set(not inv_music)
+    elif k == 3 then
+        if inv_state == INV_ST_TITLE then inv_quit <- true else inv_to_title() end
+    end
+end
+
+-- The menu's first row and the height of a row.
+proc inv_menu_top() -> u64 in any
+    if inv_state == INV_ST_TITLE then return inv_h * 38 / 100 end
+    return inv_h * 45 / 100
+end
+
+proc inv_menu_row() -> u64 in any
+    return 12 * (inv_ui + 1)
+end
+
+-- The menu entry at y, INV_NONE for none.
+proc inv_menu_at(y: u64) -> u64 in any
+    top = inv_menu_top()
+    row = inv_menu_row()
+    if y < top then return INV_NONE end
+    k = (y - top) / row
+    if k >= INV_MENU_ITEMS then return INV_NONE end
+    return k
+end
+
+-- The game is over: whether the run makes the list decides between the initials and the title.
+proc inv_game_over() in any
+    inv_state <- INV_ST_OVER
+    inv_over_time <- 0.0
+    inv_rank <- inv_hs_rank(inv_ship.score)
+    inv_new_rank <- INV_NONE
+    inv_take_mouse(false)
+    inv_keys_clear()
+    inv_log_num("tamxinvaders: over score ", inv_ship.score)
+    inv_log_num(" wave ", inv_wave)
+    sys_print("\n")
+end
+
+proc inv_over_done() in any
+    if inv_rank != INV_NONE then
+        inv_state <- INV_ST_ENTRY
+        inv_name_n <- 0
+    else
+        inv_to_title()
+    end
+end
+
+proc inv_entry_done() in any
+    if inv_name_n == 0 then return end
+    while inv_name_n < 3 do
+        inv_name[inv_name_n] <- ' '
+        inv_name_n <- inv_name_n + 1
+    end
+    score = inv_ship.score
+    inv_to_title()
+    inv_new_rank <- inv_hs_insert(score, &inv_name[0])
+    inv_hs_save()
+end
+
+-- A key went down or up.
+proc inv_on_key(code: u64, down: bool) in any
+    inv_keys[code & 511] <- down
+    if not down then return end
+    st = inv_state
+    if st == INV_ST_PLAY then
+        if code == INV_K_ESC then inv_pause() end
+    elif st == INV_ST_TITLE or st == INV_ST_PAUSE then
+        if code == INV_K_UP or code == INV_K_W then
+            if inv_sel == 0 then inv_sel <- INV_MENU_ITEMS - 1 else inv_sel <- inv_sel - 1 end
+        elif code == INV_K_DOWN or code == INV_K_S then
+            inv_sel <- (inv_sel + 1) % INV_MENU_ITEMS
+        elif code == INV_K_ENTER or code == INV_K_SPACE then
+            inv_choose(inv_sel)
+        elif code == INV_K_ESC and st == INV_ST_PAUSE then
+            inv_resume()
+        end
+    elif st == INV_ST_OVER then
+        if inv_over_time > 1.0 and (code == INV_K_ENTER or code == INV_K_SPACE or code == INV_K_ESC) then inv_over_done() end
+    elif st == INV_ST_ENTRY then
+        if code == INV_K_ENTER then
+            inv_entry_done()
+        elif code == INV_K_BACK then
+            if inv_name_n > 0 then inv_name_n <- inv_name_n - 1 end
+        elif code == INV_K_ESC then
+            inv_to_title()
+        elif inv_name_n < 3 then
+            for i in 0 .. 26 do
+                if inv_letter_codes[i] == code then
+                    inv_name[inv_name_n] <- 'A' + i as u8
+                    inv_name_n <- inv_name_n + 1
+                end
+            end
+        end
+    end
+end
+
+-- Takes a new size from the desktop: the frame is cleared and drawn at it before the window takes it.
+proc inv_resize(w: u64, h: u64) in any
+    if w < INV_MIN_W or h < INV_MIN_H or w > inv_max_w or h > inv_max_h then return end
+    inv_w <- w
+    inv_h <- h
+    for i in 0 .. w * h do inv_px[i] <- 0 end
+    inv_draw()
+    sys_resize(w, h)
+    sys_flush(0, 0, w, h)
+end
+
+-- One event of the window; false when it was closed.
+proc inv_event() -> bool in any
+    e = &inv_ev
+    k = e.kind
+    if k == EV_CLOSE then return false end
+    if k == EV_RESIZE then
+        inv_resize(e.a, e.b)
+    elif k == EV_FOCUS and e.a == 0 then
+        inv_keys_clear()
+        if inv_state == INV_ST_PLAY then inv_pause() end
+    elif k == EV_KEYCODE then
+        inv_on_key(e.a, e.b != 0)
+    elif k == EV_MOUSERAW then
+        inv_mdx <- inv_mdx + e.a as i64
+        inv_mdy <- inv_mdy + e.b as i64
+        inv_buttons <- e.c
+    elif k == EV_MOVE then
+        if inv_state == INV_ST_TITLE or inv_state == INV_ST_PAUSE then
+            at = inv_menu_at(e.b)
+            if at != INV_NONE then inv_sel <- at end
+        end
+    elif k == EV_DOWN then
+        if inv_state == INV_ST_TITLE or inv_state == INV_ST_PAUSE then
+            at = inv_menu_at(e.b)
+            if at != INV_NONE then
+                inv_sel <- at
+                inv_choose(at)
+            end
+        elif inv_state == INV_ST_OVER and inv_over_time > 1.0 then
+            inv_over_done()
+        elif inv_state == INV_ST_PLAY and not inv_mouse_taken then
+            inv_take_mouse(true)
+        end
+    end
+    return true
+end
+
+-- One tick: steering from the keys and the mouse while playing, the title's world drifting while the camera turns slowly.
+proc inv_tick() in any
+    st = inv_state
+    if st == INV_ST_PAUSE then return end
+    i = &inv_input
+    if st == INV_ST_PLAY then
+        i.thrust <- inv_key(INV_K_W) - inv_key(INV_K_S)
+        i.strafe <- inv_key(INV_K_D) - inv_key(INV_K_A)
+        i.yaw <- (inv_mdx as f64) * INV_MOUSE_TURN + (inv_key(INV_K_RIGHT) - inv_key(INV_K_LEFT)) * INV_KEY_TURN * INV_DT
+        i.pitch <- -(inv_mdy as f64) * INV_MOUSE_TURN + (inv_key(INV_K_UP) - inv_key(INV_K_DOWN)) * INV_KEY_TURN * INV_DT
+        i.roll <- (inv_key(INV_K_E) - inv_key(INV_K_Q)) * 1.5 * INV_DT
+        i.fire <- inv_buttons & 1 != 0 or inv_keys[INV_K_SPACE]
+        i.blast <- inv_buttons & 2 != 0 or inv_keys[INV_K_F]
+        inv_mdx <- 0
+        inv_mdy <- 0
+        was = inv_wave
+        inv_step()
+        if inv_wave != was then
+            inv_log_num("tamxinvaders: wave ", inv_wave)
+            sys_print("\n")
+        end
+        if not inv_ship.alive then inv_game_over() end
+    else
+        i.fire <- false
+        i.blast <- false
+        if st == INV_ST_TITLE then inv_turn(0.0016, 0.0005, 0.0) end
+        inv_step()
+        inv_over_time <- inv_over_time + INV_DT
+        if st == INV_ST_OVER and inv_over_time > 2.5 and inv_rank != INV_NONE then inv_over_done() end
+    end
+    inv_sound_events()
+end
+
+proc inv_menu_label(k: u64) -> str in any
+    if k == 0 then
+        if inv_state == INV_ST_TITLE then return "START" end
+        return "RESUME"
+    end
+    if k == 1 then return "GRAPHICS: RETRO" end
+    if k == 2 then
+        if inv_music then return "MUSIC: ON" end
+        return "MUSIC: OFF"
+    end
+    if inv_state == INV_ST_TITLE then return "QUIT" end
+    return "QUIT TO TITLE"
+end
+
+proc inv_draw_menu() in any
+    top = inv_menu_top()
+    row = inv_menu_row()
+    sc = inv_ui + 1
+    for k in 0 .. INV_MENU_ITEMS do
+        label = inv_menu_label(k)
+        y = top + k * row
+        if k == inv_sel then
+            w = (label.len + 4) * 8 * sc
+            var x: u64 = 0
+            if inv_w > w then x <- (inv_w - w) / 2 end
+            inv_str(x, y, ">", sc, 0xFFE27A)
+            inv_str(x + (label.len + 3) * 8 * sc, y, "<", sc, 0xFFE27A)
+            inv_str_mid(y, label, sc, 0xFFFFFF)
+        else
+            inv_str_mid(y, label, sc, 0x6A8CC8)
+        end
+    end
+end
+
+-- The best runs, two columns of five below the menu.
+proc inv_draw_scores(y: u64) in any
+    u = inv_ui
+    inv_str_mid(y, "BEST RUNS", u, 0xFFA43A)
+    if inv_hs_n == 0 then
+        inv_str_mid(y + 14 * u, "NONE YET", u, 0x6A8CC8)
+        return
+    end
+    colw = 15 * 8 * u
+    var x0: u64 = 0
+    if inv_w > 2 * colw + 16 * u then x0 <- (inv_w - 2 * colw - 16 * u) / 2 end
+    for i in 0 .. inv_hs_n do
+        col = i / 5
+        line = i % 5
+        x = x0 + col * (colw + 16 * u)
+        yy = y + 14 * u + line * 11 * u
+        var color: u32 = 0xC8D8FF
+        if i == inv_new_rank and (inv_blink / 10) % 2 == 0 then color <- 0xFFE27A end
+        var at = inv_num(x, yy, i + 1, 2, u, color)
+        at <- inv_str(at, yy, ". ", u, color)
+        at <- inv_text(at, yy, &inv_hs_names[i * 3], 3, u, color)
+        at <- inv_str(at, yy, "  ", u, color)
+        inv_num(at, yy, inv_hs_scores[i], 6, u, color)
+    end
+end
+
+proc inv_draw() in any
+    inv_frame(inv_px, inv_w, inv_h)
+    inv_draw_world()
+    st = inv_state
+    u = inv_ui
+    h = inv_h
+    if st == INV_ST_TITLE then
+        var ts = (inv_w * 9 / 10) / (13 * 8)
+        if ts > 7 then ts <- 7 end
+        if ts < 2 then ts <- 2 end
+        inv_str_mid(h / 10, "TAMX INVADERS", ts, 0x70D8FF)
+        inv_str_mid(h / 10 + 9 * ts, "A GAME FOR TAMXOS", u, 0xFF5AD2)
+        inv_draw_menu()
+        inv_draw_scores(inv_menu_top() + INV_MENU_ITEMS * inv_menu_row() + 10 * u)
+        inv_str_mid(h - 14 * u, "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE", 1, 0x6A8CC8)
+    elif st == INV_ST_PLAY then
+        inv_draw_hud()
+        if not inv_mouse_taken then inv_str_mid(h / 2 + 30 * u, "CLICK TO FLY", u, 0xFFE27A) end
+    elif st == INV_ST_PAUSE then
+        inv_draw_hud()
+        inv_str_mid(h * 25 / 100, "PAUSED", 3 * u, 0xFFFFFF)
+        inv_draw_menu()
+    elif st == INV_ST_OVER then
+        inv_draw_hud()
+        inv_str_mid(h * 30 / 100, "GAME OVER", 4 * u, 0xFF4A3A)
+        x = inv_str((inv_w - 12 * 8 * 2 * u) / 2, h * 30 / 100 + 44 * u, "SCORE ", 2 * u, 0xFFE27A)
+        inv_num(x, h * 30 / 100 + 44 * u, inv_ship.score, 6, 2 * u, 0xFFE27A)
+        if inv_over_time > 1.0 and inv_rank == INV_NONE then inv_str_mid(h * 30 / 100 + 70 * u, "PRESS ENTER", u, 0xC8D8FF) end
+    elif st == INV_ST_ENTRY then
+        inv_str_mid(h * 25 / 100, "NEW HIGHSCORE", 3 * u, 0xFFE27A)
+        inv_str_mid(h * 25 / 100 + 34 * u, "TYPE YOUR INITIALS AND PRESS ENTER", u, 0xC8D8FF)
+        var shown: [u8; 3]
+        for c in 0 .. 3 do
+            if c < inv_name_n then
+                shown[c] <- inv_name[c]
+            elif c == inv_name_n and (inv_blink / 12) % 2 == 0 then
+                shown[c] <- '_'
+            else
+                shown[c] <- ' '
+            end
+        end
+        sc = 6 * u
+        inv_text((inv_w - 3 * 8 * sc) / 2, h * 25 / 100 + 54 * u, &shown[0], 3, sc, 0xFFFFFF)
+    end
+end
+
+-- Without a window, as under tamxlc run: a fixed run of a minute with a fixed seed, firing and turning, its result in the log.
+proc inv_headless() -> u64 in any
+    inv_reset(1, false)
+    inv_input.fire <- true
+    for t in 0 .. 3600 do
+        inv_input.yaw <- 0.012
+        inv_input.pitch <- 0.004 * inv_sin(inv_time)
+        inv_step()
+        inv_snd_n <- 0
+    end
+    inv_log_num("tamxinvaders: headless score ", inv_ship.score)
+    inv_log_num(" wave ", inv_wave)
+    inv_log_num(" energy ", inv_ship.energy as u64)
+    sys_print("\n")
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    title = "TamX Invaders"
+    sys_font(&inv_font[0], SYS_FONT_BYTES)
+    area = ui_win_area(INV_START_W, INV_START_H)
+    var max_w = area >> 32
+    var max_h = area & 0xFFFFFFFF
+    if max_w > 4096 then max_w <- 4096 end
+    if max_h > 4096 then max_h <- 4096 end
+    px = ui_take_pixels(&inv_grant, max_w, max_h)
+    if px == 0 then return inv_headless() end
+    inv_px <- px
+    inv_max_w <- max_w
+    inv_max_h <- max_h
+    fit = ui_win_fit(INV_START_W, INV_START_H, INV_MIN_W, INV_MIN_H)
+    inv_w <- fit >> 32
+    inv_h <- fit & 0xFFFFFFFF
+    inv_req.pixels <- px
+    inv_req.width <- inv_w
+    inv_req.height <- inv_h
+    inv_req.title <- &title.bytes[0]
+    inv_req.title_len <- title.len
+    if not sys_window(&inv_req) then return inv_headless() end
+    sys_resizable(max_w, max_h)
+    if not sys_keys_raw(true) then
+        sys_print("tamxinvaders: no raw keys\n")
+        return 2
+    end
+    now0 = sys_uptime_ms()
+    if inv_sound_init(now0) then sys_print("tamxinvaders: sound on\n") else sys_print("tamxinvaders: sound off\n") end
+    inv_hs_load()
+    inv_new_rank <- INV_NONE
+    inv_to_title()
+    inv_log_num("tamxinvaders: ready ", inv_w)
+    inv_log_num("x", inv_h)
+    sys_print("\n")
+    var last = now0
+    var acc = 0.0
+    inv_fps_since <- now0
+    loop
+        while sys_event(&inv_ev, false) do
+            if not inv_event() then inv_quit <- true end
+        end
+        if inv_quit then
+            inv_sound_stop()
+            sys_print("tamxinvaders: bye\n")
+            return 0
+        end
+        now = sys_uptime_ms()
+        acc <- acc + (now - last) as f64
+        last <- now
+        if acc > 100.0 then acc <- 100.0 end
+        while acc >= INV_TICK_MS do
+            inv_tick()
+            acc <- acc - INV_TICK_MS
+        end
+        t1 = sys_uptime_ms()
+        inv_sound_pump(now)
+        inv_draw()
+        t2 = sys_uptime_ms()
+        sys_flush(0, 0, inv_w, inv_h)
+        t3 = sys_uptime_ms()
+        inv_ms_tick <- inv_ms_tick + (t1 - now)
+        inv_ms_draw <- inv_ms_draw + (t2 - t1)
+        inv_ms_flush <- inv_ms_flush + (t3 - t2)
+        inv_fps_frames <- inv_fps_frames + 1
+        if now - inv_fps_since >= 5000 then
+            f = inv_fps_frames
+            inv_log_num("tamxinvaders: fps ", f * 1000 / (now - inv_fps_since))
+            inv_log_num(" tick ", inv_ms_tick / f)
+            inv_log_num(" draw ", inv_ms_draw / f)
+            inv_log_num(" flush ", inv_ms_flush / f)
+            inv_log_num(" size ", inv_w)
+            inv_log_num("x", inv_h)
+            sys_print("\n")
+            inv_fps_frames <- 0
+            inv_fps_since <- now
+            inv_ms_tick <- 0
+            inv_ms_draw <- 0
+            inv_ms_flush <- 0
+        end
+        if sys_uptime_ms() - now < 10 then sys_sleep(5) else sys_yield() end
+    end
+    return 0
+end

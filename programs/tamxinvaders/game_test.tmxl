@@ -1,0 +1,184 @@
+-- Host test of TamX Invaders' world (game.tmxl) and drawing (render.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing.
+
+use "game.tmxl"
+use "render.tmxl"
+
+proc kmain(u: u64) -> u64 in boot
+    return t_inv()
+end
+
+proc t_same(a: @u8, b: @u8, n: u64) -> bool in any
+    for i in 0 .. n do
+        if a[i] != b[i] then return false end
+    end
+    return true
+end
+
+proc t_text_is(p: @u8, n: u64, s: str) -> bool in any
+    if n != s.len then return false end
+    return t_same(p, &s.bytes[0], n)
+end
+
+static t_inv_px : [u32; 19200]
+
+proc t_near(a: f64, b: f64, eps: f64) -> bool in any
+    return inv_absf(a - b) < eps
+end
+
+-- The live rocks of a size.
+proc t_rocks(size: u64) -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. INV_ROCKS do
+        if inv_rocks[i].live and inv_rocks[i].size == size then n <- n + 1 end
+    end
+    return n
+end
+
+proc t_rocks_clear() in any
+    for i in 0 .. INV_ROCKS do inv_rocks[i].live <- false end
+end
+
+-- A rock of a size straight ahead of the ship at a distance, its index.
+proc t_rock_ahead(size: u64, d: f64) -> u64 in any
+    s = &inv_ship
+    return inv_rock_add(size, s.x + s.fx * d, s.y + s.fy * d, s.z + s.fz * d, 0.0, 0.0, 0.0)
+end
+
+-- A piece of scrap at the ship.
+proc t_scrap_here(repair: bool) in any
+    sc = &inv_scraps[0]
+    sc.live <- true
+    sc.repair <- repair
+    sc.x <- inv_ship.x
+    sc.y <- inv_ship.y
+    sc.z <- inv_ship.z
+    sc.vx <- 0.0
+    sc.vy <- 0.0
+    sc.vz <- 0.0
+    sc.life <- 10.0
+end
+
+-- The world of TamX Invaders: 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing; 0 when all hold.
+proc t_inv() -> u64 in any
+    if not t_near(inv_sin(0.0), 0.0, 0.000001) or not t_near(inv_sin(INV_HALF_PI), 1.0, 0.000001) or not t_near(inv_sin(-INV_PI / 6.0), -0.5, 0.000001) then return 1 end
+    if not t_near(inv_cos(INV_PI), -1.0, 0.000001) or not t_near(inv_sin(100.0), -0.5063656411, 0.00001) or not t_near(inv_sin(-7.0), -0.6569865987, 0.00001) then return 1 end
+    inv_reset(3, false)
+    t_rocks_clear()
+    k = t_rock_ahead(3, 200.0)
+    inv_rock_hit(k, INV_SHOT_CANNON, 0.0, 0.0, 1.0)
+    if t_rocks(3) != 0 or t_rocks(2) != 2 or inv_ship.score != 20 then return 2 end
+    var m = INV_NONE
+    for i in 0 .. INV_ROCKS do
+        if m == INV_NONE and inv_rocks[i].live then m <- i end
+    end
+    inv_rock_hit(m, INV_SHOT_CANNON, 0.0, 0.0, 1.0)
+    if t_rocks(2) != 1 or t_rocks(1) != 2 or inv_ship.score != 70 then return 2 end
+    t_rocks_clear()
+    k2 = t_rock_ahead(3, 200.0)
+    inv_rock_hit(k2, INV_SHOT_LASER, 0.0, 0.0, 1.0)
+    if t_rocks(2) != 0 or t_rocks(1) != 2 then return 2 end
+    t_rocks_clear()
+    k3 = t_rock_ahead(2, 200.0)
+    inv_rock_hit(k3, INV_SHOT_LASER, 0.0, 0.0, 1.0)
+    if t_rocks(1) != 0 or t_rocks(2) != 0 then return 2 end
+    k4 = t_rock_ahead(3, 200.0)
+    before = inv_ship.score
+    inv_rock_hit(k4, INV_SHOT_BLAST, 0.0, 0.0, 1.0)
+    if t_rocks(3) + t_rocks(2) + t_rocks(1) != 0 or inv_ship.score != before + 100 then return 2 end
+    inv_reset(4, false)
+    t_rocks_clear()
+    t_rock_ahead(1, 300.0)
+    inv_input.fire <- true
+    inv_step()
+    inv_input.fire <- false
+    for t in 0 .. 30 do inv_step() end
+    if t_rocks(1) != 0 or inv_ship.score != 100 or inv_snd_n == 0 then return 3 end
+    inv_reset(5, false)
+    t_rocks_clear()
+    inv_ship.invuln <- 0.0
+    inv_damage(30.0)
+    if not t_near(inv_ship.energy, 70.0, 0.001) or inv_ship.regen != INV_REGEN_WAIT or inv_ship.flash <= 0.0 then return 4 end
+    inv_damage(10.0)
+    if not t_near(inv_ship.energy, 70.0, 0.001) then return 4 end
+    for t in 0 .. 180 do inv_step() end
+    if not t_near(inv_ship.energy, 70.0, 0.001) then return 4 end
+    for t in 0 .. 120 do inv_step() end
+    if inv_ship.energy < 74.0 or inv_ship.energy > 76.0 then return 4 end
+    inv_ship.invuln <- 0.0
+    inv_damage(200.0)
+    if inv_ship.alive or inv_ship.energy != 0.0 then return 4 end
+    inv_reset(6, false)
+    t_rocks_clear()
+    inv_ship.scrap <- 80.0
+    t_scrap_here(false)
+    inv_step()
+    if inv_ship.cannons != 3 or inv_ship.ups != 1 or inv_ship.scrap != 0.0 then return 5 end
+    inv_upgrade()
+    inv_upgrade()
+    if inv_ship.cannons != 4 or not inv_ship.laser or inv_ship.blaster then return 5 end
+    inv_upgrade()
+    if not inv_ship.blaster or inv_ship.charge != 0.0 then return 5 end
+    sc = inv_ship.score
+    inv_upgrade()
+    if inv_ship.score != sc + 1000 or inv_ship.ups != INV_UP_BONUS then return 5 end
+    inv_ship.energy <- 40.0
+    t_scrap_here(true)
+    inv_step()
+    if not t_near(inv_ship.energy, 100.0, 0.001) then return 5 end
+    inv_ship.charge <- INV_BLAST_CHARGE - 0.1
+    for t in 0 .. 10 do inv_step() end
+    if inv_ship.charge != INV_BLAST_CHARGE then return 6 end
+    inv_input.blast <- true
+    inv_step()
+    if inv_ship.charge != INV_BLAST_CHARGE then return 6 end
+    t_rock_ahead(3, 300.0)
+    inv_step()
+    inv_input.blast <- false
+    if inv_ship.charge != 0.0 or inv_beam <= 0.0 or t_rocks(3) + t_rocks(2) + t_rocks(1) != 0 then return 6 end
+    inv_wave <- 1
+    if inv_alien_max() != 0 or inv_rock_target() != 20 or not t_near(inv_alien_gap(), 4.75, 0.001) then return 7 end
+    inv_wave <- 10
+    if inv_alien_max() != 5 or inv_rock_target() != 56 or not t_near(inv_alien_gap(), 2.5, 0.001) then return 7 end
+    inv_wave <- 40
+    if inv_alien_max() != 8 or inv_rock_target() != 72 or not t_near(inv_alien_gap(), 1.6, 0.001) then return 7 end
+    inv_hs_n <- 0
+    if inv_hs_rank(0) != INV_NONE or inv_hs_insert(500, &"ABC".bytes[0]) != 0 or inv_hs_insert(900, &"XYZ".bytes[0]) != 0 or inv_hs_insert(100, &"DEF".bytes[0]) != 2 then return 8 end
+    var hs: [u8; 512]
+    n8 = inv_hs_text(&hs[0], 512)
+    if not t_text_is(&hs[0], n8, "XYZ 900\nABC 500\nDEF 100\n") then return 8 end
+    inv_hs_n <- 0
+    inv_hs_parse(&hs[0], n8)
+    if inv_hs_n != 3 or inv_hs_scores[1] != 500 or inv_hs_names[3] != 'A' then return 8 end
+    for i in 0 .. 7 do inv_hs_insert(200 + i, &"QQQ".bytes[0]) end
+    if inv_hs_n != 10 or inv_hs_rank(50) != INV_NONE or inv_hs_rank(150) != 9 or inv_hs_rank(1000) != 0 or inv_hs_scores[9] != 100 then return 8 end
+    inv_hs_insert(150, &"LOW".bytes[0])
+    if inv_hs_scores[9] != 150 or inv_hs_n != 10 then return 8 end
+    bad = "AB\nXYZ 12a\nGOOD 7\nOK  9\n"
+    inv_hs_parse(&bad.bytes[0], bad.len)
+    if inv_hs_n != 1 or inv_hs_scores[0] != 9 or inv_hs_names[2] != ' ' then return 8 end
+    var first: u64 = 0
+    for run in 0 .. 2 do
+        inv_reset(1, false)
+        inv_input.fire <- true
+        for t in 0 .. 3600 do
+            inv_input.yaw <- 0.012
+            inv_input.pitch <- 0.004 * inv_sin(inv_time)
+            inv_step()
+            inv_snd_n <- 0
+        end
+        if run == 0 then first <- inv_ship.score end
+    end
+    if first == 0 or inv_ship.score != first then return 9 end
+    inv_frame(&t_inv_px[0], 160, 120)
+    inv_line(10.0, 20.0, 50.0, 20.0, 0xFFFFFF, 256)
+    if t_inv_px[20 * 160 + 30] != 0xFFFFFF or t_inv_px[21 * 160 + 30] != 0 or t_inv_px[19 * 160 + 30] != 0x505050 then return 10 end
+    inv_line(-500.0, -500.0, -10.0, -400.0, 0xFFFFFF, 256)
+    inv_draw_world()
+    inv_draw_hud()
+    var lit: u64 = 0
+    for i in 0 .. 19200 do
+        if t_inv_px[i] != 0 then lit <- lit + 1 end
+    end
+    if lit < 300 then return 10 end
+    return 0
+end

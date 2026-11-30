@@ -1,0 +1,1300 @@
+-- TamXInvaders' world: the ship, rocks that split, aliens, shots, scrap and upgrades on a 60 Hz tick in a space that wraps around; it uses no services, so game_test.tmxl runs it on the host.
+
+const INV_PI: f64 = 3.141592653589793
+const INV_TAU: f64 = 6.283185307179586
+const INV_HALF_PI: f64 = 1.5707963267948966
+const INV_DT: f64 = 1.0 / 60.0
+const INV_NONE: u64 = 0xFFFFFFFFFFFFFFFF
+
+-- The space is a cube of INV_WORLD whose sides meet; nothing farther than INV_FOG is drawn.
+const INV_WORLD: f64 = 2400.0
+const INV_HALF: f64 = 1200.0
+const INV_FOG: f64 = 1100.0
+
+const INV_ROCKS: u64 = 96
+const INV_ALIENS: u64 = 12
+const INV_SHOTS: u64 = 160
+const INV_SCRAPS: u64 = 32
+const INV_SPARKS: u64 = 400
+
+const INV_SHOT_CANNON: u64 = 0
+const INV_SHOT_LASER: u64 = 1
+const INV_SHOT_ALIEN: u64 = 2
+const INV_SHOT_BLAST: u64 = 3
+
+-- The ship: thrust, the share of speed lost per second, the top speed, its radius and the guns.
+const INV_ACCEL: f64 = 280.0
+const INV_DAMP: f64 = 0.8
+const INV_MAX_SPEED: f64 = 340.0
+const INV_SHIP_R: f64 = 18.0
+const INV_SHOT_SPEED: f64 = 1500.0
+const INV_LASER_SPEED: f64 = 2300.0
+const INV_SHOT_LIFE: f64 = 0.8
+const INV_FIRE_GAP: f64 = 0.15
+const INV_REGEN_WAIT: f64 = 4.0
+const INV_REGEN_RATE: f64 = 5.0
+const INV_BLAST_CHARGE: f64 = 60.0
+const INV_SCRAP_PIECE: f64 = 20.0
+const INV_PICK_R: f64 = 34.0
+const INV_ALIEN_R: f64 = 18.0
+const INV_ALIEN_SHOT_SPEED: f64 = 430.0
+
+-- The upgrades a full scrap bar gives, in this order.
+const INV_UP_CANNON3: u64 = 0
+const INV_UP_CANNON4: u64 = 1
+const INV_UP_LASER: u64 = 2
+const INV_UP_BLASTER: u64 = 3
+const INV_UP_BONUS: u64 = 4
+
+-- What the world asks the sound to play, with the place it happened.
+const INV_SND_SHOT: u64 = 1
+const INV_SND_LASER: u64 = 2
+const INV_SND_BOOM_S: u64 = 3
+const INV_SND_BOOM_M: u64 = 4
+const INV_SND_BOOM_L: u64 = 5
+const INV_SND_HIT: u64 = 6
+const INV_SND_PICK: u64 = 7
+const INV_SND_REPAIR: u64 = 8
+const INV_SND_UPGRADE: u64 = 9
+const INV_SND_BLASTER: u64 = 10
+const INV_SND_ALIEN_SHOT: u64 = 11
+const INV_SND_ALIEN_BOOM: u64 = 12
+const INV_SND_WAVE: u64 = 13
+const INV_SND_OVER: u64 = 14
+const INV_SNDS: u64 = 32
+
+-- Colours of the things in space.
+const INV_C_ROCK: u32 = 0x70D8FF
+const INV_C_ALIEN: u32 = 0xFF5AD2
+const INV_C_SHOT: u32 = 0xFFE27A
+const INV_C_LASER: u32 = 0xFF4A3A
+const INV_C_ALIEN_SHOT: u32 = 0xB8FF4A
+const INV_C_SCRAP: u32 = 0xFFA43A
+const INV_C_REPAIR: u32 = 0x4AFF7A
+const INV_C_SPARK: u32 = 0xFFC890
+
+record InvRock
+    live  : bool
+    size  : u64
+    shape : u64
+    x     : f64
+    y     : f64
+    z     : f64
+    vx    : f64
+    vy    : f64
+    vz    : f64
+    ax    : f64
+    ay    : f64
+    az    : f64
+    ang   : f64
+    spin  : f64
+end
+
+record InvAlien
+    live  : bool
+    x     : f64
+    y     : f64
+    z     : f64
+    vx    : f64
+    vy    : f64
+    vz    : f64
+    cool  : f64
+    phase : f64
+    pace  : f64
+    ang   : f64
+end
+
+record InvShot
+    live : bool
+    kind : u64
+    x    : f64
+    y    : f64
+    z    : f64
+    vx   : f64
+    vy   : f64
+    vz   : f64
+    life : f64
+end
+
+record InvScrap
+    live   : bool
+    repair : bool
+    x      : f64
+    y      : f64
+    z      : f64
+    vx     : f64
+    vy     : f64
+    vz     : f64
+    ang    : f64
+    life   : f64
+end
+
+record InvSpark
+    live  : bool
+    color : u32
+    x     : f64
+    y     : f64
+    z     : f64
+    vx    : f64
+    vy    : f64
+    vz    : f64
+    life  : f64
+    span  : f64
+end
+
+record InvShip
+    alive   : bool
+    laser   : bool
+    blaster : bool
+    cannons : u64
+    ups     : u64
+    score   : u64
+    x       : f64
+    y       : f64
+    z       : f64
+    vx      : f64
+    vy      : f64
+    vz      : f64
+    rx      : f64
+    ry      : f64
+    rz      : f64
+    ux      : f64
+    uy      : f64
+    uz      : f64
+    fx      : f64
+    fy      : f64
+    fz      : f64
+    energy  : f64
+    regen   : f64
+    cool    : f64
+    charge  : f64
+    scrap   : f64
+    flash   : f64
+    invuln  : f64
+end
+
+-- One tick's steering: thrust and strafe from -1 to 1, the turns in radians, the triggers.
+record InvInput
+    thrust : f64
+    strafe : f64
+    yaw    : f64
+    pitch  : f64
+    roll   : f64
+    fire   : bool
+    blast  : bool
+end
+
+static inv_ship : InvShip
+static inv_input : InvInput
+static inv_rocks : [InvRock; 96]
+static inv_aliens : [InvAlien; 12]
+static inv_shots : [InvShot; 160]
+static inv_scraps : [InvScrap; 32]
+static inv_sparks : [InvSpark; 400]
+static inv_rng : u64
+static inv_time : f64
+static inv_wave : u64
+-- Seconds the wave's banner still shows, and the next rock and alien may come.
+static inv_banner : f64
+static inv_rock_timer : f64
+static inv_alien_timer : f64
+-- The blaster's beam: seconds it still shows and the point it reached.
+static inv_beam : f64
+static inv_beam_x : f64
+static inv_beam_y : f64
+static inv_beam_z : f64
+-- The title screen's world: rocks drift, no aliens come, the ship is not in it.
+static inv_demo : bool
+-- A unit vector from inv_rand_dir.
+static inv_ux : f64
+static inv_uy : f64
+static inv_uz : f64
+static inv_snd_kind : [u64; 32]
+static inv_snd_x : [f64; 32]
+static inv_snd_y : [f64; 32]
+static inv_snd_z : [f64; 32]
+static inv_snd_n : u64
+
+-- The meshes: six rock shapes from an icosahedron of 12 corners, 30 edges and 20 faces, the alien's saucer and the scrap's cube, corners at unit scale.
+const INV_SHAPES: u64 = 6
+const INV_ROCK_VERTS: u64 = 12
+const INV_ROCK_EDGES: u64 = 30
+const INV_ROCK_FACES: u64 = 20
+const INV_PHI: f64 = 1.618033988749895
+static inv_ico : [f64; 36] = [0.0, 1.0, 1.618033988749895, 0.0, -1.0, 1.618033988749895, 0.0, 1.0, -1.618033988749895, 0.0, -1.0, -1.618033988749895, 1.0, 1.618033988749895, 0.0, -1.0, 1.618033988749895, 0.0, 1.0, -1.618033988749895, 0.0, -1.0, -1.618033988749895, 0.0, 1.618033988749895, 0.0, 1.0, -1.618033988749895, 0.0, 1.0, 1.618033988749895, 0.0, -1.0, -1.618033988749895, 0.0, -1.0]
+static inv_rock_v : [f64; 216]
+static inv_rock_e : [u64; 60]
+static inv_rock_f : [u64; 60]
+static inv_shapes_ready : bool
+
+const INV_ALIEN_VERTS: u64 = 14
+const INV_ALIEN_EDGES: u64 = 24
+static inv_alien_v : [f64; 42] = [1.4, 0.0, 0.0, 0.98995, 0.0, 0.98995, 0.0, 0.0, 1.4, -0.98995, 0.0, 0.98995, -1.4, 0.0, 0.0, -0.98995, 0.0, -0.98995, 0.0, 0.0, -1.4, 0.98995, 0.0, -0.98995, 0.42426, 0.35, 0.42426, -0.42426, 0.35, 0.42426, -0.42426, 0.35, -0.42426, 0.42426, 0.35, -0.42426, 0.0, 0.7, 0.0, 0.0, -0.4, 0.0]
+static inv_alien_e : [u64; 48] = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 0, 8, 9, 9, 10, 10, 11, 11, 8, 8, 12, 9, 12, 10, 12, 11, 12, 8, 1, 9, 3, 10, 5, 11, 7, 13, 0, 13, 2, 13, 4, 13, 6]
+
+const INV_CUBE_EDGES: u64 = 12
+static inv_cube_v : [f64; 24] = [-1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0]
+static inv_cube_e : [u64; 24] = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]
+
+-- The sine of x for any angle: folded to [-pi/2, pi/2] and a polynomial of degree 11, within 1e-7.
+proc inv_sin(x: f64) -> f64 in any
+    t = x / INV_TAU
+    var k = t as i64
+    if t < 0.0 and (k as f64) != t then k <- k - 1 end
+    var r = x - (k as f64) * INV_TAU
+    if r > INV_PI then r <- r - INV_TAU end
+    if r > INV_HALF_PI then
+        r <- INV_PI - r
+    elif r < -INV_HALF_PI then
+        r <- -INV_PI - r
+    end
+    r2 = r * r
+    return r * (1.0 + r2 * (-1.0 / 6.0 + r2 * (1.0 / 120.0 + r2 * (-1.0 / 5040.0 + r2 * (1.0 / 362880.0 + r2 * (-1.0 / 39916800.0))))))
+end
+
+proc inv_cos(x: f64) -> f64 in any
+    return inv_sin(x + INV_HALF_PI)
+end
+
+proc inv_absf(x: f64) -> f64 in any
+    if x < 0.0 then return -x end
+    return x
+end
+
+proc inv_minf(a: f64, b: f64) -> f64 in any
+    if a < b then return a end
+    return b
+end
+
+proc inv_maxf(a: f64, b: f64) -> f64 in any
+    if a > b then return a end
+    return b
+end
+
+proc inv_clampf(x: f64, lo: f64, hi: f64) -> f64 in any
+    if x < lo then return lo end
+    if x > hi then return hi end
+    return x
+end
+
+-- xorshift64*: the next random word of the world.
+proc inv_rand() -> u64 in any
+    var x = inv_rng
+    x <- x xor (x >> 12)
+    x <- x xor (x << 25)
+    x <- x xor (x >> 27)
+    inv_rng <- x
+    return x * 0x2545F4914F6CDD1D
+end
+
+-- A random number in [0, 1).
+proc inv_randf() -> f64 in any
+    return (inv_rand() >> 11) as f64 / 9007199254740992.0
+end
+
+-- A random number in [-1, 1).
+proc inv_rands() -> f64 in any
+    return inv_randf() * 2.0 - 1.0
+end
+
+-- A random unit vector into inv_ux, inv_uy, inv_uz.
+proc inv_rand_dir() in any
+    loop
+        x = inv_rands()
+        y = inv_rands()
+        z = inv_rands()
+        q = x * x + y * y + z * z
+        if q > 0.01 and q <= 1.0 then
+            l = float.sqrt(q)
+            inv_ux <- x / l
+            inv_uy <- y / l
+            inv_uz <- z / l
+            return
+        end
+    end
+end
+
+-- A coordinate brought back into the cube.
+proc inv_wrap(v: f64) -> f64 in any
+    if v >= INV_WORLD then return v - INV_WORLD end
+    if v < 0.0 then return v + INV_WORLD end
+    return v
+end
+
+-- The shortest way along one axis from one point to another across the cube's sides.
+proc inv_delta(d: f64) -> f64 in any
+    if d > INV_HALF then return d - INV_WORLD end
+    if d < -INV_HALF then return d + INV_WORLD end
+    return d
+end
+
+proc inv_dist2(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> f64 in any
+    dx = inv_delta(bx - ax)
+    dy = inv_delta(by - ay)
+    dz = inv_delta(bz - az)
+    return dx * dx + dy * dy + dz * dz
+end
+
+-- Asks the sound for an effect at a place; a full queue drops it.
+proc inv_snd(kind: u64, x: f64, y: f64, z: f64) in any
+    if inv_snd_n >= INV_SNDS then return end
+    inv_snd_kind[inv_snd_n] <- kind
+    inv_snd_x[inv_snd_n] <- x
+    inv_snd_y[inv_snd_n] <- y
+    inv_snd_z[inv_snd_n] <- z
+    inv_snd_n <- inv_snd_n + 1
+end
+
+-- Builds the rock shapes once: the icosahedron's edges and faces, each shape its corners pushed in or out at random.
+proc inv_shapes_init() in any
+    if inv_shapes_ready then return end
+    var ne: u64 = 0
+    for i in 0 .. INV_ROCK_VERTS do
+        for j in i + 1 .. INV_ROCK_VERTS do
+            dx = inv_ico[i * 3] - inv_ico[j * 3]
+            dy = inv_ico[i * 3 + 1] - inv_ico[j * 3 + 1]
+            dz = inv_ico[i * 3 + 2] - inv_ico[j * 3 + 2]
+            if dx * dx + dy * dy + dz * dz < 4.5 and ne < INV_ROCK_EDGES then
+                inv_rock_e[ne * 2] <- i
+                inv_rock_e[ne * 2 + 1] <- j
+                ne <- ne + 1
+            end
+        end
+    end
+    var nf: u64 = 0
+    for i in 0 .. INV_ROCK_VERTS do
+        for j in i + 1 .. INV_ROCK_VERTS do
+            for k in j + 1 .. INV_ROCK_VERTS do
+                if inv_ico_edge(i, j) and inv_ico_edge(j, k) and inv_ico_edge(i, k) and nf < INV_ROCK_FACES then
+                    inv_rock_f[nf * 3] <- i
+                    inv_rock_f[nf * 3 + 1] <- j
+                    inv_rock_f[nf * 3 + 2] <- k
+                    nf <- nf + 1
+                end
+            end
+        end
+    end
+    saved = inv_rng
+    inv_rng <- 0x5EED7A3C91B2D4E7
+    l = float.sqrt(1.0 + INV_PHI * INV_PHI)
+    for s in 0 .. INV_SHAPES do
+        for v in 0 .. INV_ROCK_VERTS do
+            k = 0.74 + 0.4 * inv_randf()
+            for c in 0 .. 3 do
+                inv_rock_v[(s * INV_ROCK_VERTS + v) * 3 + c] <- inv_ico[v * 3 + c] / l * k
+            end
+        end
+    end
+    inv_rng <- saved
+    inv_shapes_ready <- true
+end
+
+proc inv_ico_edge(i: u64, j: u64) -> bool in any
+    dx = inv_ico[i * 3] - inv_ico[j * 3]
+    dy = inv_ico[i * 3 + 1] - inv_ico[j * 3 + 1]
+    dz = inv_ico[i * 3 + 2] - inv_ico[j * 3 + 2]
+    return dx * dx + dy * dy + dz * dz < 4.5
+end
+
+proc inv_rock_radius(size: u64) -> f64 in any
+    if size >= 3 then return 46.0 end
+    if size == 2 then return 26.0 end
+    return 14.0
+end
+
+-- Starts a new world from a seed: the ship in the middle at full energy with two cannons and five big rocks around it; demo is the title screen's world without the ship.
+proc inv_reset(seed: u64, demo: bool) in any
+    inv_shapes_init()
+    inv_rng <- seed * 2 + 1
+    for i in 0 .. INV_ROCKS do inv_rocks[i].live <- false end
+    for i in 0 .. INV_ALIENS do inv_aliens[i].live <- false end
+    for i in 0 .. INV_SHOTS do inv_shots[i].live <- false end
+    for i in 0 .. INV_SCRAPS do inv_scraps[i].live <- false end
+    for i in 0 .. INV_SPARKS do inv_sparks[i].live <- false end
+    s = &inv_ship
+    s.alive <- not demo
+    s.laser <- false
+    s.blaster <- false
+    s.cannons <- 2
+    s.ups <- 0
+    s.score <- 0
+    s.x <- INV_HALF
+    s.y <- INV_HALF
+    s.z <- INV_HALF
+    s.vx <- 0.0
+    s.vy <- 0.0
+    s.vz <- 0.0
+    s.rx <- 1.0
+    s.ry <- 0.0
+    s.rz <- 0.0
+    s.ux <- 0.0
+    s.uy <- 1.0
+    s.uz <- 0.0
+    s.fx <- 0.0
+    s.fy <- 0.0
+    s.fz <- 1.0
+    s.energy <- 100.0
+    s.regen <- 0.0
+    s.cool <- 0.0
+    s.charge <- 0.0
+    s.scrap <- 0.0
+    s.flash <- 0.0
+    s.invuln <- 2.0
+    inv_input.thrust <- 0.0
+    inv_input.strafe <- 0.0
+    inv_input.yaw <- 0.0
+    inv_input.pitch <- 0.0
+    inv_input.roll <- 0.0
+    inv_input.fire <- false
+    inv_input.blast <- false
+    inv_time <- 0.0
+    inv_wave <- 1
+    inv_banner <- 0.0
+    if not demo then inv_banner <- 3.0 end
+    inv_rock_timer <- 1.5
+    inv_alien_timer <- 20.0
+    inv_beam <- 0.0
+    inv_demo <- demo
+    inv_snd_n <- 0
+    for k in 0 .. 5 do inv_rock_far(420.0 + 60.0 * (k as f64)) end
+end
+
+-- Turns the ship: yaw to the right, pitch up and roll, then squares its axes again.
+proc inv_turn(yaw: f64, pitch: f64, roll: f64) in any
+    s = &inv_ship
+    if yaw != 0.0 then
+        c = inv_cos(yaw)
+        n = inv_sin(yaw)
+        fx = s.fx * c + s.rx * n
+        fy = s.fy * c + s.ry * n
+        fz = s.fz * c + s.rz * n
+        s.rx <- s.rx * c - s.fx * n
+        s.ry <- s.ry * c - s.fy * n
+        s.rz <- s.rz * c - s.fz * n
+        s.fx <- fx
+        s.fy <- fy
+        s.fz <- fz
+    end
+    if pitch != 0.0 then
+        c = inv_cos(pitch)
+        n = inv_sin(pitch)
+        fx = s.fx * c + s.ux * n
+        fy = s.fy * c + s.uy * n
+        fz = s.fz * c + s.uz * n
+        s.ux <- s.ux * c - s.fx * n
+        s.uy <- s.uy * c - s.fy * n
+        s.uz <- s.uz * c - s.fz * n
+        s.fx <- fx
+        s.fy <- fy
+        s.fz <- fz
+    end
+    if roll != 0.0 then
+        c = inv_cos(roll)
+        n = inv_sin(roll)
+        rx = s.rx * c - s.ux * n
+        ry = s.ry * c - s.uy * n
+        rz = s.rz * c - s.uz * n
+        s.ux <- s.ux * c + s.rx * n
+        s.uy <- s.uy * c + s.ry * n
+        s.uz <- s.uz * c + s.rz * n
+        s.rx <- rx
+        s.ry <- ry
+        s.rz <- rz
+    end
+    inv_square()
+end
+
+-- Makes the ship's axes unit length and at right angles again: forward, right across it, up from both.
+proc inv_square() in any
+    s = &inv_ship
+    fl = float.sqrt(s.fx * s.fx + s.fy * s.fy + s.fz * s.fz)
+    s.fx <- s.fx / fl
+    s.fy <- s.fy / fl
+    s.fz <- s.fz / fl
+    d = s.rx * s.fx + s.ry * s.fy + s.rz * s.fz
+    var rx = s.rx - s.fx * d
+    var ry = s.ry - s.fy * d
+    var rz = s.rz - s.fz * d
+    rl = float.sqrt(rx * rx + ry * ry + rz * rz)
+    rx <- rx / rl
+    ry <- ry / rl
+    rz <- rz / rl
+    s.rx <- rx
+    s.ry <- ry
+    s.rz <- rz
+    s.ux <- s.fy * rz - s.fz * ry
+    s.uy <- s.fz * rx - s.fx * rz
+    s.uz <- s.fx * ry - s.fy * rx
+end
+
+-- One tick of the world.
+proc inv_step() in any
+    dt = INV_DT
+    inv_time <- inv_time + dt
+    s = &inv_ship
+    w = 1 + (inv_time / 40.0) as u64
+    if w > inv_wave and not inv_demo then
+        inv_wave <- w
+        inv_banner <- 3.0
+        inv_snd(INV_SND_WAVE, s.x, s.y, s.z)
+    end
+    if inv_banner > 0.0 then inv_banner <- inv_banner - dt end
+    if inv_beam > 0.0 then inv_beam <- inv_beam - dt end
+    if s.alive then inv_ship_step(dt) end
+    inv_shots_step(dt)
+    inv_rocks_step(dt)
+    inv_aliens_step(dt)
+    inv_scraps_step(dt)
+    inv_sparks_step(dt)
+    inv_spawn(dt)
+end
+
+proc inv_ship_step(dt: f64) in any
+    s = &inv_ship
+    i = &inv_input
+    inv_turn(i.yaw, i.pitch, i.roll)
+    ax = (s.fx * i.thrust + s.rx * i.strafe) * INV_ACCEL
+    ay = (s.fy * i.thrust + s.ry * i.strafe) * INV_ACCEL
+    az = (s.fz * i.thrust + s.rz * i.strafe) * INV_ACCEL
+    damp = 1.0 - INV_DAMP * dt
+    var vx = (s.vx + ax * dt) * damp
+    var vy = (s.vy + ay * dt) * damp
+    var vz = (s.vz + az * dt) * damp
+    sp = float.sqrt(vx * vx + vy * vy + vz * vz)
+    if sp > INV_MAX_SPEED then
+        k = INV_MAX_SPEED / sp
+        vx <- vx * k
+        vy <- vy * k
+        vz <- vz * k
+    end
+    s.vx <- vx
+    s.vy <- vy
+    s.vz <- vz
+    s.x <- inv_wrap(s.x + vx * dt)
+    s.y <- inv_wrap(s.y + vy * dt)
+    s.z <- inv_wrap(s.z + vz * dt)
+    if s.invuln > 0.0 then s.invuln <- s.invuln - dt end
+    if s.flash > 0.0 then s.flash <- s.flash - dt end
+    if s.regen > 0.0 then
+        s.regen <- s.regen - dt
+    elif s.energy < 100.0 then
+        s.energy <- inv_minf(100.0, s.energy + INV_REGEN_RATE * dt)
+    end
+    if s.cool > 0.0 then s.cool <- s.cool - dt end
+    if i.fire and s.cool <= 0.0 then
+        inv_fire()
+        s.cool <- INV_FIRE_GAP
+    end
+    if s.blaster and s.charge < INV_BLAST_CHARGE then s.charge <- inv_minf(INV_BLAST_CHARGE, s.charge + dt) end
+    if i.blast and s.blaster and s.charge >= INV_BLAST_CHARGE then
+        if inv_blast() then s.charge <- 0.0 end
+    end
+end
+
+-- A volley: every cannon fires a shot that meets the others at the crosshair 600 ahead, the laser one beside them.
+proc inv_fire() in any
+    s = &inv_ship
+    for k in 0 .. s.cannons do
+        var gr = -9.0
+        var gu = -5.0
+        if k == 1 then gr <- 9.0 end
+        if k == 2 then
+            if s.cannons == 3 then
+                gr <- 0.0
+                gu <- 6.0
+            else
+                gu <- 5.0
+            end
+        end
+        if k == 3 then
+            gr <- 9.0
+            gu <- 5.0
+        end
+        inv_shot_from(gr, gu, INV_SHOT_CANNON, INV_SHOT_SPEED, INV_SHOT_LIFE)
+    end
+    if s.laser then
+        inv_shot_from(0.0, -2.0, INV_SHOT_LASER, INV_LASER_SPEED, 0.6)
+        inv_snd(INV_SND_LASER, s.x, s.y, s.z)
+    else
+        inv_snd(INV_SND_SHOT, s.x, s.y, s.z)
+    end
+end
+
+proc inv_shot_from(gr: f64, gu: f64, kind: u64, speed: f64, life: f64) in any
+    s = &inv_ship
+    var dx = s.fx * 590.0 - s.rx * gr - s.ux * gu
+    var dy = s.fy * 590.0 - s.ry * gr - s.uy * gu
+    var dz = s.fz * 590.0 - s.rz * gr - s.uz * gu
+    l = float.sqrt(dx * dx + dy * dy + dz * dz)
+    dx <- dx / l
+    dy <- dy / l
+    dz <- dz / l
+    x = s.x + s.rx * gr + s.ux * gu + s.fx * 10.0
+    y = s.y + s.ry * gr + s.uy * gu + s.fy * 10.0
+    z = s.z + s.rz * gr + s.uz * gu + s.fz * 10.0
+    inv_shot_add(kind, x, y, z, s.vx + dx * speed, s.vy + dy * speed, s.vz + dz * speed, life)
+end
+
+proc inv_shot_add(kind: u64, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, life: f64) -> bool in any
+    for i in 0 .. INV_SHOTS do
+        sh = &inv_shots[i]
+        if not sh.live then
+            sh.live <- true
+            sh.kind <- kind
+            sh.x <- inv_wrap(x)
+            sh.y <- inv_wrap(y)
+            sh.z <- inv_wrap(z)
+            sh.vx <- vx
+            sh.vy <- vy
+            sh.vz <- vz
+            sh.life <- life
+            return true
+        end
+    end
+    return false
+end
+
+-- Whether the way from p by d passes within r of the point c.
+proc inv_seg_hits(px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, r: f64) -> bool in any
+    ox = inv_delta(cx - px)
+    oy = inv_delta(cy - py)
+    oz = inv_delta(cz - pz)
+    ll = dx * dx + dy * dy + dz * dz
+    var t = 0.0
+    if ll > 0.0 then t <- inv_clampf((ox * dx + oy * dy + oz * dz) / ll, 0.0, 1.0) end
+    ex = ox - dx * t
+    ey = oy - dy * t
+    ez = oz - dz * t
+    return ex * ex + ey * ey + ez * ez < r * r
+end
+
+proc inv_shots_step(dt: f64) in any
+    s = &inv_ship
+    for i in 0 .. INV_SHOTS do
+        sh = &inv_shots[i]
+        if sh.live then
+            dx = sh.vx * dt
+            dy = sh.vy * dt
+            dz = sh.vz * dt
+            if sh.kind == INV_SHOT_ALIEN then
+                if s.alive and inv_seg_hits(sh.x, sh.y, sh.z, dx, dy, dz, s.x, s.y, s.z, INV_SHIP_R) then
+                    sh.live <- false
+                    inv_damage(8.0)
+                end
+            else
+                sp = float.sqrt(sh.vx * sh.vx + sh.vy * sh.vy + sh.vz * sh.vz)
+                var hit = INV_NONE
+                for k in 0 .. INV_ROCKS do
+                    rk = &inv_rocks[k]
+                    if hit == INV_NONE and rk.live and inv_seg_hits(sh.x, sh.y, sh.z, dx, dy, dz, rk.x, rk.y, rk.z, inv_rock_radius(rk.size)) then hit <- k end
+                end
+                if hit != INV_NONE then
+                    sh.live <- false
+                    inv_rock_hit(hit, sh.kind, sh.vx / sp, sh.vy / sp, sh.vz / sp)
+                else
+                    for k in 0 .. INV_ALIENS do
+                        al = &inv_aliens[k]
+                        if sh.live and al.live and inv_seg_hits(sh.x, sh.y, sh.z, dx, dy, dz, al.x, al.y, al.z, INV_ALIEN_R) then
+                            sh.live <- false
+                            inv_alien_kill(k, 250)
+                        end
+                    end
+                end
+            end
+            if sh.live then
+                sh.x <- inv_wrap(sh.x + dx)
+                sh.y <- inv_wrap(sh.y + dy)
+                sh.z <- inv_wrap(sh.z + dz)
+                sh.life <- sh.life - dt
+                if sh.life <= 0.0 then sh.live <- false end
+            end
+        end
+    end
+end
+
+-- Puts a rock into a free place; INV_NONE when all are taken.
+proc inv_rock_add(size: u64, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64) -> u64 in any
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if not rk.live then
+            rk.live <- true
+            rk.size <- size
+            rk.shape <- inv_rand() % INV_SHAPES
+            rk.x <- inv_wrap(x)
+            rk.y <- inv_wrap(y)
+            rk.z <- inv_wrap(z)
+            rk.vx <- vx
+            rk.vy <- vy
+            rk.vz <- vz
+            inv_rand_dir()
+            rk.ax <- inv_ux
+            rk.ay <- inv_uy
+            rk.az <- inv_uz
+            rk.ang <- inv_randf() * INV_TAU
+            rk.spin <- (0.25 + inv_randf()) * (4.0 - size as f64) * 0.5
+            return i
+        end
+    end
+    return INV_NONE
+end
+
+-- A big rock at a distance of dist to 1.3 dist from the ship, drifting a little faster from wave to wave.
+proc inv_rock_far(dist: f64) in any
+    s = &inv_ship
+    inv_rand_dir()
+    d = dist * (1.0 + 0.3 * inv_randf())
+    x = s.x + inv_ux * d
+    y = s.y + inv_uy * d
+    z = s.z + inv_uz * d
+    inv_rand_dir()
+    var w = inv_wave
+    if w > 20 then w <- 20 end
+    sp = (14.0 + 34.0 * inv_randf()) * (1.0 + 0.04 * w as f64)
+    inv_rock_add(3, x, y, z, inv_ux * sp, inv_uy * sp, inv_uz * sp)
+end
+
+-- A rock is struck: the points, the bang, and two smaller ones flying apart across the shot, one size smaller from a cannon, two from the laser, none from the blaster or the smallest.
+proc inv_rock_hit(k: u64, kind: u64, dx: f64, dy: f64, dz: f64) in any
+    rk = &inv_rocks[k]
+    size = rk.size
+    x = rk.x
+    y = rk.y
+    z = rk.z
+    vx = rk.vx
+    vy = rk.vy
+    vz = rk.vz
+    rk.live <- false
+    var pts: u64 = 20
+    if size == 2 then pts <- 50 end
+    if size == 1 then pts <- 100 end
+    if kind == INV_SHOT_BLAST then pts <- 100 end
+    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts end
+    if size >= 3 then
+        inv_snd(INV_SND_BOOM_L, x, y, z)
+    elif size == 2 then
+        inv_snd(INV_SND_BOOM_M, x, y, z)
+    else
+        inv_snd(INV_SND_BOOM_S, x, y, z)
+    end
+    inv_burst(x, y, z, vx, vy, vz, 8 * size + 4, 40.0 + 30.0 * size as f64, INV_C_ROCK, 0.9)
+    var smaller: u64 = 0
+    if kind == INV_SHOT_CANNON and size > 1 then smaller <- size - 1 end
+    if kind == INV_SHOT_LASER and size > 2 then smaller <- size - 2 end
+    if smaller > 0 then
+        inv_rand_dir()
+        var px = dy * inv_uz - dz * inv_uy
+        var py = dz * inv_ux - dx * inv_uz
+        var pz = dx * inv_uy - dy * inv_ux
+        var pl = float.sqrt(px * px + py * py + pz * pz)
+        if pl < 0.001 then
+            px <- 1.0
+            py <- 0.0
+            pz <- 0.0
+            pl <- 1.0
+        end
+        px <- px / pl
+        py <- py / pl
+        pz <- pz / pl
+        r = inv_rock_radius(smaller)
+        sp = 24.0 + 30.0 * inv_randf()
+        inv_rock_add(smaller, x + px * r, y + py * r, z + pz * r, vx + px * sp + dx * 12.0, vy + py * sp + dy * 12.0, vz + pz * sp + dz * 12.0)
+        inv_rock_add(smaller, x - px * r, y - py * r, z - pz * r, vx - px * sp + dx * 12.0, vy - py * sp + dy * 12.0, vz - pz * sp + dz * 12.0)
+    end
+    var chance = 0.14
+    if size == 2 then chance <- 0.10 end
+    if size >= 3 then chance <- 0.08 end
+    inv_drop(x, y, z, vx, vy, vz, chance)
+end
+
+proc inv_alien_kill(k: u64, pts: u64) in any
+    al = &inv_aliens[k]
+    al.live <- false
+    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts end
+    inv_snd(INV_SND_ALIEN_BOOM, al.x, al.y, al.z)
+    inv_burst(al.x, al.y, al.z, al.vx, al.vy, al.vz, 28, 90.0, INV_C_ALIEN, 1.1)
+    inv_drop(al.x, al.y, al.z, al.vx, al.vy, al.vz, 0.5)
+end
+
+-- Sometimes a piece of scrap stays behind; it is green repair scrap more often while the energy is low.
+proc inv_drop(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, chance: f64) in any
+    if inv_demo or inv_randf() >= chance then return end
+    var share = 0.2
+    if inv_ship.energy < 50.0 then share <- 0.5 end
+    repair = inv_randf() < share
+    for i in 0 .. INV_SCRAPS do
+        sc = &inv_scraps[i]
+        if not sc.live then
+            sc.live <- true
+            sc.repair <- repair
+            sc.x <- x
+            sc.y <- y
+            sc.z <- z
+            sc.vx <- vx * 0.5
+            sc.vy <- vy * 0.5
+            sc.vz <- vz * 0.5
+            sc.ang <- 0.0
+            sc.life <- 25.0
+            return
+        end
+    end
+end
+
+-- Sparks fly from a place in all directions.
+proc inv_burst(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, n: u64, speed: f64, color: u32, life: f64) in any
+    var left = n
+    for i in 0 .. INV_SPARKS do
+        sp = &inv_sparks[i]
+        if left > 0 and not sp.live then
+            inv_rand_dir()
+            v = speed * (0.3 + 0.7 * inv_randf())
+            sp.live <- true
+            sp.color <- color
+            sp.x <- x
+            sp.y <- y
+            sp.z <- z
+            sp.vx <- vx + inv_ux * v
+            sp.vy <- vy + inv_uy * v
+            sp.vz <- vz + inv_uz * v
+            sp.span <- life * (0.5 + 0.5 * inv_randf())
+            sp.life <- sp.span
+            left <- left - 1
+        end
+    end
+end
+
+-- The ship takes damage unless it just did; at 0 it breaks apart.
+proc inv_damage(amount: f64) in any
+    s = &inv_ship
+    if not s.alive or s.invuln > 0.0 then return end
+    s.energy <- s.energy - amount
+    s.regen <- INV_REGEN_WAIT
+    s.flash <- 0.35
+    s.invuln <- 0.25
+    if s.energy <= 0.0 then
+        s.energy <- 0.0
+        s.alive <- false
+        inv_burst(s.x + s.fx * 30.0, s.y + s.fy * 30.0, s.z + s.fz * 30.0, s.vx, s.vy, s.vz, 80, 120.0, INV_C_SPARK, 2.0)
+        inv_snd(INV_SND_OVER, s.x, s.y, s.z)
+    else
+        inv_snd(INV_SND_HIT, s.x, s.y, s.z)
+    end
+end
+
+proc inv_rocks_step(dt: f64) in any
+    s = &inv_ship
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if rk.live then
+            rk.ang <- rk.ang + rk.spin * dt
+            if rk.ang > INV_TAU then rk.ang <- rk.ang - INV_TAU end
+            rk.x <- inv_wrap(rk.x + rk.vx * dt)
+            rk.y <- inv_wrap(rk.y + rk.vy * dt)
+            rk.z <- inv_wrap(rk.z + rk.vz * dt)
+            if s.alive then
+                rr = inv_rock_radius(rk.size) + INV_SHIP_R
+                nx = inv_delta(s.x - rk.x)
+                ny = inv_delta(s.y - rk.y)
+                nz = inv_delta(s.z - rk.z)
+                d2 = nx * nx + ny * ny + nz * nz
+                if d2 < rr * rr then
+                    var d = float.sqrt(d2)
+                    if d < 0.001 then d <- 0.001 end
+                    ux = nx / d
+                    uy = ny / d
+                    uz = nz / d
+                    s.x <- inv_wrap(rk.x + ux * (rr + 1.0))
+                    s.y <- inv_wrap(rk.y + uy * (rr + 1.0))
+                    s.z <- inv_wrap(rk.z + uz * (rr + 1.0))
+                    s.vx <- s.vx + ux * 140.0
+                    s.vy <- s.vy + uy * 140.0
+                    s.vz <- s.vz + uz * 140.0
+                    rk.vx <- rk.vx - ux * 30.0
+                    rk.vy <- rk.vy - uy * 30.0
+                    rk.vz <- rk.vz - uz * 30.0
+                    inv_damage(6.0 * rk.size as f64)
+                end
+            end
+        end
+    end
+end
+
+proc inv_alien_count() -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. INV_ALIENS do
+        if inv_aliens[i].live then n <- n + 1 end
+    end
+    return n
+end
+
+-- How many aliens may fly at once: none in the first wave, then one more every second wave, up to eight.
+proc inv_alien_max() -> u64 in any
+    var m = inv_wave / 2
+    if m > 8 then m <- 8 end
+    return m
+end
+
+-- Seconds between an alien's shots: 5 in the first wave, down to 1.6.
+proc inv_alien_gap() -> f64 in any
+    return inv_maxf(1.6, 5.0 - 0.25 * inv_wave as f64)
+end
+
+-- The rock mass the space keeps, a big rock 4, a middle one 2, a small one 1: five big rocks in the first wave, one more per wave up to eighteen.
+proc inv_rock_target() -> u64 in any
+    var w = inv_wave
+    if w > 14 then w <- 14 end
+    return 4 * (4 + w)
+end
+
+proc inv_rock_mass() -> u64 in any
+    var m: u64 = 0
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if rk.live then
+            if rk.size >= 3 then
+                m <- m + 4
+            elif rk.size == 2 then
+                m <- m + 2
+            else
+                m <- m + 1
+            end
+        end
+    end
+    return m
+end
+
+proc inv_alien_far() in any
+    s = &inv_ship
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if not al.live then
+            inv_rand_dir()
+            al.live <- true
+            al.x <- inv_wrap(s.x + inv_ux * 900.0)
+            al.y <- inv_wrap(s.y + inv_uy * 900.0)
+            al.z <- inv_wrap(s.z + inv_uz * 900.0)
+            al.vx <- 0.0
+            al.vy <- 0.0
+            al.vz <- 0.0
+            al.cool <- inv_alien_gap() * (1.0 + inv_randf())
+            al.phase <- inv_randf() * INV_TAU
+            al.pace <- 0.7 + 0.7 * inv_randf()
+            al.ang <- 0.0
+            return
+        end
+    end
+end
+
+-- The aliens come close and dance in front of the ship to keep it from its work, and now and then they shoot at it.
+proc inv_aliens_step(dt: f64) in any
+    s = &inv_ship
+    var top = 240.0 + 6.0 * inv_wave as f64
+    if top > 360.0 then top <- 360.0 end
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if al.live then
+            al.phase <- al.phase + al.pace * dt
+            al.ang <- al.ang + 2.5 * dt
+            ox = 130.0 * inv_sin(al.phase)
+            oy = 80.0 * inv_sin(al.phase * 1.3 + 1.0)
+            tx = s.x + s.fx * 230.0 + s.rx * ox + s.ux * oy
+            ty = s.y + s.fy * 230.0 + s.ry * ox + s.uy * oy
+            tz = s.z + s.fz * 230.0 + s.rz * ox + s.uz * oy
+            var wx = inv_delta(tx - al.x) * 1.5
+            var wy = inv_delta(ty - al.y) * 1.5
+            var wz = inv_delta(tz - al.z) * 1.5
+            wl = float.sqrt(wx * wx + wy * wy + wz * wz)
+            if wl > top then
+                wx <- wx * top / wl
+                wy <- wy * top / wl
+                wz <- wz * top / wl
+            end
+            k = inv_minf(1.0, 2.0 * dt)
+            al.vx <- al.vx + (wx - al.vx) * k
+            al.vy <- al.vy + (wy - al.vy) * k
+            al.vz <- al.vz + (wz - al.vz) * k
+            al.x <- inv_wrap(al.x + al.vx * dt)
+            al.y <- inv_wrap(al.y + al.vy * dt)
+            al.z <- inv_wrap(al.z + al.vz * dt)
+            if s.alive then
+                dx = inv_delta(s.x - al.x)
+                dy = inv_delta(s.y - al.y)
+                dz = inv_delta(s.z - al.z)
+                d = float.sqrt(dx * dx + dy * dy + dz * dz)
+                if d < INV_ALIEN_R + INV_SHIP_R then
+                    inv_alien_kill(i, 0)
+                    inv_damage(15.0)
+                else
+                    al.cool <- al.cool - dt
+                    if al.cool <= 0.0 and d < 900.0 then
+                        al.cool <- inv_alien_gap() * (0.7 + 0.6 * inv_randf())
+                        t = d / INV_ALIEN_SHOT_SPEED
+                        var ax = dx + s.vx * t + inv_rands() * d * 0.06
+                        var ay = dy + s.vy * t + inv_rands() * d * 0.06
+                        var az = dz + s.vz * t + inv_rands() * d * 0.06
+                        al_len = float.sqrt(ax * ax + ay * ay + az * az)
+                        ax <- ax / al_len * INV_ALIEN_SHOT_SPEED
+                        ay <- ay / al_len * INV_ALIEN_SHOT_SPEED
+                        az <- az / al_len * INV_ALIEN_SHOT_SPEED
+                        inv_shot_add(INV_SHOT_ALIEN, al.x, al.y, al.z, ax, ay, az, 2.6)
+                        inv_snd(INV_SND_ALIEN_SHOT, al.x, al.y, al.z)
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- Scrap tumbles; near the ship it is drawn in and taken: green scrap fills the energy, the rest the bar, and a full bar gives the next upgrade.
+proc inv_scraps_step(dt: f64) in any
+    s = &inv_ship
+    for i in 0 .. INV_SCRAPS do
+        sc = &inv_scraps[i]
+        if sc.live then
+            sc.life <- sc.life - dt
+            sc.ang <- sc.ang + 2.0 * dt
+            if sc.life <= 0.0 then sc.live <- false end
+            if sc.live and s.alive then
+                dx = inv_delta(s.x - sc.x)
+                dy = inv_delta(s.y - sc.y)
+                dz = inv_delta(s.z - sc.z)
+                d = float.sqrt(dx * dx + dy * dy + dz * dz)
+                if d < INV_PICK_R then
+                    sc.live <- false
+                    if sc.repair then
+                        s.energy <- 100.0
+                        s.regen <- 0.0
+                        inv_snd(INV_SND_REPAIR, s.x, s.y, s.z)
+                    else
+                        s.scrap <- s.scrap + INV_SCRAP_PIECE
+                        if s.scrap >= 100.0 then
+                            s.scrap <- s.scrap - 100.0
+                            inv_upgrade()
+                        else
+                            inv_snd(INV_SND_PICK, s.x, s.y, s.z)
+                        end
+                    end
+                elif d < 160.0 then
+                    sc.vx <- sc.vx + dx / d * 500.0 * dt
+                    sc.vy <- sc.vy + dy / d * 500.0 * dt
+                    sc.vz <- sc.vz + dz / d * 500.0 * dt
+                end
+            end
+            if sc.live then
+                damp = 1.0 - 0.6 * dt
+                sc.vx <- sc.vx * damp
+                sc.vy <- sc.vy * damp
+                sc.vz <- sc.vz * damp
+                sc.x <- inv_wrap(sc.x + sc.vx * dt)
+                sc.y <- inv_wrap(sc.y + sc.vy * dt)
+                sc.z <- inv_wrap(sc.z + sc.vz * dt)
+            end
+        end
+    end
+end
+
+-- The next upgrade in the fixed order: a third cannon, a fourth, the laser, the blaster, then 1000 points for every further bar.
+proc inv_upgrade() in any
+    s = &inv_ship
+    if s.ups == INV_UP_CANNON3 then
+        s.cannons <- 3
+    elif s.ups == INV_UP_CANNON4 then
+        s.cannons <- 4
+    elif s.ups == INV_UP_LASER then
+        s.laser <- true
+    elif s.ups == INV_UP_BLASTER then
+        s.blaster <- true
+        s.charge <- 0.0
+    else
+        s.score <- s.score + 1000
+    end
+    if s.ups < INV_UP_BONUS then s.ups <- s.ups + 1 end
+    inv_snd(INV_SND_UPGRADE, s.x, s.y, s.z)
+end
+
+proc inv_sparks_step(dt: f64) in any
+    for i in 0 .. INV_SPARKS do
+        sp = &inv_sparks[i]
+        if sp.live then
+            sp.life <- sp.life - dt
+            if sp.life <= 0.0 then
+                sp.live <- false
+            else
+                damp = 1.0 - 0.9 * dt
+                sp.vx <- sp.vx * damp
+                sp.vy <- sp.vy * damp
+                sp.vz <- sp.vz * damp
+                sp.x <- inv_wrap(sp.x + sp.vx * dt)
+                sp.y <- inv_wrap(sp.y + sp.vy * dt)
+                sp.z <- inv_wrap(sp.z + sp.vz * dt)
+            end
+        end
+    end
+end
+
+-- The blaster takes the rock or alien nearest the crosshair within 8 degrees and the fog, whole; false when there is none.
+proc inv_blast() -> bool in any
+    s = &inv_ship
+    var best = 0.99
+    var rock = INV_NONE
+    var alien = INV_NONE
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if rk.live then
+            c = inv_aim(rk.x, rk.y, rk.z)
+            if c > best then
+                best <- c
+                rock <- i
+                alien <- INV_NONE
+            end
+        end
+    end
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if al.live then
+            c = inv_aim(al.x, al.y, al.z)
+            if c > best then
+                best <- c
+                alien <- i
+                rock <- INV_NONE
+            end
+        end
+    end
+    if rock == INV_NONE and alien == INV_NONE then return false end
+    if rock != INV_NONE then
+        rk = &inv_rocks[rock]
+        inv_beam_x <- rk.x
+        inv_beam_y <- rk.y
+        inv_beam_z <- rk.z
+        inv_rock_hit(rock, INV_SHOT_BLAST, s.fx, s.fy, s.fz)
+    else
+        al = &inv_aliens[alien]
+        inv_beam_x <- al.x
+        inv_beam_y <- al.y
+        inv_beam_z <- al.z
+        inv_alien_kill(alien, 250)
+    end
+    inv_beam <- 0.5
+    inv_burst(inv_beam_x, inv_beam_y, inv_beam_z, 0.0, 0.0, 0.0, 40, 160.0, INV_C_LASER, 1.2)
+    inv_snd(INV_SND_BLASTER, s.x, s.y, s.z)
+    return true
+end
+
+-- The cosine between the crosshair and a point within the fog, -1 for one behind or beyond.
+proc inv_aim(x: f64, y: f64, z: f64) -> f64 in any
+    s = &inv_ship
+    dx = inv_delta(x - s.x)
+    dy = inv_delta(y - s.y)
+    dz = inv_delta(z - s.z)
+    d = float.sqrt(dx * dx + dy * dy + dz * dz)
+    if d < 1.0 or d > INV_FOG then return -1.0 end
+    return (dx * s.fx + dy * s.fy + dz * s.fz) / d
+end
+
+proc inv_spawn(dt: f64) in any
+    inv_rock_timer <- inv_rock_timer - dt
+    if inv_rock_timer <= 0.0 then
+        inv_rock_timer <- 1.5
+        if inv_rock_mass() < inv_rock_target() then inv_rock_far(800.0) end
+    end
+    if not inv_demo and inv_ship.alive then
+        inv_alien_timer <- inv_alien_timer - dt
+        if inv_alien_timer <= 0.0 then
+            inv_alien_timer <- inv_maxf(6.0, 20.0 - inv_wave as f64)
+            if inv_alien_count() < inv_alien_max() then inv_alien_far() end
+        end
+    end
+end
+
+-- The best ten runs: three letters and the points, the best first.
+const INV_HS: u64 = 10
+static inv_hs_names : [u8; 30]
+static inv_hs_scores : [u64; 10]
+static inv_hs_n : u64
+
+-- The place a score would take in the list, INV_NONE when it is 0 or too low.
+proc inv_hs_rank(score: u64) -> u64 in any
+    if score == 0 then return INV_NONE end
+    for i in 0 .. inv_hs_n do
+        if score > inv_hs_scores[i] then return i end
+    end
+    if inv_hs_n < INV_HS then return inv_hs_n end
+    return INV_NONE
+end
+
+-- Puts a run into the list with the three letters at name; its place, INV_NONE when it does not get one.
+proc inv_hs_insert(score: u64, name: @u8) -> u64 in any
+    at = inv_hs_rank(score)
+    if at == INV_NONE then return INV_NONE end
+    var last = inv_hs_n
+    if last >= INV_HS then last <- INV_HS - 1 end
+    var i = last
+    while i > at do
+        inv_hs_scores[i] <- inv_hs_scores[i - 1]
+        for c in 0 .. 3 do inv_hs_names[i * 3 + c] <- inv_hs_names[(i - 1) * 3 + c] end
+        i <- i - 1
+    end
+    inv_hs_scores[at] <- score
+    for c in 0 .. 3 do inv_hs_names[at * 3 + c] <- name[c] end
+    if inv_hs_n < INV_HS then inv_hs_n <- inv_hs_n + 1 end
+    return at
+end
+
+-- The list as text, a line of three letters, a space and the points for each run; the bytes written, at most 12 per line.
+proc inv_hs_text(out: @u8, cap: u64) -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. inv_hs_n do
+        if n + 32 <= cap then
+            for c in 0 .. 3 do out[n + c] <- inv_hs_names[i * 3 + c] end
+            out[n + 3] <- ' '
+            n <- n + 4
+            var digits: [u8; 20]
+            var v = inv_hs_scores[i]
+            var k: u64 = 0
+            loop
+                digits[k] <- '0' + (v % 10) as u8
+                k <- k + 1
+                v <- v / 10
+                if v == 0 then break end
+            end
+            while k > 0 do
+                k <- k - 1
+                out[n] <- digits[k]
+                n <- n + 1
+            end
+            out[n] <- 10
+            n <- n + 1
+        end
+    end
+    return n
+end
+
+-- Reads the list from text as inv_hs_text writes it; lines that do not fit the form are skipped, the order is kept.
+proc inv_hs_parse(p: @u8, n: u64) in any
+    inv_hs_n <- 0
+    var at: u64 = 0
+    while at < n and inv_hs_n < INV_HS do
+        var e = at
+        while e < n and p[e] != 10 do e <- e + 1 end
+        if e - at >= 5 and p[at + 3] == ' ' then
+            var v: u64 = 0
+            var ok = true
+            var k = at + 4
+            while k < e and p[k] != 13 do
+                c = p[k]
+                if c >= '0' and c <= '9' then
+                    v <- v * 10 + (c - '0') as u64
+                else
+                    ok <- false
+                end
+                k <- k + 1
+            end
+            if ok and v > 0 then
+                i = inv_hs_n
+                for c in 0 .. 3 do inv_hs_names[i * 3 + c] <- p[at + c] end
+                inv_hs_scores[i] <- v
+                inv_hs_n <- i + 1
+            end
+        end
+        at <- e + 1
+    end
+end

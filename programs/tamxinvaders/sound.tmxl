@@ -1,0 +1,376 @@
+-- TamXInvaders' sound: effects made in code at the start and played through the mixer of lib/audio, placed left or right and fading with distance, and a soft piece for the FM synthesizer, pads, bass and bells over A minor, F, C and G.
+
+use "/lib/audio/mix.tmxl"
+use "/lib/audio/opl.tmxl"
+
+const INV_RATE: u64 = 22050
+const INV_MUSIC_GAIN: i32 = 300
+-- An eighth at 80 beats a minute; a chord lasts a bar of eight.
+const INV_STEP_MS: u64 = 375
+
+const INV_FX_SHOT: u64 = 0
+const INV_FX_LASER: u64 = 1
+const INV_FX_BOOM_S: u64 = 2
+const INV_FX_BOOM_L: u64 = 3
+const INV_FX_HIT: u64 = 4
+const INV_FX_PICK: u64 = 5
+const INV_FX_UP: u64 = 6
+const INV_FX_BLAST: u64 = 7
+const INV_FX_ZAP: u64 = 8
+const INV_FXS: u64 = 9
+
+static inv_mix : AudioMix
+static inv_opl : Opl
+static inv_sound_on : bool
+static inv_music : bool
+-- The effects as signed 16-bit samples at INV_RATE, one after another, with where each starts and how many bytes it has.
+static inv_fx : [u8; 240000]
+static inv_fx_at : [u64; 9]
+static inv_fx_len : [u64; 9]
+static inv_fx_end : u64
+static inv_noise : u64
+static inv_mus_step : u64
+static inv_mus_next : u64
+static inv_bass_note : u64
+static inv_pad_notes : [u64; 3]
+static inv_arp_note : [u64; 2]
+static inv_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
+static inv_chord_bass : [u64; 4] = [45, 41, 48, 43]
+static inv_chord_pad : [u64; 12] = [57, 60, 64, 57, 60, 65, 55, 60, 64, 55, 59, 62]
+static inv_chord_arp : [u64; 16] = [69, 72, 76, 79, 69, 72, 77, 81, 67, 72, 76, 79, 67, 71, 74, 79]
+-- Which of a chord's four bell notes each eighth plays, 9 for a rest.
+static inv_arp_steps : [u64; 8] = [0, 9, 1, 2, 9, 3, 2, 9]
+
+proc inv_noise_next() -> f64 in any
+    var x = inv_noise
+    x <- x xor (x << 13)
+    x <- x xor (x >> 7)
+    x <- x xor (x << 17)
+    inv_noise <- x
+    return ((x >> 11) as f64 / 9007199254740992.0) * 2.0 - 1.0
+end
+
+-- Starts an effect of the given seconds; its samples follow through inv_fx_put.
+proc inv_fx_begin(k: u64, secs: f64) -> u64 in any
+    n = (secs * (INV_RATE as f64)) as u64
+    inv_fx_at[k] <- inv_fx_end
+    inv_fx_len[k] <- n * 2
+    return n
+end
+
+proc inv_fx_put(k: u64, i: u64, v: f64) in any
+    at = inv_fx_at[k] + i * 2
+    if at + 2 > 240000 then return end
+    s = (inv_clampf(v, -1.0, 1.0) * 32000.0) as i64
+    var u: u64 = 0
+    if s < 0 then u <- (s + 65536) as u64 else u <- s as u64 end
+    inv_fx[at] <- (u & 0xFF) as u8
+    inv_fx[at + 1] <- ((u >> 8) & 0xFF) as u8
+end
+
+proc inv_fx_done(k: u64) in any
+    inv_fx_end <- inv_fx_at[k] + inv_fx_len[k]
+    if inv_fx_end > 240000 then inv_fx_end <- 240000 end
+end
+
+-- Builds every effect: sweeps, filtered noise and little bell figures.
+proc inv_fx_make() in any
+    inv_noise <- 0x9E3779B97F4A7C15
+    rate = INV_RATE as f64
+    -- The cannon: a bright chirp falling from 1300 to 380 Hz.
+    var n = inv_fx_begin(INV_FX_SHOT, 0.13)
+    var ph = 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 380.0 + 920.0 * (1.0 - t) * (1.0 - t)
+        ph <- ph + INV_TAU * f / rate
+        sn = inv_sin(ph)
+        var sq = 0.25
+        if sn < 0.0 then sq <- -0.25 end
+        e = (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_SHOT, i, (0.55 * sn + sq) * e * 0.7)
+    end
+    inv_fx_done(INV_FX_SHOT)
+    -- The laser: a buzzing fall from 2400 to 700 Hz with a wobble.
+    n <- inv_fx_begin(INV_FX_LASER, 0.25)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = (700.0 + 1700.0 * (1.0 - t) * (1.0 - t)) * (1.0 + 0.03 * inv_sin(t * 180.0))
+        ph <- ph + INV_TAU * f / rate
+        sn = inv_sin(ph)
+        var sq = 0.35
+        if sn < 0.0 then sq <- -0.35 end
+        e = (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_LASER, i, (0.4 * sn + sq) * e * 0.6)
+    end
+    inv_fx_done(INV_FX_LASER)
+    -- The small bang: noise through a filter that closes, with a short thump.
+    n <- inv_fx_begin(INV_FX_BOOM_S, 0.45)
+    var y = 0.0
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        a = 0.5 * (1.0 - t) * (1.0 - t) + 0.02
+        y <- y + a * (inv_noise_next() - y)
+        ph <- ph + INV_TAU * (90.0 - 50.0 * t) / rate
+        e = (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_BOOM_S, i, (y * 1.6 + 0.5 * inv_sin(ph) * (1.0 - t)) * e)
+    end
+    inv_fx_done(INV_FX_BOOM_S)
+    -- The big bang: longer and deeper.
+    n <- inv_fx_begin(INV_FX_BOOM_L, 1.3)
+    y <- 0.0
+    var y2 = 0.0
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        a = 0.25 * (1.0 - t) * (1.0 - t) + 0.01
+        y <- y + a * (inv_noise_next() - y)
+        y2 <- y2 + 0.5 * a * (y - y2)
+        ph <- ph + INV_TAU * (60.0 - 30.0 * t) / rate
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_BOOM_L, i, (y2 * 2.6 + 0.7 * inv_sin(ph)) * e)
+    end
+    inv_fx_done(INV_FX_BOOM_L)
+    -- A hit on the ship: a dull knock.
+    n <- inv_fx_begin(INV_FX_HIT, 0.3)
+    y <- 0.0
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        y <- y + 0.15 * (inv_noise_next() - y)
+        ph <- ph + INV_TAU * (110.0 - 70.0 * t) / rate
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_HIT, i, (0.8 * inv_sin(ph) + y) * e)
+    end
+    inv_fx_done(INV_FX_HIT)
+    -- Scrap taken: three quick soft tones going up.
+    n <- inv_fx_begin(INV_FX_PICK, 0.27)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        part = (t * 3.0) as u64
+        var f = 880.0
+        if part == 1 then f <- 1320.0 end
+        if part >= 2 then f <- 1760.0 end
+        local = t * 3.0 - (part as f64)
+        ph <- ph + INV_TAU * f / rate
+        e = (1.0 - local) * inv_minf(1.0, local * 40.0)
+        inv_fx_put(INV_FX_PICK, i, inv_sin(ph) * e * 0.45)
+    end
+    inv_fx_done(INV_FX_PICK)
+    -- An upgrade: a bell arpeggio over C.
+    n <- inv_fx_begin(INV_FX_UP, 0.8)
+    ph <- 0.0
+    var ph2 = 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        part = (t * 4.0) as u64
+        var f = 1047.0
+        if part == 1 then f <- 1319.0 end
+        if part == 2 then f <- 1568.0 end
+        if part >= 3 then f <- 2093.0 end
+        local = t * 4.0 - (part as f64)
+        ph <- ph + INV_TAU * f / rate
+        ph2 <- ph2 + INV_TAU * f * 2.01 / rate
+        var e = (1.0 - local) * (1.0 - local) * inv_minf(1.0, local * 60.0)
+        if part >= 3 then e <- (1.0 - local) * inv_minf(1.0, local * 60.0) end
+        inv_fx_put(INV_FX_UP, i, (inv_sin(ph) * 0.4 + inv_sin(ph2) * 0.15) * e)
+    end
+    inv_fx_done(INV_FX_UP)
+    -- The blaster: a deep sweep through roaring noise.
+    n <- inv_fx_begin(INV_FX_BLAST, 0.95)
+    ph <- 0.0
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 60.0 + 840.0 * (1.0 - t) * (1.0 - t) * (1.0 - t)
+        ph <- ph + INV_TAU * f / rate
+        y <- y + 0.3 * (inv_noise_next() - y)
+        saw = ph / INV_TAU - ((ph / INV_TAU) as u64) as f64
+        e = (1.0 - t) * inv_minf(1.0, t * 30.0)
+        inv_fx_put(INV_FX_BLAST, i, ((saw - 0.5) * 0.7 + inv_sin(ph) * 0.4 + y * 0.6) * e)
+    end
+    inv_fx_done(INV_FX_BLAST)
+    -- An alien's shot: a short warbling zap.
+    n <- inv_fx_begin(INV_FX_ZAP, 0.18)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 300.0 + 500.0 * (1.0 - t)
+        ph <- ph + INV_TAU * f / rate
+        tri = 2.0 * inv_absf(2.0 * (ph / INV_TAU - ((ph / INV_TAU) as u64) as f64) - 1.0) - 1.0
+        e = (1.0 - t) * (0.6 + 0.4 * inv_sin(t * 90.0))
+        inv_fx_put(INV_FX_ZAP, i, tri * e * 0.5)
+    end
+    inv_fx_done(INV_FX_ZAP)
+end
+
+-- Opens the sound: the effects, the mixer for the speakers and the viewers, the synthesizer's instruments; false when nothing plays.
+proc inv_sound_init(now: u64) -> bool in any
+    inv_fx_make()
+    am_init(&inv_mix, 12)
+    dest = am_start(&inv_mix, SYS_AUDIO_SPEAKERS | SYS_AUDIO_VIEWERS)
+    inv_sound_on <- dest != 0
+    inv_music <- true
+    opl_reset(&inv_opl)
+    for c in 0 .. 3 do inv_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x0C, 0x42, 0x15, 0x02) end
+    inv_patch(3, 0x21, 0x1A, 0xA5, 0x26, 0x21, 0x06, 0xA4, 0x27, 0x08)
+    inv_patch(4, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
+    inv_patch(5, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
+    inv_mus_step <- 0
+    inv_mus_next <- now + 500
+    return inv_sound_on
+end
+
+proc inv_sound_stop() in any
+    if inv_sound_on then am_stop(&inv_mix) end
+end
+
+-- Sets channel c's two operators and its feedback.
+proc inv_patch(c: u64, m20: u64, m40: u64, m60: u64, m80: u64, c20: u64, c40: u64, c60: u64, c80: u64, fb: u64) in any
+    m = (c / 3) * 8 + c % 3
+    opl_write(&inv_opl, 0x20 + m, m20)
+    opl_write(&inv_opl, 0x40 + m, m40)
+    opl_write(&inv_opl, 0x60 + m, m60)
+    opl_write(&inv_opl, 0x80 + m, m80)
+    opl_write(&inv_opl, 0x23 + m, c20)
+    opl_write(&inv_opl, 0x43 + m, c40)
+    opl_write(&inv_opl, 0x63 + m, c60)
+    opl_write(&inv_opl, 0x83 + m, c80)
+    opl_write(&inv_opl, 0xC0 + c, fb)
+end
+
+-- Plays or lets go of a note, 60 being middle C, on channel c.
+proc inv_note(c: u64, note: u64, on: bool) in any
+    block = note / 12 - 1
+    fnum = inv_fnums[note % 12]
+    opl_write(&inv_opl, 0xA0 + c, fnum & 0xFF)
+    var b = block << 2 | fnum >> 8
+    if on then b <- b | 0x20 end
+    opl_write(&inv_opl, 0xB0 + c, b)
+end
+
+-- One eighth of the piece: a new chord on the bar's first, the bass on the first and fifth, the bells where the pattern says.
+proc inv_mus_tick() in any
+    step = inv_mus_step % 8
+    chord = (inv_mus_step / 8) % 4
+    if step == 0 then
+        for c in 0 .. 3 do
+            if inv_pad_notes[c] != 0 then inv_note(c, inv_pad_notes[c], false) end
+            n = inv_chord_pad[chord * 3 + c]
+            inv_note(c, n, true)
+            inv_pad_notes[c] <- n
+        end
+    end
+    if step == 0 or step == 4 then
+        if inv_bass_note != 0 then inv_note(3, inv_bass_note, false) end
+        var n = inv_chord_bass[chord]
+        if step == 4 and (inv_mus_step / 32) % 2 == 1 then n <- n + 12 end
+        inv_note(3, n, true)
+        inv_bass_note <- n
+    end
+    pick = inv_arp_steps[step]
+    if pick != 9 then
+        c = 4 + inv_mus_step % 2
+        if inv_arp_note[c - 4] != 0 then inv_note(c, inv_arp_note[c - 4], false) end
+        n = inv_chord_arp[chord * 4 + pick]
+        inv_note(c, n, true)
+        inv_arp_note[c - 4] <- n
+    end
+    inv_mus_step <- inv_mus_step + 1
+end
+
+-- Lets every note of the piece go.
+proc inv_mus_quiet() in any
+    for c in 0 .. 3 do
+        if inv_pad_notes[c] != 0 then inv_note(c, inv_pad_notes[c], false) end
+        inv_pad_notes[c] <- 0
+    end
+    if inv_bass_note != 0 then inv_note(3, inv_bass_note, false) end
+    inv_bass_note <- 0
+    for k in 0 .. 2 do
+        if inv_arp_note[k] != 0 then inv_note(4 + k, inv_arp_note[k], false) end
+        inv_arp_note[k] <- 0
+    end
+end
+
+-- Keeps the sound fed: the piece's eighths that are due, then the mixer's samples with the synthesizer added.
+proc inv_sound_pump(now: u64) in any
+    if not inv_sound_on then return end
+    if inv_music then
+        if now >= inv_mus_next + 2000 then inv_mus_next <- now end
+        while now >= inv_mus_next do
+            inv_mus_tick()
+            inv_mus_next <- inv_mus_next + INV_STEP_MS
+        end
+    else
+        inv_mus_next <- now
+    end
+    n = am_due(&inv_mix)
+    if n > 0 then
+        am_mix(&inv_mix, n)
+        opl_render(&inv_opl, &inv_mix.acc[0], n, INV_MUSIC_GAIN)
+        am_send(&inv_mix, n)
+    end
+end
+
+proc inv_music_set(on: bool) in any
+    if not on and inv_music then inv_mus_quiet() end
+    inv_music <- on
+end
+
+proc inv_fx_play(k: u64, rate: u64, vol: u64, pan: u64) in any
+    if not inv_sound_on or vol == 0 then return end
+    am_play(&inv_mix, &inv_fx[inv_fx_at[k]], inv_fx_len[k], AM_S16, rate, vol as i32, pan as i32)
+end
+
+-- Plays what the world asked for: the ship's own sounds in the middle, the rest placed by where it happened and fainter with distance.
+proc inv_sound_events() in any
+    for i in 0 .. inv_snd_n do
+        kind = inv_snd_kind[i]
+        s = &inv_ship
+        rx = inv_delta(inv_snd_x[i] - s.x)
+        ry = inv_delta(inv_snd_y[i] - s.y)
+        rz = inv_delta(inv_snd_z[i] - s.z)
+        d = float.sqrt(rx * rx + ry * ry + rz * rz)
+        inv_view(rx, ry, rz)
+        side = inv_vx / (inv_absf(inv_vx) + inv_absf(inv_vz) + 1.0)
+        pan = (128.0 + side * 110.0) as u64
+        vol = ((1.0 - inv_minf(1.0, d / (INV_FOG * 1.2))) * 230.0) as u64 + 26
+        if kind == INV_SND_SHOT then
+            inv_fx_play(INV_FX_SHOT, INV_RATE, 70, 128)
+        elif kind == INV_SND_LASER then
+            inv_fx_play(INV_FX_SHOT, INV_RATE, 60, 128)
+            inv_fx_play(INV_FX_LASER, INV_RATE, 80, 128)
+        elif kind == INV_SND_BOOM_S then
+            inv_fx_play(INV_FX_BOOM_S, INV_RATE + 4000, vol * 3 / 4, pan)
+        elif kind == INV_SND_BOOM_M then
+            inv_fx_play(INV_FX_BOOM_S, INV_RATE - 3000, vol, pan)
+        elif kind == INV_SND_BOOM_L then
+            inv_fx_play(INV_FX_BOOM_L, INV_RATE, vol, pan)
+        elif kind == INV_SND_HIT then
+            inv_fx_play(INV_FX_HIT, INV_RATE, 230, 128)
+        elif kind == INV_SND_PICK then
+            inv_fx_play(INV_FX_PICK, INV_RATE, 170, 128)
+        elif kind == INV_SND_REPAIR then
+            inv_fx_play(INV_FX_PICK, INV_RATE * 3 / 4, 190, 128)
+            inv_fx_play(INV_FX_UP, INV_RATE * 3 / 4, 120, 128)
+        elif kind == INV_SND_UPGRADE then
+            inv_fx_play(INV_FX_UP, INV_RATE, 210, 128)
+        elif kind == INV_SND_BLASTER then
+            inv_fx_play(INV_FX_BLAST, INV_RATE, 230, 128)
+        elif kind == INV_SND_ALIEN_SHOT then
+            inv_fx_play(INV_FX_ZAP, INV_RATE, vol * 3 / 4, pan)
+        elif kind == INV_SND_ALIEN_BOOM then
+            inv_fx_play(INV_FX_BOOM_L, INV_RATE + 6000, vol, pan)
+            inv_fx_play(INV_FX_ZAP, INV_RATE / 2, vol / 2, pan)
+        elif kind == INV_SND_WAVE then
+            inv_fx_play(INV_FX_UP, INV_RATE * 2 / 3, 150, 128)
+        elif kind == INV_SND_OVER then
+            inv_fx_play(INV_FX_BOOM_L, INV_RATE * 3 / 4, 256, 128)
+        end
+    end
+    inv_snd_n <- 0
+end

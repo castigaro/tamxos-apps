@@ -1,0 +1,202 @@
+# TamX Invaders
+
+Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.0.0. Es zeigt, was
+das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, den
+FM-Synthesizer und den Mischer. Entscheidung:
+[ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
+[tamxinvaders.md](../tamxinvaders.md).
+
+## Spielen
+
+Installiert liegt es in `/programs/tamxinvaders/` und startet mit
+`start /programs/tamxinvaders`; eine Verknüpfung legt es mit seinem
+eigenen Bild auf den Desktop:
+
+```
+shortcut add "TamX Invaders" start /programs/tamxinvaders
+shortcut icon "TamX Invaders" /programs/tamxinvaders/icon.ppm
+```
+
+Sie fliegen frei durch einen Raum ohne Wände – was ihn auf einer Seite
+verlässt, kommt auf der anderen wieder herein – und schießen die
+Brocken ab, die darin treiben. Ein Treffer teilt einen Brocken in zwei
+kleinere, von groß über mittel zu klein; ein kleiner ist weg. Kleine
+Alien-Untertassen kommen heran und tanzen vor Ihnen, um Sie von der
+Arbeit abzuhalten, und schießen ab und zu. Das Spiel hat kein Ende:
+Alle 40 Sekunden bringt eine neue Welle mehr Brocken und ab der zweiten
+Welle Aliens, bis zu einer Grenze, sodass ein guter Pilot lange fliegen
+kann.
+
+| Taste oder Knopf | Tut |
+| --- | --- |
+| Maus, Pfeiltasten | drehen das Schiff nach links, rechts, oben und unten; das Fadenkreuz ist in der Mitte |
+| `W`, `S` | Schub vor und zurück |
+| `A`, `D` | seitwärts gleiten |
+| `Q`, `E` | rollen |
+| linke Taste, Leertaste | feuern die Kanonen |
+| rechte Taste, `F` | feuert den Blaster |
+| Esc | Pause mit dem Menü; die Maus ist wieder frei |
+
+- **Energie** geht von 100 bis 0. Ein Brocken nimmt umso mehr, je
+  größer er ist (6, 12, 18), der Schuss eines Aliens 8, ein Zusammenstoß
+  mit einem Alien 15. Nach vier Sekunden ohne Treffer kommt sie langsam
+  zurück. Bei 0 bricht das Schiff auseinander.
+- **Schrott**: Ein Brocken oder ein Alien lässt manchmal ein
+  taumelndes Stück zurück; nahe am Schiff wird es angezogen. Oranger
+  Schrott füllt die Leiste unten rechts, fünf Stück ein Upgrade, in
+  dieser Folge: eine dritte Kanone, eine vierte, der Laser und der
+  Blaster; danach bringt eine volle Leiste 1000 Punkte. Grüner Schrott
+  füllt die Energie sofort und kommt öfter, solange sie niedrig ist.
+- **Der Laser** feuert neben den Kanonen einen roten Schuss, der einen
+  Brocken um zwei Größen teilt: einen großen gleich in zwei kleine,
+  einen mittleren zu nichts.
+- **Der Blaster** lädt 60 Sekunden; dann nimmt die rechte Taste den
+  Brocken oder das Alien, das dem Fadenkreuz am nächsten ist, ganz.
+- **Punkte**: 20 für einen großen Brocken, 50 für einen mittleren, 100
+  für einen kleinen, 250 für ein Alien.
+- **Der Scanner** unten zeigt den Raum um das Schiff von oben, vorne
+  oben: jedes Ding ein Punkt auf einem Stiel, der zeigt, wie weit über
+  oder unter dem Schiff es ist.
+- **Die besten zehn Läufe** stehen auf dem Titelbild mit je drei
+  Buchstaben; ein Lauf, der in die Liste kommt, fragt danach
+  (Buchstaben, Rücktaste, Enter). Sie liegen in `tamxinvaders.scores`
+  im Arbeitsverzeichnis, Ihrem Home, wenn das Symbol das Spiel startet.
+
+Das Menü nimmt die Pfeile oder `W` und `S`, Enter oder Leertaste oder
+einen Klick. Es startet einen Lauf, schaltet die Grafik um (diese
+Version zeichnet leuchtende Vektorlinien; ein Low-Poly-Bild mit Licht
+folgt), schaltet die Musik an und aus und beendet. Das Fenster lässt
+sich in der Größe ändern und maximieren; das Spiel zeichnet in seiner
+Größe. Alle fünf Sekunden schreibt es seine Bildrate ins Log,
+`tamxinvaders: fps …` in `log <id>`, mit den Millisekunden, die ein
+Bild in der Welt, beim Zeichnen und beim Übertragen auf den Bildschirm
+braucht.
+
+## Wie es gebaut ist
+
+### Dateien
+
+| Datei | Enthält |
+| --- | --- |
+| `game.tmxl` | die Welt: Schiff, Brocken, Aliens, Schüsse, Schrott, Funken, Upgrades, Schwierigkeit, die besten zehn Läufe; keine Dienste |
+| `render.tmxl` | das Zeichnen in die Pixel des Fensters: die Sicht, Linien, Sterne, Staub, Netze, HUD, Scanner, Texte |
+| `sound.tmxl` | im Code erzeugte Effekte, ihre Platzierung, das FM-Stück |
+| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Zustände und Menüs, der 60-Hz-Takt, die Datei der besten Läufe |
+| `game_test.tmxl` | der Host-Test der Welt und des Zeichnens |
+| `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
+| `app.txt` | Name, Version und das TamXOs, das es braucht |
+
+### Die Welt
+
+- Der Raum ist ein Würfel von 2400 Einheiten, dessen gegenüberliegende
+  Seiten sich treffen (`inv_wrap`; `inv_delta` nimmt den kürzesten Weg
+  über sie); nichts jenseits des Nebels bei 1100 wird gezeichnet. Das
+  Schiff hat drei Achsen, rechts, oben und vorne; Maus und Tasten drehen
+  sie (`inv_turn`), und `inv_square` hält sie auf Länge eins und
+  rechtwinklig.
+- Ein Takt ist 1/60 s (`inv_step`). `main.tmxl` führt so viele Takte
+  aus, wie die Uhr sagt, nach einem Stocken höchstens 100 ms, und
+  zeichnet einmal je Durchgang, sodass das Spiel bei jeder Bildrate
+  gleich schnell läuft.
+- Brocken gibt es in drei Größen (Radius 46, 26, 14) und sechs Formen,
+  ein Ikosaeder mit zufällig hinein- oder herausgeschobenen Ecken
+  (`inv_shapes_init`). Ein Kanonentreffer teilt einen in zwei der
+  nächsten Größe quer zum Schuss (`inv_rock_hit`), der des Lasers um
+  zwei Größen, der des Blasters gar nicht. Der Raum hält eine
+  Brockenmasse (groß 4, mittel 2, klein 1) von `4 * (4 + Welle)` bis
+  Welle 14, indem er große Brocken 800 bis 1040 entfernt hinzufügt
+  (`inv_rock_target`, `inv_rock_far`).
+- Aliens (`inv_aliens_step`) steuern auf einen Punkt 230 vor dem Schiff
+  zu, der durch die Sicht schwingt, und schießen mit Vorhalt und
+  Streuung alle `max(1,6, 5 - Welle / 4)` Sekunden auf das Schiff;
+  `Welle / 2` von ihnen, höchstens acht, fliegen zugleich.
+- Ein Schuss ist je Takt eine Strecke, die gegen Kugeln geprüft wird
+  (`inv_seg_hits`), sodass ein schneller Schuss nicht durch einen
+  kleinen Brocken hindurchgeht.
+- `inv_rand` ist xorshift64* über einen Startwert: Ein Lauf vom selben
+  Startwert mit derselben Eingabe ist derselbe Lauf. Programme haben
+  keinen Zufallsdienst.
+- `inv_sin` faltet den Winkel nach [-pi/2, pi/2] und wertet ein Polynom
+  vom Grad 11 aus (auf 1e-7 genau); `float.sqrt` ist die des Prozessors.
+  Die `lib/math.tmxl` von TamXOs wird nicht benutzt: Ihre korrekt
+  gerundeten Funktionen sind langsamer, als ein Spiel braucht.
+- Die Welt bittet über eine Warteschlange mit dem Ort um Klänge
+  (`inv_snd`); `sound.tmxl` spielt sie.
+
+### Zeichnen
+
+- `render.tmxl` zeichnet nur in die Pixel, die es bekommt (`inv_frame`),
+  sodass `game_test.tmxl` ein Bild in einen eigenen Puffer zeichnet.
+  `inv_draw_world` wählt nach `inv_mode`; Version 1.0 hat
+  `inv_draw_retro`.
+- Jedes Bild lässt zuerst das letzte auf ein Viertel verblassen
+  (`inv_fade`), das Nachleuchten eines Phosphorschirms, und addiert dann
+  darauf: `inv_add` addiert eine Farbe mit einer Stärke von 256 Teilen,
+  jeder Kanal sättigend, sodass sich kreuzende Linien heller leuchten.
+- `inv_line` schneidet eine Linie auf das Fenster zu (Liang–Barsky) und
+  zeichnet sie geglättet (Xiaolin Wu) mit einem Schein von 32 % auf
+  beiden Seiten; `inv_edge3` schneidet sie an der nahen Ebene, 2
+  Einheiten voraus, und projiziert mit einer Brennweite von 0,62
+  Fensterbreiten.
+- Brocken drehen sich um ihre eigene Achse (Formel von Rodrigues),
+  Untertassen kreiseln, Schrott taumelt; alles verblasst mit dem Quadrat
+  seiner Entfernung im Nebel.
+- Die Sterne sind 360 Richtungen, die sich nur mit dem Schiff drehen;
+  der Staub sind 48 Punkte in einer Kachel von 260 um es herum, die mit
+  seiner Geschwindigkeit Striche ziehen.
+- HUD und Scanner sind Linien und die 8 × 8-Schrift des Kernels
+  (`sys_font`), vergrößert; ab 900 × 560 Pixeln ist alles doppelt so
+  groß (`inv_ui`).
+
+### Klang
+
+- Die Effekte entstehen beim Start als 16-Bit-Samples mit 22050 Hz in
+  einem Puffer (`inv_fx_make`): Zwitschern, gefiltertes Rauschen und
+  Glockenfiguren; der Mischer von `lib/audio` spielt manche mit anderen
+  Raten für höhere oder tiefere Abwandlungen. Die Klänge der Welt liegen
+  links oder rechts, je nachdem, wo sie in der Sicht geschahen, und
+  werden mit der Entfernung leiser; die des Schiffs kommen aus der
+  Mitte.
+- Das Stück läuft auf sechs FM-Kanälen, drei Flächen, einem Bass und
+  zwei Glockenkanälen, über a-Moll, F, C und G mit 80 Schlägen in der
+  Minute (`inv_mus_tick`, Achtel von 375 ms). Das Menü schaltet es aus.
+
+### Das Programm
+
+- Zustände: der Titel (die Welt treibt ohne Schiff, während sich die
+  Kamera dreht), das Spiel, die Pause, das Spielende und die Initialen.
+  Die Maus wird nur beim Spielen genommen (`sys_mouse_raw`), die Tasten
+  sind die ganze Zeit roh, sodass die Menüs die Pfeile, `W`, `S`, Enter
+  und Leertaste nehmen und die Maus, solange sie frei ist.
+- Das Fenster öffnet sich mit 1024 × 640 oder dem, was der Bildschirm
+  erlaubt, und lässt sich bis zum Bildschirm in der Größe ändern und
+  maximieren (`ui_win_area`, `sys_resizable`); eine Größenänderung
+  löscht das Bild.
+- Ohne Fenster, wie unter `tamxlc run`, läuft eine feste Minute vom
+  Startwert 1 und schreibt ihre Punkte ins Log (`inv_headless`).
+- Das Log: `ready`, `start`, `wave`, `pause`, `over`,
+  `highscores saved`, `bye` und alle fünf Sekunden `fps` mit den
+  Millisekunden, die ein Bild in den Takten, beim Zeichnen und beim
+  Übertragen braucht.
+
+### Messungen
+
+Auf `tamxos-next` (QEMU, 1280 × 800 mit Faktor 2) zeichnet ein Fenster
+von 1024 × 640 in 5 ms und überträgt in 18 ms, rund 40 Bilder in der
+Sekunde. Das Übertragen ist der Desktop von TamXOs, der das Fenster
+Pixel für Pixel über `fb_pixel` kopiert; ein schnelleres Kopieren wäre
+eine Runde in TamXOs.
+
+## Tests
+
+- `game_test.tmxl`: der Sinus; das Teilen durch Kanone, Laser und
+  Blaster mit den Punkten; eine Salve, die fliegt und trifft; Schaden,
+  das Warten und die Erholung; die Upgrades in ihrer Folge und der
+  Schrott, orange und grün; Ladung und Ziel des Blasters; die
+  Schwierigkeit in den Wellen 1, 10 und 40; die besten Läufe hinein,
+  heraus, als Text und zurück; eine ganze Minute zweimal vom selben
+  Startwert; die Pixel einer Linie und ein ganzes Bild.
+- `scripts/live-test.ps1`: installiert mit der Verknüpfung von tam und
+  ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, ein
+  Lauf mit Feuern, Drehen und Schub, die Pause, zurück zum Titel und
+  hinaus, das Log in seiner Folge, die Bildrate ausgegeben.

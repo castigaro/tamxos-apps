@@ -1,0 +1,5 @@
+/build/
+# Where the scripts find the TamXOs checkout.
+/scripts/site.env
+# A file named NUL appears when a script is run from Git Bash with UserKnownHostsFile=NUL.
+NUL
