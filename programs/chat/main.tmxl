@@ -1,0 +1,729 @@
+-- A chat with a language model in a guest (M64a): start /programs/chat [<guest> [<model>]] opens a window, which may change its size, whose prompts go to the model server (Ollama on port 11434) in the guest started from /vm/<guest>/ and whose answers appear as they stream; a thread reads the stream so that the window keeps drawing.
+
+use "/lib/sys.tmxl"
+use "/lib/thread.tmxl"
+use "/lib/guest.tmxl"
+use "/lib/ui/widgets.tmxl"
+use "json.tmxl"
+use "settings.tmxl"
+
+-- The window's start size and its smallest, for a phone's room; everything else lays out from the size.
+const CHAT_W: u64 = 640
+const CHAT_H: u64 = 480
+const CHAT_MIN_W: u64 = 200
+const CHAT_MIN_H: u64 = 150
+const CHAT_PAD: u64 = 8
+const CHAT_STATUS_Y: u64 = 6
+const CHAT_VIEW_Y: u64 = 20
+const CHAT_BUTTON_W: u64 = 64
+-- The hint line: none, the long one or the short one, by the width.
+const HINT_NONE: u64 = 0
+const HINT_LONG: u64 = 1
+const HINT_SHORT: u64 = 2
+-- The conversation's bytes, the most columns it wraps at (the text view draws lines of up to 256 bytes), and how often the program looks for events and text.
+const CONV_CAP: u64 = 65536
+const CONV_COLS_MAX: u64 = 128
+const CHAT_SLEEP_MS: u64 = 25
+const ARGS_CAP: u64 = 256
+const NAME_CAP: u64 = 64
+const BODY_CAP: u64 = 32000
+const FRAME_CAP: u64 = 65536
+const RX_CAP: u64 = 16384
+const NOTE_CAP: u64 = 128
+-- The reader's states: nothing running, a stream being read, a stream that ended.
+const RX_IDLE: u64 = 0
+const RX_RUNNING: u64 = 1
+const RX_ENDED: u64 = 2
+
+-- The pixels reserved for every size the window may take (aw x ah), and the hint line's place and kind.
+static chat_grant : UiPixels
+static chat_pixels : @u32
+static chat_aw : u64
+static chat_ah : u64
+static chat_hint : u64
+static chat_hint_y : u64
+static chat_ui : Ui
+static chat_req : WinReq
+static chat_ev : Event
+static chat_keys : UiKeys
+static chat_key : UiKey
+static chat_quit : bool
+static chat_field : UiField
+static chat_button : UiButton
+static chat_hot : bool
+static chat_view : UiText
+static chat_args : [u8; 256]
+static chat_guest : [u8; 64]
+static chat_guest_n : u64
+-- The model and the settings the slash commands change (0.56.0).
+static chat_set : ChatSettings
+-- The conversation sent along with every prompt (0.57.0), the prompt on its way and the answer as it comes, for the next pair.
+static chat_hist : ChatHistory
+static chat_q : [u8; 256]
+static chat_q_n : u64
+static chat_answer : [u8; 2048]
+static chat_answer_n : u64
+static chat_id : u64
+static chat_body : [u8; 32000]
+static chat_line : [u8; 160]
+static chat_last_ms : u64
+static chat_last_bytes : u64
+static chat_started : u64
+static chat_busy : bool
+static chat_note : [u8; 128]
+static chat_note_n : u64
+
+-- The conversation as it came, without wrapping, from which the wrapped text is made again when the window's width changes.
+static raw : [u8; 65536]
+static raw_n : u64
+-- The conversation as wrapped UTF-8 text: the columns it wraps at, its length, where its last line starts, and the last space in that line (CONV_CAP for none).
+static conv_cols : u64 = 78
+static conv : [u8; 65536]
+static conv_n : u64
+static conv_line : u64
+static conv_space : u64 = 65536
+static conv_take : [u8; 16384]
+
+-- What the reader thread hands over under rx_lock: the answer's text not yet shown, its state, a note for the status line and the stream's figures.
+static rx_lock : u64 shared
+static rx_buf : [u8; 16384] guarded by rx_lock
+static rx_n : u64 guarded by rx_lock
+static rx_state : u64 guarded by rx_lock
+static rx_note : [u8; 128] guarded by rx_lock
+static rx_note_n : u64 guarded by rx_lock
+static rx_bytes : u64 guarded by rx_lock
+-- The reader's own buffers, a frame and the text taken out of it.
+static rx_frame : [u8; 65536] shared
+static rx_text : [u8; 16384] shared
+
+-- Reader thread
+
+-- Hands the n bytes at p to the window, waiting while its buffer has no room.
+proc rx_push(p: @u8, n: u64) in worker
+    if n == 0 or n > RX_CAP then return end
+    loop
+        var put = false
+        locked rx_lock do
+            if RX_CAP - rx_n >= n then
+                mem.copy(&rx_buf[rx_n], p, n)
+                rx_n <- rx_n + n
+                rx_bytes <- rx_bytes + n
+                put <- true
+            end
+        end
+        if put then return end
+        sys_sleep(10)
+    end
+end
+
+-- Ends the reader with the note of n bytes at p (shown in the status line, nothing when n is 0).
+proc rx_finish(p: @u8, n: u64) in worker
+    var m = n
+    if m > NOTE_CAP then m <- NOTE_CAP end
+    locked rx_lock do
+        if m > 0 then mem.copy(&rx_note[0], p, m) end
+        rx_note_n <- m
+        rx_state <- RX_ENDED
+    end
+end
+
+-- True when the n bytes at p start with s.
+proc chat_starts(p: @u8, n: u64, s: str) -> bool in any
+    if n < s.len then return false end
+    for k in 0 .. s.len do
+        if p[k] != s.bytes[k] then return false end
+    end
+    return true
+end
+
+-- The thread that reads the stream h: the status frame, then the response of each line until done, an error or the end.
+proc chat_reader(h: u64) -> u64 in worker
+    f = &rx_frame[0]
+    t = &rx_text[0]
+    var got: u64 = 0
+    var status_ok = false
+    loop
+        c = guest_read(h, f, FRAME_CAP, &got)
+        if c == GUEST_E_TOO_BIG then
+            got <- 0
+        elif c != GUEST_OK then
+            guest_close(h)
+            s = guest_code_text(c)
+            rx_finish(&s.bytes[0], s.len)
+            return c
+        elif got == 0 then
+            guest_close(h)
+            if status_ok then
+                rx_finish(f, 0)
+            else
+                s = "no answer"
+                rx_finish(&s.bytes[0], s.len)
+            end
+            return 0
+        elif chat_starts(f, got, "error:") then
+            guest_close(h)
+            rx_finish(f, got)
+            return 1
+        elif not status_ok then
+            if got != 3 or not chat_starts(f, got, "200") then
+                guest_close(h)
+                s = "status "
+                mem.copy(t, &s.bytes[0], s.len)
+                var m = got
+                if m > 16 then m <- 16 end
+                mem.copy(&t[s.len], f, m)
+                rx_finish(t, s.len + m)
+                return 1
+            end
+            status_ok <- true
+        else
+            e = json_str_field(f, got, "error", t, RX_CAP)
+            if e > 0 then
+                guest_close(h)
+                rx_finish(t, e)
+                return 1
+            end
+            n = json_str_field(f, got, "content", t, RX_CAP)
+            rx_push(t, n)
+            if json_bool_field(f, got, "done") == 1 then
+                guest_close(h)
+                rx_finish(f, 0)
+                return 0
+            end
+        end
+    end
+    return 0
+end
+
+-- Conversation
+
+-- Drops the older half of the conversation, from its first line end past the middle.
+proc conv_drop() in any
+    var cut = CONV_CAP / 2
+    while cut < conv_n and conv[cut % CONV_CAP] != 10 do cut <- cut + 1 end
+    if cut < conv_n then cut <- cut + 1 end
+    if cut > conv_line then cut <- conv_line end
+    rest = conv_n - cut
+    if rest > 0 then mem.copy(&conv[0], &conv[cut], rest) end
+    conv_n <- rest
+    conv_line <- conv_line - cut
+    if conv_space != CONV_CAP and conv_space >= cut then conv_space <- conv_space - cut else conv_space <- CONV_CAP end
+end
+
+-- Appends one byte to the wrapped text, wrapping the line at its last space (or anywhere without one) when a character would pass conv_cols.
+proc wrap_byte(c: u8) in any
+    if conv_n + 2 > CONV_CAP then conv_drop() end
+    if conv_n + 2 > CONV_CAP then return end
+    if c == 13 then return end
+    if c == 10 then
+        conv[conv_n] <- 10
+        conv_n <- conv_n + 1
+        conv_line <- conv_n
+        conv_space <- CONV_CAP
+        return
+    end
+    if not ui_utf8_cont(c) and ui_utf8_count(&conv[conv_line], conv_n - conv_line) >= conv_cols then
+        if conv_space != CONV_CAP and conv_space >= conv_line then
+            conv[conv_space] <- 10
+            conv_line <- conv_space + 1
+        else
+            conv[conv_n] <- 10
+            conv_n <- conv_n + 1
+            conv_line <- conv_n
+        end
+        conv_space <- CONV_CAP
+    end
+    if c == ' ' then conv_space <- conv_n end
+    conv[conv_n] <- c
+    conv_n <- conv_n + 1
+end
+
+-- Drops the older half of the unwrapped conversation, from its first line end past the middle.
+proc raw_drop() in any
+    var cut = CONV_CAP / 2
+    while cut < raw_n and raw[cut % CONV_CAP] != 10 do cut <- cut + 1 end
+    if cut < raw_n then cut <- cut + 1 end
+    rest = raw_n - cut
+    if rest > 0 then mem.copy(&raw[0], &raw[cut], rest) end
+    raw_n <- rest
+end
+
+-- Appends one byte to the conversation, unwrapped and wrapped.
+proc conv_byte(c: u8) in any
+    if c == 13 then return end
+    if raw_n + 1 > CONV_CAP then raw_drop() end
+    if raw_n + 1 > CONV_CAP then return end
+    raw[raw_n] <- c
+    raw_n <- raw_n + 1
+    wrap_byte(c)
+end
+
+-- Wraps the whole conversation again at conv_cols.
+proc conv_rewrap() in any
+    conv_n <- 0
+    conv_line <- 0
+    conv_space <- CONV_CAP
+    for k in 0 .. raw_n do wrap_byte(raw[k % CONV_CAP]) end
+end
+
+proc conv_bytes(p: @u8, n: u64) in any
+    for k in 0 .. n do conv_byte(p[k]) end
+end
+
+proc conv_str(s: str) in any
+    conv_bytes(&s.bytes[0], s.len)
+end
+
+-- Starts a new line unless the conversation is empty or already at one.
+proc conv_newline() in any
+    if conv_n > 0 and conv[(conv_n - 1) % CONV_CAP] != 10 then conv_byte(10) end
+end
+
+-- Shows the conversation in the view, keeping the last lines in sight while the view was at its end.
+proc conv_show(follow: bool) in any
+    rows = ui_text_rows(&chat_view)
+    old_top = chat_view.top
+    at_end = chat_view.top + rows >= chat_view.lines
+    ui_text_set(&chat_view, &conv[0], conv_n)
+    if follow or at_end then
+        if chat_view.lines > rows then chat_view.top <- chat_view.lines - rows end
+    else
+        chat_view.top <- old_top
+    end
+    ui_text_draw(&chat_ui, &chat_view)
+end
+
+-- Drawing
+
+-- Appends s to chat_line at at, within its 160 bytes.
+proc line_str(at: u64, s: str) -> u64 in any
+    return line_bytes(at, &s.bytes[0], s.len)
+end
+
+proc line_bytes(at: u64, p: @u8, n: u64) -> u64 in any
+    if at >= 160 then return at end
+    var m = n
+    if m > 160 - at then m <- 160 - at end
+    if m > 0 then mem.copy(&chat_line[at], p, m) end
+    return at + m
+end
+
+-- The status line: guest and model, then what the program is doing or how long the last answer took.
+proc chat_draw_status() in any
+    var n = line_bytes(0, &chat_guest[0], chat_guest_n)
+    n <- line_str(n, " / ")
+    n <- line_bytes(n, &chat_set.model[0], chat_set.model_n)
+    n <- line_str(n, "  ")
+    var short: [u8; 48]
+    n <- line_bytes(n, &short[0], cs_status(&chat_set, &short[0], 48))
+    if chat_hist.pairs > 0 then
+        var ctx: [u8; 24]
+        n <- line_str(n, "  ctx ")
+        n <- line_bytes(n, &ctx[0], ui_put_dec(&ctx[0], 0, chat_hist.pairs))
+    end
+    n <- line_str(n, "   ")
+    if chat_id == 0 then
+        n <- line_str(n, "no guest ")
+        n <- line_bytes(n, &chat_guest[0], chat_guest_n)
+    elif chat_busy then
+        n <- line_str(n, "thinking...")
+    elif chat_note_n > 0 then
+        n <- line_bytes(n, &chat_note[0], chat_note_n)
+    elif chat_last_ms > 0 then
+        var num: [u8; 24]
+        n <- line_str(n, "last answer ")
+        n <- line_bytes(n, &num[0], ui_put_dec(&num[0], 0, chat_last_bytes))
+        n <- line_str(n, " bytes in ")
+        n <- line_bytes(n, &num[0], ui_put_dec(&num[0], 0, chat_last_ms))
+        n <- line_str(n, " ms")
+    else
+        n <- line_str(n, "ready")
+    end
+    ui_fill(&chat_ui, 0, 0, chat_ui.width, CHAT_VIEW_Y - 2, UI_BG)
+    ui_text_cols(&chat_ui, CHAT_PAD, CHAT_STATUS_Y, &chat_line[0], n, (chat_ui.width - 2 * CHAT_PAD) / UI_GLYPH_W, UI_TEXT_DIM, UI_BG)
+end
+
+proc chat_draw_input() in any
+    ui_field_draw(&chat_ui, &chat_field, true)
+    ui_button_draw(&chat_ui, &chat_button, chat_hot)
+end
+
+proc chat_hint_long() -> str in any
+    return "Enter send   /help commands   PgUp/PgDn scroll   Esc clear   F10 quit"
+end
+
+proc chat_hint_short() -> str in any
+    return "Enter send  /help  F10 quit"
+end
+
+proc chat_draw_all() in any
+    ui_fill(&chat_ui, 0, 0, chat_ui.width, chat_ui.height, UI_BG)
+    chat_draw_status()
+    conv_show(false)
+    chat_draw_input()
+    if chat_hint == HINT_LONG then
+        ui_str(&chat_ui, CHAT_PAD, chat_hint_y, chat_hint_long(), UI_TEXT_DIM, UI_BG)
+    elif chat_hint == HINT_SHORT then
+        ui_str(&chat_ui, CHAT_PAD, chat_hint_y, chat_hint_short(), UI_TEXT_DIM, UI_BG)
+    end
+end
+
+-- Lays the window out for w x h: the hint line by the width, the field and the button at the bottom, the view between them and the status line, and the columns the conversation wraps at.
+proc chat_layout(w: u64, h: u64) in any
+    inner = w - 2 * CHAT_PAD
+    var field_y = h - UI_ROW_H - 4 - 6
+    chat_hint <- HINT_NONE
+    if inner >= chat_hint_long().len * UI_GLYPH_W then
+        chat_hint <- HINT_LONG
+    elif inner >= chat_hint_short().len * UI_GLYPH_W then
+        chat_hint <- HINT_SHORT
+    end
+    if chat_hint != HINT_NONE then
+        chat_hint_y <- h - 12
+        field_y <- h - 32
+    end
+    var cols = inner / UI_GLYPH_W
+    if cols > CONV_COLS_MAX then cols <- CONV_COLS_MAX end
+    conv_cols <- cols
+    chat_field.x <- CHAT_PAD
+    chat_field.y <- field_y
+    chat_field.w <- w - 3 * CHAT_PAD - CHAT_BUTTON_W
+    ui_button_init(&chat_button, w - CHAT_PAD - CHAT_BUTTON_W, field_y, CHAT_BUTTON_W, UI_ROW_H + 4, "send")
+    ui_text_init(&chat_view, CHAT_PAD, CHAT_VIEW_Y, inner, field_y - 8 - CHAT_VIEW_Y)
+end
+
+-- Takes the size the desktop asks for when it is at least the smallest and within the pixels: everything is laid out and the conversation wrapped again, drawn for the new rows, and the window takes the size.
+proc chat_resize(w: u64, h: u64) in any
+    if w < CHAT_MIN_W or h < CHAT_MIN_H or w > 4096 or h > 4096 or w * h > chat_aw * chat_ah then return end
+    old = conv_cols
+    chat_layout(w, h)
+    if conv_cols != old then conv_rewrap() end
+    chat_ui.width <- w
+    chat_ui.height <- h
+    chat_draw_all()
+    sys_resize(w, h)
+    ui_flush(&chat_ui)
+    sys_print("chat: size ")
+    sys_print_dec(w)
+    sys_print("x")
+    sys_print_dec(h)
+    sys_print("\n")
+end
+
+-- Sending and receiving
+
+-- guest_find for the program's guest name.
+proc chat_find() -> u64 in any
+    var r: GuestFindReq
+    r.name <- &chat_guest[0]
+    r.n <- chat_guest_n
+    code = sys.call(SYS_GUEST_FIND, &r, 0, 0)
+    if code == SYS_FAIL then return 0 end
+    return code
+end
+
+proc chat_set_note(s: str) in any
+    chat_note_n <- ui_copy_str(&chat_note[0], NOTE_CAP, s)
+end
+
+-- Echoes the field's line into the conversation as > … and clears the field.
+proc chat_echo_field() in any
+    conv_newline()
+    if conv_n > 0 then conv_byte(10) end
+    conv_str("> ")
+    conv_bytes(&chat_field.text[0], chat_field.len)
+    conv_byte(10)
+    chat_field.len <- 0
+    chat_field.cursor <- 0
+    chat_field.scroll <- 0
+    conv_show(true)
+    chat_draw_input()
+end
+
+-- Lists the models the guest's server has: GET /api/tags, read here and now, since the answer is one line.
+proc chat_list_models() in any
+    if chat_busy then
+        conv_str("wait for the answer first\n")
+        return
+    end
+    if chat_id == 0 then chat_id <- chat_find() end
+    if chat_id == 0 then
+        conv_str("no guest\n")
+        return
+    end
+    var h: u64 = 0
+    code = guest_http(chat_id, "GET", 11434, "/api/tags", &chat_body[0], 0, &h)
+    if code != GUEST_OK then
+        if code == GUEST_E_NO_GUEST then chat_id <- 0 end
+        conv_str(guest_code_text(code))
+        conv_byte(10)
+        return
+    end
+    var got: u64 = 0
+    var frames: u64 = 0
+    var shown: u64 = 0
+    loop
+        c = guest_read(h, &rx_frame[0], FRAME_CAP, &got)
+        if c != GUEST_OK then
+            conv_str(guest_code_text(c))
+            conv_byte(10)
+            break
+        end
+        if got == 0 then break end
+        if frames > 0 then
+            n = cs_names(&rx_frame[0], got, &conv_take[0], RX_CAP)
+            conv_bytes(&conv_take[0], n)
+            shown <- shown + n
+        elif not chat_starts(&rx_frame[0], got, "200") then
+            conv_str("status ")
+            conv_bytes(&rx_frame[0], got)
+            conv_byte(10)
+        end
+        frames <- frames + 1
+    end
+    guest_close(h)
+    if frames > 0 and shown == 0 then conv_str("no models\n") end
+end
+
+-- A line that starts with a slash changes the settings (0.56.0): the answer goes into the conversation, the status line follows.
+proc chat_command() in any
+    var n: u64 = 0
+    kind = cs_command(&chat_set, &chat_field.text[0], chat_field.len, &conv_take[0], RX_CAP, &n)
+    chat_echo_field()
+    if kind == CS_MODELS then
+        chat_list_models()
+    else
+        if kind == CS_CLEAR then ch_init(&chat_hist) end
+        conv_bytes(&conv_take[0], n)
+        conv_byte(10)
+    end
+    sys_print("chat: ")
+    sys.write(&conv_take[0], n)
+    sys_print("\n")
+    conv_show(true)
+    chat_draw_status()
+end
+
+-- Sends the field's text as a prompt: echoes it, opens the stream and starts the reader thread; a line that starts with a slash is a command instead.
+proc chat_send() in any
+    if chat_field.len == 0 then return end
+    if chat_field.text[0] == '/' then
+        chat_command()
+        return
+    end
+    if chat_busy then return end
+    chat_note_n <- 0
+    if chat_id == 0 then chat_id <- chat_find() end
+    if chat_id == 0 then
+        chat_draw_status()
+        return
+    end
+    at = cs_body_fit(&chat_set, &chat_hist, &chat_field.text[0], chat_field.len, &chat_body[0], BODY_CAP)
+    if at > BODY_CAP then
+        chat_set_note("prompt too long")
+        chat_draw_status()
+        return
+    end
+    chat_q_n <- chat_field.len
+    mem.copy(&chat_q[0], &chat_field.text[0], chat_q_n)
+    chat_answer_n <- 0
+    sys_print("chat: prompt ")
+    sys.write(&chat_field.text[0], chat_field.len)
+    sys_print("\n")
+    chat_echo_field()
+    var h: u64 = 0
+    code = guest_http(chat_id, "POST", 11434, "/api/chat", &chat_body[0], at, &h)
+    if code != GUEST_OK then
+        if code == GUEST_E_NO_GUEST then chat_id <- 0 end
+        chat_set_note(guest_code_text(code))
+        sys_print("chat: open refused: ")
+        sys_print(guest_code_text(code))
+        sys_print("\n")
+        chat_draw_status()
+        return
+    end
+    locked rx_lock do
+        rx_n <- 0
+        rx_bytes <- 0
+        rx_note_n <- 0
+        rx_state <- RX_RUNNING
+    end
+    if thread_start(chat_reader, h) == 0 then
+        guest_close(h)
+        locked rx_lock do rx_state <- RX_IDLE end
+        chat_set_note("no thread")
+        chat_draw_status()
+        return
+    end
+    chat_busy <- true
+    chat_started <- sys_uptime_ms()
+    chat_draw_status()
+end
+
+-- Takes what the reader handed over into the conversation and, once the stream ended, its figures into the status line.
+proc chat_take() in any
+    if not chat_busy then return end
+    var n: u64 = 0
+    var state = RX_RUNNING
+    var bytes: u64 = 0
+    locked rx_lock do
+        n <- rx_n
+        if n > 0 then mem.copy(&conv_take[0], &rx_buf[0], n) end
+        rx_n <- 0
+        state <- rx_state
+        bytes <- rx_bytes
+        if state == RX_ENDED then
+            chat_note_n <- rx_note_n
+            if chat_note_n > 0 then mem.copy(&chat_note[0], &rx_note[0], chat_note_n) end
+            rx_state <- RX_IDLE
+        end
+    end
+    if n > 0 then
+        conv_bytes(&conv_take[0], n)
+        conv_show(false)
+        var keep = n
+        if keep > 2048 - chat_answer_n then keep <- 2048 - chat_answer_n end
+        if keep > 0 then
+            mem.copy(&chat_answer[chat_answer_n], &conv_take[0], keep)
+            chat_answer_n <- chat_answer_n + keep
+        end
+    end
+    if state == RX_ENDED then
+        chat_busy <- false
+        chat_last_ms <- sys_uptime_ms() - chat_started
+        chat_last_bytes <- bytes
+        conv_newline()
+        conv_show(false)
+        -- A complete answer joins the conversation that the next prompt carries; a failed one is left out.
+        if chat_note_n == 0 and chat_answer_n > 0 then ch_add(&chat_hist, &chat_q[0], chat_q_n, &chat_answer[0], chat_answer_n) end
+        if chat_note_n > 0 then
+            sys_print("chat: ")
+            sys.write(&chat_note[0], chat_note_n)
+            sys_print("\n")
+        else
+            sys_print("chat: answer ")
+            sys_print_dec(bytes)
+            sys_print(" bytes in ")
+            sys_print_dec(chat_last_ms)
+            sys_print(" ms\n")
+        end
+        chat_draw_status()
+    end
+end
+
+-- Events
+
+proc chat_on_key(k: @UiKey) in any
+    if k.code == UI_KEY_F1 + 9 or ui_key_ctrl(k, 'q') then
+        chat_quit <- true
+        return
+    end
+    if k.code == UI_KEY_ESC then
+        chat_field.len <- 0
+        chat_field.cursor <- 0
+        chat_field.scroll <- 0
+        chat_draw_input()
+        return
+    end
+    if k.code == UI_KEY_UP or k.code == UI_KEY_DOWN or k.code == UI_KEY_PGUP or k.code == UI_KEY_PGDN then
+        if ui_text_key(&chat_view, k) == UI_ACT_CHANGED then ui_text_draw(&chat_ui, &chat_view) end
+        return
+    end
+    a = ui_field_key(&chat_field, k)
+    if a == UI_ACT_OK then
+        chat_send()
+    elif a == UI_ACT_CHANGED then
+        chat_draw_input()
+    end
+end
+
+proc chat_event(e: @Event) in any
+    if e.kind == EV_KEY then
+        if ui_keys_feed(&chat_keys, e.a as u8, &chat_key) then chat_on_key(&chat_key) end
+    elif e.kind == EV_DOWN then
+        if ui_button_hit(&chat_button, e.a, e.b) then chat_send() end
+    elif e.kind == EV_MOVE then
+        hot = ui_button_hit(&chat_button, e.a, e.b)
+        if hot != chat_hot then
+            chat_hot <- hot
+            ui_button_draw(&chat_ui, &chat_button, chat_hot)
+        end
+    elif e.kind == EV_WHEEL then
+        if ui_text_wheel(&chat_view, e.a as i64) == UI_ACT_CHANGED then ui_text_draw(&chat_ui, &chat_view) end
+    elif e.kind == EV_RESIZE then
+        chat_resize(e.a, e.b)
+    elif e.kind == EV_CLOSE then
+        chat_quit <- true
+    end
+end
+
+-- The word of the arguments from at on, copied to out (at most cap bytes); the offset after it, and its length in len.
+proc chat_word(n: u64, at: u64, out: @u8, cap: u64, len: @u64) -> u64 in any
+    var i = at
+    while i < n and chat_args[i % ARGS_CAP] == ' ' do i <- i + 1 end
+    var m: u64 = 0
+    while i < n and chat_args[i % ARGS_CAP] != ' ' do
+        if m < cap then
+            out[m] <- chat_args[i % ARGS_CAP]
+            m <- m + 1
+        end
+        i <- i + 1
+    end
+    len^ <- m
+    return i
+end
+
+proc kmain(u: u64) -> u64 in boot
+    n = sys_args(&chat_args[0], ARGS_CAP)
+    cs_init(&chat_set)
+    ch_init(&chat_hist)
+    var at = chat_word(n, 0, &chat_guest[0], NAME_CAP, &chat_guest_n)
+    chat_word(n, at, &chat_set.model[0], NAME_CAP, &chat_set.model_n)
+    if chat_guest_n == 0 then chat_guest_n <- ui_copy_str(&chat_guest[0], NAME_CAP, "gpu") end
+    if chat_set.model_n == 0 then chat_set.model_n <- ui_copy_str(&chat_set.model[0], NAME_CAP, "qwen2.5:0.5b") end
+    chat_id <- chat_find()
+    if chat_id == 0 then
+        sys_print("chat: no guest ")
+        sys.write(&chat_guest[0], chat_guest_n)
+        sys_print("\n")
+    end
+    a = ui_win_area(CHAT_W, CHAT_H)
+    chat_aw <- a >> 32
+    chat_ah <- a & 0xFFFFFFFF
+    chat_pixels <- ui_take_pixels(&chat_grant, chat_aw, chat_ah)
+    if chat_pixels == 0 then
+        sys_print("chat: no memory for the window\n")
+        return 3
+    end
+    f = ui_win_fit(CHAT_W, CHAT_H, CHAT_MIN_W, CHAT_MIN_H)
+    w = f >> 32
+    h = f & 0xFFFFFFFF
+    title = "Chat"
+    chat_req.pixels <- chat_pixels
+    chat_req.width <- w
+    chat_req.height <- h
+    chat_req.title <- &title.bytes[0]
+    chat_req.title_len <- title.len
+    if not sys_window(&chat_req) then
+        sys_print("chat: no window; start it from a desktop session\n")
+        return 1
+    end
+    if not ui_init(&chat_ui, chat_pixels, w, h) then
+        sys_print("chat: no font\n")
+        return 2
+    end
+    ui_keys_reset(&chat_keys)
+    ui_field_init(&chat_field, 0, 0, 0)
+    chat_layout(w, h)
+    chat_draw_all()
+    sys_resizable(chat_aw, chat_ah)
+    loop
+        while sys_event(&chat_ev, false) do chat_event(&chat_ev) end
+        if ui_keys_flush(&chat_keys, &chat_key) then chat_on_key(&chat_key) end
+        if chat_quit then return 0 end
+        chat_take()
+        ui_flush(&chat_ui)
+        sys_sleep(CHAT_SLEEP_MS)
+    end
+    return 0
+end

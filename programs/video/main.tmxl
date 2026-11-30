@@ -1,0 +1,1007 @@
+-- Video from a guest (M64b): start /programs/video/main.tmxl <source> [<guest> [<w>x<h>]] [from=<seconds>] [sound=<where>] asks the daemon of the guest started from /vm/<guest>/ (gpu by default) for the frames of <source> at w x h (the largest 16:9 size up to 1920x1080 that fits the screen by default), takes them out of the ring in the region of the guest's shared memory the daemon names (M71) at their frame rate and shows them in a window that may change its size, centred or scaled down, or plays blind without a desktop session; Left and Right seek 10 s, PageUp and PageDown a minute, by closing the stream and opening one at the new position.
+
+use "/lib/sys.tmxl"
+use "/lib/thread.tmxl"
+use "/lib/guest.tmxl"
+use "/lib/ui/widgets.tmxl"
+use "ring.tmxl"
+
+-- The status line's height above the picture, and the largest and smallest picture.
+const VIDEO_BAR: u64 = 20
+const VIDEO_W_MAX: u64 = 1920
+const VIDEO_H_MAX: u64 = 1080
+-- How far the arrows and the page keys seek (M71).
+const VIDEO_SEEK_MS: u64 = 10000
+const VIDEO_SEEK_PAGE_MS: u64 = 60000
+const VIDEO_SIDE_MIN: u64 = 16
+const VIDEO_PAD: u64 = 6
+const VIDEO_TEXT_Y: u64 = 6
+-- The smallest window, for a phone's room.
+const VIDEO_MIN_W: u64 = 200
+const VIDEO_MIN_H: u64 = 150
+-- The longest wait between two looks at the ring and the events.
+const VIDEO_WAIT_MAX: u64 = 5
+const ARGS_CAP: u64 = 512
+const SOURCE_CAP: u64 = 400
+const NAME_CAP: u64 = 64
+const REQ_CAP: u64 = 480
+const TEXT_CAP: u64 = 256
+const HOW_CAP: u64 = 32
+const FRAME_CAP: u64 = 4096
+const LINE_CAP: u64 = 200
+-- The reader's states: waiting for the first text frame, playing, ended by end or the stream's end, ended by an error.
+const RX_WAIT: u64 = 0
+const RX_PLAY: u64 = 1
+const RX_END: u64 = 2
+const RX_ERROR: u64 = 3
+-- Exit codes: no guest, no shared memory, a bad ring, the stream refused or ended by an error, bad arguments.
+const EXIT_NO_GUEST: u64 = 1
+const EXIT_NO_SHM: u64 = 2
+const EXIT_BAD_RING: u64 = 3
+const EXIT_STREAM: u64 = 4
+const EXIT_ARGS: u64 = 5
+-- The play loop's answer when a key asked for a seek (M71): the stream is opened again at the new position.
+const EXIT_SEEK: u64 = 6
+
+-- The grants of the share services as the three pointer types the program reads them with.
+union WordGrant
+    granted : @u64
+    refused : u64
+end
+
+union ByteGrant
+    granted : @u8
+    refused : u64
+end
+
+union PixelGrant
+    granted : @u32
+    refused : u64
+end
+
+static vid_args : [u8; 512]
+static vid_source : [u8; 400]
+static vid_source_n : u64
+static vid_guest : [u8; 64]
+static vid_guest_n : u64
+static vid_w : u64 = 1280
+static vid_h : u64 = 720
+static vid_req : [u8; 480]
+static vid_id : u64
+static vid_handle : u64
+-- The position the stream starts at in ms (M71), a seek the keys asked for with its target, and the reader thread.
+static vid_from_ms : u64
+static vid_seek : bool
+static vid_seek_ms : u64
+static vid_thread : u64
+-- The ring's header in the share (M71): its offset from the first text frame and the words from there.
+static vid_region_off : u64
+static vid_hdr : @u64
+
+-- The guest's share as words for the header and as bytes for the frames, and its size.
+static vid_wg : WordGrant
+static vid_bg : ByteGrant
+static vid_words : @u64
+static vid_bytes : @u8
+static vid_share : u64
+static vid_ring : VideoRing
+
+-- The window's pixels, a share of the program's own mapped as pixels and as bytes, so that a frame is one copy.
+static vid_pg : PixelGrant
+static vid_xg : ByteGrant
+static vid_pixels : @u32
+static vid_pix8 : @u8
+static vid_window : bool
+static vid_ui : Ui
+static vid_winreq : WinReq
+static vid_ev : Event
+static vid_keys : UiKeys
+static vid_key : UiKey
+static vid_quit : bool
+static vid_paused : bool
+static vid_pause_at : u64
+static vid_line : [u8; 200]
+-- The pixels reserved (aw x ah), the window's size, where the picture lies in it and the source byte of each of its columns.
+static vid_aw : u64
+static vid_ah : u64
+static vid_ww : u64
+static vid_wh : u64
+static vid_tw : u64
+static vid_th : u64
+static vid_ox : u64
+static vid_oy : u64
+static vid_cols : [u64; 4096]
+-- The slot of the frame shown last, and what the status line showed last, for a redraw after a resize.
+static vid_last_off : u64
+static vid_has_last : bool
+static vid_st_k : u64
+static vid_st_dropped : u64
+static vid_st_ended : bool
+
+-- What the first text frame said (its total and how the guest decodes) and the error that ended the stream.
+static vid_text : [u8; 256]
+static vid_text_n : u64
+static vid_how : [u8; 32]
+static vid_how_n : u64
+static vid_total : u64
+static vid_note : [u8; 256]
+static vid_note_n : u64
+-- The sound (0.60.0): where it goes (the request's word: ring, alsa, both or none), whether the ring's sound goes to the viewers, its tail, the bytes sent and whether a start went out.
+static vid_sound : [u8; 8]
+static vid_sound_n : u64
+-- Where the ring's sound plays (M70): the viewers, the speakers or both, as the sound word and the kernel's sound device decide.
+static vid_dest : u64
+static vid_a_on : bool
+static vid_a_tail : u64
+static vid_a_sent : u64
+static vid_a_started : bool
+
+-- What the reader thread hands over under rx_lock: its state and the text of the first and of the error frame.
+static rx_lock : u64 shared
+static rx_state : u64 guarded by rx_lock
+static rx_text : [u8; 256] guarded by rx_lock
+static rx_text_n : u64 guarded by rx_lock
+static rx_err : [u8; 256] guarded by rx_lock
+static rx_err_n : u64 guarded by rx_lock
+static rx_frame : [u8; 4096] shared
+
+-- Reader thread
+
+-- True when the n bytes at p start with s.
+proc vid_starts(p: @u8, n: u64, s: str) -> bool in any
+    if n < s.len then return false end
+    for k in 0 .. s.len do
+        if p[k] != s.bytes[k] then return false end
+    end
+    return true
+end
+
+-- Ends the reader with state and, for an error, the note of n bytes at p.
+proc rx_finish(state: u64, p: @u8, n: u64) in worker
+    var m = n
+    if m > TEXT_CAP then m <- TEXT_CAP end
+    locked rx_lock do
+        if rx_state != RX_END and rx_state != RX_ERROR then
+            if m > 0 then mem.copy(&rx_err[0], p, m) end
+            rx_err_n <- m
+            rx_state <- state
+        end
+    end
+end
+
+-- The thread that reads the text frames of stream h: the first video frame starts the playback, end or the stream's end ends it, an error frame or a failed read ends it with the error; other frames keep the stream alive and are skipped.
+proc vid_reader(h: u64) -> u64 in worker
+    f = &rx_frame[0]
+    var got: u64 = 0
+    loop
+        c = guest_read(h, f, FRAME_CAP, &got)
+        if c == GUEST_E_TOO_BIG then
+            got <- 0
+        elif c != GUEST_OK then
+            s = guest_code_text(c)
+            rx_finish(RX_ERROR, &s.bytes[0], s.len)
+            return c
+        elif got == 0 then
+            rx_finish(RX_END, f, 0)
+            return 0
+        elif vid_starts(f, got, "error:") then
+            rx_finish(RX_ERROR, f, got)
+            return 1
+        elif vid_starts(f, got, "end") then
+            rx_finish(RX_END, f, 0)
+        elif vid_starts(f, got, "video ") then
+            var m = got
+            if m > TEXT_CAP then m <- TEXT_CAP end
+            locked rx_lock do
+                if rx_state == RX_WAIT then
+                    mem.copy(&rx_text[0], f, m)
+                    rx_text_n <- m
+                    rx_state <- RX_PLAY
+                end
+            end
+        end
+    end
+    return 0
+end
+
+-- Arguments
+
+-- The word of the arguments from at on, copied to out (at most cap bytes); the offset after it, and its length in len.
+proc vid_word(n: u64, at: u64, out: @u8, cap: u64, len: @u64) -> u64 in any
+    var i = at
+    while i < n and vid_args[i % ARGS_CAP] == ' ' do i <- i + 1 end
+    var m: u64 = 0
+    while i < n and vid_args[i % ARGS_CAP] != ' ' do
+        if m < cap then
+            out[m] <- vid_args[i % ARGS_CAP]
+            m <- m + 1
+        end
+        i <- i + 1
+    end
+    len^ <- m
+    return i
+end
+
+-- Reads <w>x<h> from the n bytes at p into vid_w and vid_h; false when it is not that form.
+proc vid_size(p: @u8, n: u64) -> bool in any
+    var i: u64 = 0
+    var w: u64 = 0
+    var h: u64 = 0
+    var digits: u64 = 0
+    while i < n and p[i] >= '0' and p[i] <= '9' and digits < 6 do
+        w <- w * 10 + (p[i] - '0') as u64
+        i <- i + 1
+        digits <- digits + 1
+    end
+    if digits == 0 or i >= n or p[i] != 'x' then return false end
+    i <- i + 1
+    digits <- 0
+    while i < n and p[i] >= '0' and p[i] <= '9' and digits < 6 do
+        h <- h * 10 + (p[i] - '0') as u64
+        i <- i + 1
+        digits <- digits + 1
+    end
+    if digits == 0 or i != n then return false end
+    vid_w <- w
+    vid_h <- h
+    return true
+end
+
+-- Takes from=<seconds> into vid_from_ms (M71); false for another value.
+proc vid_from_word(p: @u8, n: u64) -> bool in any
+    if n < 6 then return false end
+    var v: u64 = 0
+    for i in 5 .. n do
+        c = p[i]
+        if c < '0' or c > '9' or v > 100000000 then return false end
+        v <- v * 10 + (c - '0') as u64
+    end
+    vid_from_ms <- v * 1000
+    return true
+end
+
+-- Appends n bytes at p to vid_req at at; past REQ_CAP when they do not fit.
+proc req_put(at: u64, p: @u8, n: u64) -> u64 in any
+    if at > REQ_CAP or n > REQ_CAP - at then return REQ_CAP + 1 end
+    if n > 0 then mem.copy(&vid_req[at], p, n) end
+    return at + n
+end
+
+proc req_str(at: u64, s: str) -> u64 in any
+    return req_put(at, &s.bytes[0], s.len)
+end
+
+proc req_dec(at: u64, v: u64) -> u64 in any
+    var d: [u8; 24]
+    return req_put(at, &d[0], ui_put_dec(&d[0], 0, v))
+end
+
+-- Builds the daemon's request video <w> <h> [sound <s>] [from <seconds>] region <bytes> <source> (M71: from and the region wished for); its length, past REQ_CAP when it does not fit.
+proc vid_request() -> u64 in any
+    var rn = req_str(0, "video ")
+    rn <- req_dec(rn, vid_w)
+    rn <- req_str(rn, " ")
+    rn <- req_dec(rn, vid_h)
+    rn <- req_str(rn, " ")
+    var ring_sound = false
+    if not ui_bytes_equal(&vid_sound[0], vid_sound_n, &"none".bytes[0], 4) then
+        rn <- req_str(rn, "sound ")
+        rn <- req_put(rn, &vid_sound[0], vid_sound_n)
+        rn <- req_str(rn, " ")
+        ring_sound <- not ui_bytes_equal(&vid_sound[0], vid_sound_n, &"alsa".bytes[0], 4)
+    end
+    if vid_from_ms != 0 then
+        rn <- req_str(rn, "from ")
+        rn <- req_dec(rn, vid_from_ms / 1000)
+        rn <- req_str(rn, " ")
+    end
+    rn <- req_str(rn, "region ")
+    rn <- req_dec(rn, vr_region_wish(vid_w, vid_h, ring_sound, vid_share))
+    rn <- req_str(rn, " ")
+    rn <- req_put(rn, &vid_source[0], vid_source_n)
+    return rn
+end
+
+-- The status line
+
+proc line_bytes(at: u64, p: @u8, n: u64) -> u64 in any
+    if at >= LINE_CAP then return at end
+    var m = n
+    if m > LINE_CAP - at then m <- LINE_CAP - at end
+    if m > 0 then mem.copy(&vid_line[at], p, m) end
+    return at + m
+end
+
+proc line_str(at: u64, s: str) -> u64 in any
+    return line_bytes(at, &s.bytes[0], s.len)
+end
+
+proc line_dec(at: u64, v: u64) -> u64 in any
+    var d: [u8; 24]
+    return line_bytes(at, &d[0], ui_put_dec(&d[0], 0, v))
+end
+
+-- Two digits of v, with a leading zero.
+proc line_dec2(at: u64, v: u64) -> u64 in any
+    var n = at
+    if v < 10 then n <- line_str(n, "0") end
+    return line_dec(n, v)
+end
+
+-- Draws the status line: guest, size, rate, how, the frame, the time into the video, the dropped frames and the state.
+proc vid_draw_status(k: u64, dropped: u64, ended: bool) in any
+    if not vid_window then return end
+    vid_st_k <- k
+    vid_st_dropped <- dropped
+    vid_st_ended <- ended
+    sep = " \xC2\xB7 "
+    var n = line_bytes(0, &vid_guest[0], vid_guest_n)
+    n <- line_str(n, " ")
+    n <- line_dec(n, vid_w)
+    n <- line_str(n, "x")
+    n <- line_dec(n, vid_h)
+    r = &vid_ring
+    if r.fps_num != 0 and r.fps_den != 0 then
+        n <- line_str(n, " ")
+        n <- line_dec(n, r.fps_num / r.fps_den)
+        if r.fps_num % r.fps_den != 0 then
+            n <- line_str(n, ".")
+            n <- line_dec2(n, r.fps_num % r.fps_den * 100 / r.fps_den)
+        end
+        n <- line_str(n, " fps")
+        n <- line_str(n, sep)
+        n <- line_bytes(n, &vid_how[0], vid_how_n)
+        n <- line_str(n, sep)
+        n <- line_str(n, "frame ")
+        n <- line_dec(n, k)
+        n <- line_str(n, "/")
+        n <- line_dec(n, vid_total)
+        n <- line_str(n, sep)
+        secs = (vid_from_ms + k * 1000 * r.fps_den / r.fps_num) / 1000
+        n <- line_dec2(n, secs / 60)
+        n <- line_str(n, ":")
+        n <- line_dec2(n, secs % 60)
+        if vid_total != 0 then
+            all = (vid_from_ms + vid_total * 1000 * r.fps_den / r.fps_num) / 1000
+            n <- line_str(n, " / ")
+            n <- line_dec2(n, all / 60)
+            n <- line_str(n, ":")
+            n <- line_dec2(n, all % 60)
+        end
+        n <- line_str(n, sep)
+        n <- line_str(n, "dropped ")
+        n <- line_dec(n, dropped)
+    end
+    if vid_note_n > 0 then
+        n <- line_str(n, sep)
+        n <- line_bytes(n, &vid_note[0], vid_note_n)
+    elif ended then
+        n <- line_str(n, sep)
+        n <- line_str(n, "ended")
+    elif vid_paused then
+        n <- line_str(n, sep)
+        n <- line_str(n, "paused")
+    end
+    ui_fill(&vid_ui, 0, 0, vid_ww, VIDEO_BAR, UI_BG)
+    ui_text_cols(&vid_ui, VIDEO_PAD, VIDEO_TEXT_Y, &vid_line[0], n, (vid_ww - 2 * VIDEO_PAD) / UI_GLYPH_W, UI_TEXT_DIM, UI_BG)
+end
+
+-- The picture
+
+-- Places the picture in a window of w x h: the frame centred when it fits, else scaled down to fit, with the source column of each picture column.
+proc vid_layout(w: u64, h: u64) in any
+    vid_ww <- w
+    vid_wh <- h
+    ph = h - VIDEO_BAR
+    t = vr_fit(vid_w, vid_h, w, ph)
+    vid_tw <- t >> 32
+    vid_th <- t & 0xFFFFFFFF
+    vid_ox <- (w - vid_tw) / 2
+    vid_oy <- (ph - vid_th) / 2
+    for x in 0 .. vid_tw do vid_cols[x % 4096] <- x * vid_w / vid_tw * 4 end
+end
+
+-- Draws the frame in the slot at byte off of the guest's share: row by row when it fits, else every picture pixel from its nearest source pixel.
+proc vid_blit(off: u64) in any
+    vid_last_off <- off
+    vid_has_last <- true
+    row = vid_w * 4
+    if vid_tw == vid_w and vid_th == vid_h then
+        for y in 0 .. vid_h do
+            mem.copy(&vid_pix8[((VIDEO_BAR + vid_oy + y) * vid_ww + vid_ox) * 4], &vid_bytes[off + y * row], row)
+        end
+    else
+        for y in 0 .. vid_th do
+            src = off + y * vid_h / vid_th * row
+            dst = (VIDEO_BAR + vid_oy + y) * vid_ww + vid_ox
+            for x in 0 .. vid_tw do
+                a = src + vid_cols[x % 4096]
+                v = vid_bytes[a] as u64 | (vid_bytes[a + 1] as u64) << 8 | (vid_bytes[a + 2] as u64) << 16 | (vid_bytes[a + 3] as u64) << 24
+                vid_pixels[dst + x] <- v as u32
+            end
+        end
+    end
+    ui_mark(&vid_ui, vid_ox, VIDEO_BAR + vid_oy, vid_tw, vid_th)
+end
+
+-- Takes the size the desktop asks for when it is at least the smallest and within the pixels: the picture is placed again, the status line and the last frame drawn, and the window takes the size.
+proc vid_resize(w: u64, h: u64) in any
+    if w < VIDEO_MIN_W or h < VIDEO_MIN_H or w > 4096 or h > 4096 or w * h > vid_aw * vid_ah then return end
+    vid_layout(w, h)
+    vid_ui.width <- w
+    vid_ui.height <- h
+    ui_fill(&vid_ui, 0, 0, w, h, UI_BLACK)
+    vid_draw_status(vid_st_k, vid_st_dropped, vid_st_ended)
+    if vid_has_last then vid_blit(vid_last_off) end
+    sys_resize(w, h)
+    ui_flush(&vid_ui)
+    sys_print("video: size ")
+    sys_print_dec(w)
+    sys_print("x")
+    sys_print_dec(h)
+    sys_print("\n")
+end
+
+-- The first text frame
+
+-- The space-separated word number i (from 0) of the n bytes at p, as its offset with its length in len.
+proc text_word(p: @u8, n: u64, i: u64, len: @u64) -> u64 in any
+    var at: u64 = 0
+    var k: u64 = 0
+    loop
+        while at < n and p[at] == ' ' do at <- at + 1 end
+        var e = at
+        while e < n and p[e] != ' ' do e <- e + 1 end
+        if k == i or at >= n then
+            len^ <- e - at
+            return at
+        end
+        at <- e
+        k <- k + 1
+    end
+    return n
+end
+
+-- Takes the total, how the guest decodes and the ring's region from video <w>x<h> <num>/<den> <total> <slots> <how> sound <s> region <offset> <size>.
+proc vid_parse_text() in any
+    p = &vid_text[0]
+    n = vid_text_n
+    var len: u64 = 0
+    at = text_word(p, n, 3, &len)
+    var total: u64 = 0
+    for j in 0 .. len do
+        c = p[at + j]
+        if c >= '0' and c <= '9' and total < 100000000000 then total <- total * 10 + (c - '0') as u64 end
+    end
+    vid_total <- total
+    hat = text_word(p, n, 5, &len)
+    var m = len
+    if m > HOW_CAP then m <- HOW_CAP end
+    if m > 0 then mem.copy(&vid_how[0], &p[hat], m) end
+    vid_how_n <- m
+    vid_region_off <- vr_text_region(p, n)
+end
+
+-- The end line: size, rate, how, the frames shown and dropped of those made, and the time from the first frame shown.
+proc vid_log_end(shown: u64, dropped: u64, head: u64, ms: u64) in any
+    sys_print("video: ")
+    sys_print_dec(vid_w)
+    sys_print("x")
+    sys_print_dec(vid_h)
+    sys_print(" ")
+    sys_print_dec(vid_ring.fps_num)
+    sys_print("/")
+    sys_print_dec(vid_ring.fps_den)
+    sys_print(" fps ")
+    sys.write(&vid_how[0], vid_how_n)
+    sys_print(", ")
+    sys_print_dec(shown)
+    sys_print(" shown, ")
+    sys_print_dec(dropped)
+    sys_print(" dropped of ")
+    sys_print_dec(head)
+    sys_print(" in ")
+    sys_print_dec(ms)
+    sys_print(" ms\n")
+end
+
+proc vid_log_text(p: @u8, n: u64) in any
+    sys_print("video: ")
+    sys.write(p, n)
+    sys_print("\n")
+end
+
+-- Sleeps until at, at most VIDEO_WAIT_MAX ms and at least one step.
+proc vid_wait_until(now: u64, at: u64) in any
+    var ms: u64 = 1
+    if at > now then ms <- at - now end
+    if ms > VIDEO_WAIT_MAX then ms <- VIDEO_WAIT_MAX end
+    sys_sleep(ms)
+end
+
+-- Events
+
+-- The position in the video in ms: where the stream started plus the frames taken so far at their rate.
+proc vid_position_ms() -> u64 in any
+    r = &vid_ring
+    if r.fps_num == 0 then return vid_from_ms end
+    return vid_from_ms + vid_st_k * 1000 * r.fps_den / r.fps_num
+end
+
+proc vid_on_key(k: @UiKey) in any
+    if k.code == UI_KEY_F1 + 9 or k.code == UI_KEY_ESC or ui_key_is(k, 'q') then
+        vid_quit <- true
+        return
+    end
+    if k.code == UI_KEY_LEFT or k.code == UI_KEY_RIGHT or k.code == UI_KEY_PGUP or k.code == UI_KEY_PGDN then
+        var step = VIDEO_SEEK_MS
+        if k.code == UI_KEY_PGUP or k.code == UI_KEY_PGDN then step <- VIDEO_SEEK_PAGE_MS end
+        pos = vid_position_ms()
+        if k.code == UI_KEY_LEFT or k.code == UI_KEY_PGUP then
+            if pos > step then vid_seek_ms <- pos - step else vid_seek_ms <- 0 end
+        else
+            vid_seek_ms <- pos + step
+        end
+        vid_seek <- true
+        return
+    end
+    if ui_key_is(k, ' ') then
+        if vid_paused then
+            vid_paused <- false
+        else
+            vid_paused <- true
+            vid_pause_at <- sys_uptime_ms()
+            vid_audio_stop()
+        end
+    end
+end
+
+-- Sound
+
+-- How far the sound runs ahead of the picture, so the viewer's page has it in time.
+const VIDEO_AUDIO_LEAD_MS: u64 = 300
+const VIDEO_AUDIO_PIECE: u64 = 16384
+
+-- Takes the sound word of sound=<browser|pc|both|off> into the request's word; false for another value.
+proc vid_sound_word(p: @u8, n: u64) -> bool in any
+    if n < 6 or not vid_starts(p, n, "sound=") then return false end
+    v = &p[6]
+    m = n - 6
+    if ui_bytes_equal(v, m, &"browser".bytes[0], 7) then
+        vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "ring")
+    elif ui_bytes_equal(v, m, &"pc".bytes[0], 2) then
+        vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "alsa")
+    elif ui_bytes_equal(v, m, &"both".bytes[0], 4) then
+        vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "both")
+    elif ui_bytes_equal(v, m, &"off".bytes[0], 3) then
+        vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "none")
+    else
+        return false
+    end
+    return true
+end
+
+-- Decides where the ring's sound plays (M70): browser to the viewers; pc to the speakers of TamXOs' own sound device when it has one, else through the guest's ALSA as before; both to both, or to the viewers and ALSA.
+proc vid_pick_dest() in any
+    vid_dest <- SYS_AUDIO_VIEWERS
+    if ui_bytes_equal(&vid_sound[0], vid_sound_n, &"none".bytes[0], 4) then
+        vid_dest <- 0
+        return
+    end
+    if not ui_bytes_equal(&vid_sound[0], vid_sound_n, &"ring".bytes[0], 4) then
+        can = sys_audio_start_to(48000, 2, SYS_AUDIO_SPEAKERS)
+        sys_audio_stop()
+        alsa = ui_bytes_equal(&vid_sound[0], vid_sound_n, &"alsa".bytes[0], 4)
+        if can & SYS_AUDIO_SPEAKERS != 0 then
+            if alsa then vid_dest <- SYS_AUDIO_SPEAKERS else vid_dest <- SYS_AUDIO_VIEWERS | SYS_AUDIO_SPEAKERS end
+            vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "ring")
+        elif alsa then
+            vid_dest <- 0
+        end
+    end
+    sys_print("video: sound to ")
+    if vid_dest == 0 then
+        sys_print("the guest's alsa\n")
+    elif vid_dest == SYS_AUDIO_SPEAKERS then
+        sys_print("the speakers\n")
+    elif vid_dest == SYS_AUDIO_VIEWERS then
+        sys_print("the viewers\n")
+    else
+        sys_print("the viewers and the speakers\n")
+    end
+end
+
+-- Ends the sound to the viewers; a later piece starts it again.
+proc vid_audio_stop() in any
+    if vid_a_started then sys_audio_stop() end
+    vid_a_started <- false
+end
+
+-- Hands the viewers the ring's sound that is due elapsed ms into the video plus the lead, in pieces, and frees it in the ring.
+proc vid_audio_pump(elapsed: u64) in any
+    if not vid_a_on then return end
+    r = &vid_ring
+    if not vid_a_started then
+        if sys_audio_start_to(r.a_rate, r.a_ch, vid_dest) == 0 then
+            vid_a_on <- false
+            return
+        end
+        vid_a_started <- true
+    end
+    due = vr_audio_due(r, elapsed + VIDEO_AUDIO_LEAD_MS)
+    for guard in 0 .. 8 do
+        head = vr_audio_head(vid_hdr)
+        if head < vid_a_tail or head - vid_a_tail > r.a_size then
+            vid_a_on <- false
+            vid_audio_stop()
+            sys_print("video: bad sound ring\n")
+            return
+        end
+        n = vr_audio_take(r, vid_a_tail, head - vid_a_tail, vid_a_sent, due, VIDEO_AUDIO_PIECE)
+        if n == 0 then return end
+        sys_audio_put(&vid_bytes[r.a_at + vid_a_tail % r.a_size], n)
+        vid_a_tail <- vid_a_tail + n
+        vid_a_sent <- vid_a_sent + n
+        vr_audio_set_tail(vid_hdr, vid_a_tail)
+    end
+end
+
+-- The sound's line at the end, when any went out: where it went.
+proc vid_log_sound() in any
+    if vid_a_sent == 0 then return end
+    sys_print("video: sound ")
+    sys_print_dec(vid_a_sent)
+    if vid_dest == SYS_AUDIO_SPEAKERS then
+        sys_print(" bytes to the speakers\n")
+    elif vid_dest == SYS_AUDIO_VIEWERS | SYS_AUDIO_SPEAKERS then
+        sys_print(" bytes to the viewers and the speakers\n")
+    else
+        sys_print(" bytes to the viewers\n")
+    end
+end
+
+proc vid_events() in any
+    if not vid_window then return end
+    while sys_event(&vid_ev, false) do
+        if vid_ev.kind == EV_KEY then
+            if ui_keys_feed(&vid_keys, vid_ev.a as u8, &vid_key) then vid_on_key(&vid_key) end
+        elif vid_ev.kind == EV_RESIZE then
+            vid_resize(vid_ev.a, vid_ev.b)
+        elif vid_ev.kind == EV_CLOSE then
+            vid_quit <- true
+        end
+    end
+    if ui_keys_flush(&vid_keys, &vid_key) then vid_on_key(&vid_key) end
+end
+
+-- Setup
+
+-- guest_find for the program's guest name.
+proc vid_find() -> u64 in any
+    var r: GuestFindReq
+    r.name <- &vid_guest[0]
+    r.n <- vid_guest_n
+    code = sys.call(SYS_GUEST_FIND, &r, 0, 0)
+    if code == SYS_FAIL then return 0 end
+    return code
+end
+
+-- Maps the guest's share twice, as words and as bytes; false when it has none or a map is refused.
+proc vid_map_share() -> bool in any
+    sid = guest_shm(vid_id)
+    if sid == 0 then return false end
+    bytes = sys.call(SYS_SHARE_MAP, &vid_wg, sid, 1)
+    match vid_wg
+    case granted(p) then
+        vid_words <- p
+    case refused then
+        return false
+    end
+    bytes8 = sys.call(SYS_SHARE_MAP, &vid_bg, sid, 1)
+    match vid_bg
+    case granted(p) then
+        vid_bytes <- p
+    case refused then
+        return false
+    end
+    if bytes != bytes8 or bytes == 0 then return false end
+    vid_share <- bytes
+    return true
+end
+
+-- Makes the window's pixels as a share of the program's own, large enough for every size the window may take, mapped as pixels and as bytes, and opens the window at the start size cut to the room; false without a desktop session or memory for it.
+proc vid_open_window() -> bool in any
+    var sw = vid_w
+    var sh = vid_h + VIDEO_BAR
+    if sw < VIDEO_MIN_W then sw <- VIDEO_MIN_W end
+    if sh < VIDEO_MIN_H then sh <- VIDEO_MIN_H end
+    a = ui_win_area(sw, sh)
+    vid_aw <- a >> 32
+    vid_ah <- a & 0xFFFFFFFF
+    f = ui_win_fit(sw, sh, VIDEO_MIN_W, VIDEO_MIN_H)
+    ww = f >> 32
+    wh = f & 0xFFFFFFFF
+    bytes = vid_aw * vid_ah * 4
+    pid = sys.call(SYS_SHARE_MAKE, &vid_pg, bytes, SHARE_WRITE)
+    match vid_pg
+    case granted(p) then
+        vid_pixels <- p
+    case refused then
+        return false
+    end
+    sys.call(SYS_SHARE_MAP, &vid_xg, pid, 1)
+    match vid_xg
+    case granted(p) then
+        vid_pix8 <- p
+    case refused then
+        return false
+    end
+    title = "Video"
+    vid_winreq.pixels <- vid_pixels
+    vid_winreq.width <- ww
+    vid_winreq.height <- wh
+    vid_winreq.title <- &title.bytes[0]
+    vid_winreq.title_len <- title.len
+    if not sys_window(&vid_winreq) then return false end
+    if not ui_init(&vid_ui, vid_pixels, ww, wh) then return false end
+    ui_keys_reset(&vid_keys)
+    vid_layout(ww, wh)
+    ui_fill(&vid_ui, 0, 0, ww, wh, UI_BLACK)
+    ui_flush(&vid_ui)
+    sys_resizable(vid_aw, vid_ah)
+    return true
+end
+
+-- Ends the playback: the last frame stays for one more interval, then the status line and the end line; the exit code.
+proc vid_finish(shown: u64, dropped: u64, head: u64, tail: u64, t0: u64, failed: bool) -> u64 in any
+    var ms: u64 = 0
+    if shown > 0 then
+        due = vr_due(&vid_ring, t0, tail)
+        var at = sys_uptime_ms()
+        while at < due do
+            sys_sleep(due - at)
+            at <- sys_uptime_ms()
+        end
+        ms <- at - t0
+    end
+    vid_draw_status(tail, dropped, true)
+    ui_flush(&vid_ui)
+    vid_log_end(shown, dropped, head, ms)
+    vid_audio_stop()
+    vid_log_sound()
+    guest_close(vid_handle)
+    if failed then return EXIT_STREAM end
+    return 0
+end
+
+-- Playback: takes due frames out of the ring at their rate until the stream ended and the ring is empty, or a quit key; the exit code.
+proc vid_play() -> u64 in any
+    var started = false
+    var failed = false
+    var tail: u64 = 0
+    var head: u64 = 0
+    var shown: u64 = 0
+    var dropped: u64 = 0
+    var t0: u64 = 0
+    loop
+        vid_events()
+        now = sys_uptime_ms()
+        if vid_quit or vid_seek then
+            guest_close(vid_handle)
+            var ms: u64 = 0
+            if shown > 0 then ms <- now - t0 end
+            if started then vid_log_end(shown, dropped, head, ms) end
+            vid_audio_stop()
+            vid_log_sound()
+            if vid_seek then return EXIT_SEEK end
+            return 0
+        end
+        var state = RX_WAIT
+        locked rx_lock do
+            state <- rx_state
+            if vid_text_n == 0 and rx_text_n > 0 then
+                vid_text_n <- rx_text_n
+                mem.copy(&vid_text[0], &rx_text[0], rx_text_n)
+            end
+            if state == RX_ERROR and vid_note_n == 0 and rx_err_n > 0 then
+                vid_note_n <- rx_err_n
+                mem.copy(&vid_note[0], &rx_err[0], rx_err_n)
+            end
+        end
+        if not started and vid_text_n > 0 then
+            vid_log_text(&vid_text[0], vid_text_n)
+            vid_parse_text()
+            if vid_region_off % 8 != 0 or vid_region_off + VR_HEADER > vid_share then
+                sys_print("video: bad ring: region\n")
+                guest_close(vid_handle)
+                return EXIT_BAD_RING
+            end
+            vid_hdr <- &vid_words[vid_region_off / 8]
+            code = vr_read(vid_hdr, vid_share, vid_w, vid_h, &vid_ring)
+            if code != VR_OK then
+                sys_print("video: bad ring: ")
+                sys_print(vr_why(code))
+                sys_print("\n")
+                guest_close(vid_handle)
+                return EXIT_BAD_RING
+            end
+            started <- true
+            vid_a_on <- vid_ring.a_at != 0
+            vid_draw_status(0, 0, false)
+            ui_flush(&vid_ui)
+        end
+        if state == RX_ERROR and not failed then
+            failed <- true
+            vid_log_text(&vid_note[0], vid_note_n)
+            vid_draw_status(tail, dropped, false)
+            ui_flush(&vid_ui)
+            if not started then
+                guest_close(vid_handle)
+                return EXIT_STREAM
+            end
+        end
+        if not started then
+            if state == RX_END then
+                sys_print("video: the stream ended before its first frame\n")
+                guest_close(vid_handle)
+                return EXIT_STREAM
+            end
+            sys_sleep(VIDEO_WAIT_MAX)
+        elif vid_paused then
+            vid_draw_status(tail, dropped, false)
+            ui_flush(&vid_ui)
+            while vid_paused and not vid_quit and not vid_seek do
+                vid_events()
+                sys_sleep(VIDEO_WAIT_MAX * 2)
+            end
+            if t0 != 0 then t0 <- t0 + sys_uptime_ms() - vid_pause_at end
+            vid_draw_status(tail, dropped, false)
+            ui_flush(&vid_ui)
+        else
+            r = &vid_ring
+            if t0 != 0 then vid_audio_pump(now - t0) end
+            head <- vr_head(vid_hdr)
+            if head < tail or head - tail > r.slots then
+                sys_print("video: bad ring: head ")
+                sys_print_dec(head)
+                sys_print(" against tail ")
+                sys_print_dec(tail)
+                sys_print("\n")
+                guest_close(vid_handle)
+                return EXIT_BAD_RING
+            end
+            if head > tail then
+                if t0 == 0 then t0 <- now end
+                if now >= vr_due(r, t0, tail) then
+                    k = vr_newest(r, t0, now, tail, head)
+                    dropped <- dropped + (k - tail)
+                    if vid_window then
+                        vid_blit(vr_slot(r, k))
+                        vid_draw_status(k + 1, dropped, false)
+                        ui_flush(&vid_ui)
+                    end
+                    shown <- shown + 1
+                    tail <- k + 1
+                    vr_set_tail(vid_hdr, tail)
+                else
+                    vid_wait_until(now, vr_due(r, t0, tail))
+                end
+            elif state == RX_END or state == RX_ERROR then
+                return vid_finish(shown, dropped, head, tail, t0, failed)
+            else
+                sys_sleep(1)
+            end
+        end
+    end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    n = sys_args(&vid_args[0], ARGS_CAP)
+    vid_sound_n <- ui_copy_str(&vid_sound[0], 8, "ring")
+    var at = vid_word(n, 0, &vid_source[0], SOURCE_CAP, &vid_source_n)
+    var size: [u8; 32]
+    var size_n: u64 = 0
+    var word: [u8; 32]
+    var word_n: u64 = 0
+    var place: u64 = 0
+    -- After the source: the guest and the size by position, sound=<where> anywhere.
+    loop
+        at <- vid_word(n, at, &word[0], 32, &word_n)
+        if word_n == 0 then break end
+        if vid_starts(&word[0], word_n, "sound=") then
+            if not vid_sound_word(&word[0], word_n) then
+                sys_print("video: sound=browser, pc, both or off\n")
+                return EXIT_ARGS
+            end
+        elif vid_starts(&word[0], word_n, "from=") then
+            if not vid_from_word(&word[0], word_n) then
+                sys_print("video: from=<seconds>\n")
+                return EXIT_ARGS
+            end
+        elif place == 0 then
+            vid_guest_n <- word_n
+            mem.copy(&vid_guest[0], &word[0], word_n)
+            place <- 1
+        elif place == 1 then
+            size_n <- word_n
+            mem.copy(&size[0], &word[0], word_n)
+            place <- 2
+        end
+    end
+    if vid_source_n == 0 or vid_source_n >= SOURCE_CAP then
+        sys_print("video: usage: <source> [<guest> [<w>x<h>]] [from=<seconds>] [sound=browser|pc|both|off]\n")
+        return EXIT_ARGS
+    end
+    if vid_guest_n == 0 then vid_guest_n <- ui_copy_str(&vid_guest[0], NAME_CAP, "gpu") end
+    if size_n > 0 and not vid_size(&size[0], size_n) then
+        sys_print("video: the size is <w>x<h>\n")
+        return EXIT_ARGS
+    end
+    room = sys_win_room()
+    if size_n == 0 and room != 0 then
+        f = vr_frame_for_room(room >> 32, room & 0xFFFFFFFF, VIDEO_BAR)
+        vid_w <- f >> 32
+        vid_h <- f & 0xFFFFFFFF
+    end
+    if vid_w < VIDEO_SIDE_MIN or vid_h < VIDEO_SIDE_MIN or vid_w > VIDEO_W_MAX or vid_h > VIDEO_H_MAX then
+        sys_print("video: sizes from 16x16 to 1920x1080\n")
+        return EXIT_ARGS
+    end
+    vid_pick_dest()
+    vid_id <- vid_find()
+    if vid_id == 0 then
+        sys_print("video: no guest ")
+        sys.write(&vid_guest[0], vid_guest_n)
+        sys_print("\n")
+        return EXIT_NO_GUEST
+    end
+    if not vid_map_share() then
+        sys_print("video: no shared memory\n")
+        return EXIT_NO_SHM
+    end
+    vid_window <- vid_open_window()
+    if not vid_window then sys_print("video: no window, playing blind\n") end
+    -- One stream per position: a seek closes it and opens the next one at the new position (M71).
+    loop
+        rn = vid_request()
+        if rn > REQ_CAP then
+            sys_print("video: source too long\n")
+            return EXIT_ARGS
+        end
+        code = guest_open(vid_id, &vid_req[0], rn, &vid_handle)
+        if code != GUEST_OK then
+            sys_print("video: open refused: ")
+            sys_print(guest_code_text(code))
+            sys_print("\n")
+            return EXIT_STREAM
+        end
+        locked rx_lock do
+            rx_state <- RX_WAIT
+            rx_text_n <- 0
+            rx_err_n <- 0
+        end
+        vid_text_n <- 0
+        vid_note_n <- 0
+        vid_a_on <- false
+        vid_a_tail <- 0
+        vid_a_sent <- 0
+        vid_a_started <- false
+        vid_seek <- false
+        vid_paused <- false
+        vid_thread <- thread_start(vid_reader, vid_handle)
+        if vid_thread == 0 then
+            guest_close(vid_handle)
+            sys_print("video: no thread\n")
+            return EXIT_STREAM
+        end
+        r = vid_play()
+        thread_join(vid_thread)
+        if r != EXIT_SEEK then return r end
+        vid_from_ms <- vid_seek_ms
+        sys_print("video: seek to ")
+        sys_print_dec(vid_from_ms / 1000)
+        sys_print(" s\n")
+    end
+    return 0
+end

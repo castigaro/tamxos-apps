@@ -1,0 +1,178 @@
+-- A language model in a guest (M64a): start /programs/chat/llm.tmxl <guest> <model> <prompt...> sends the prompt to the model server (Ollama on port 11434) in the guest started from /vm/<guest>/ and writes the answer to its log as it streams.
+
+use "/lib/sys.tmxl"
+use "/lib/guest.tmxl"
+use "json.tmxl"
+
+const ARGS_CAP: u64 = 1024
+const BODY_CAP: u64 = 4000
+const FRAME_CAP: u64 = 65536
+const TEXT_CAP: u64 = 16384
+
+static args : [u8; 1024]
+static body : [u8; 4000]
+static frame : [u8; 65536]
+static text : [u8; 16384]
+
+-- The word of the arguments that starts at or after at: its start in first and the offset after it.
+proc word_at(n: u64, at: u64, first: @u64) -> u64 in any
+    var i = at
+    while i < n and args[i % ARGS_CAP] == ' ' do i <- i + 1 end
+    first^ <- i
+    while i < n and args[i % ARGS_CAP] != ' ' do i <- i + 1 end
+    return i
+end
+
+-- Appends the n bytes at p to body at at; the new end, past BODY_CAP when they do not fit.
+proc body_put(at: u64, p: @u8, n: u64) -> u64 in any
+    if at > BODY_CAP or n > BODY_CAP - at then return BODY_CAP + 1 end
+    if n != 0 then mem.copy(&body[at], p, n) end
+    return at + n
+end
+
+proc body_str(at: u64, s: str) -> u64 in any
+    return body_put(at, &s.bytes[0], s.len)
+end
+
+-- Appends the n bytes at p to body as the inside of a JSON string.
+proc body_escaped(at: u64, p: @u8, n: u64) -> u64 in any
+    if at > BODY_CAP then return at end
+    return json_put_escaped(&body[0], BODY_CAP, at, p, n)
+end
+
+-- True when the n bytes at p start with s.
+proc starts(p: @u8, n: u64, s: str) -> bool in any
+    if n < s.len then return false end
+    for k in 0 .. s.len do
+        if p[k] != s.bytes[k] then return false end
+    end
+    return true
+end
+
+-- guest_find for a name given as n bytes at p.
+proc find_guest(p: @u8, n: u64) -> u64 in any
+    var r: GuestFindReq
+    r.name <- p
+    r.n <- n
+    code = sys.call(SYS_GUEST_FIND, &r, 0, 0)
+    if code == SYS_FAIL then return 0 end
+    return code
+end
+
+proc log_code(what: str, code: u64) in any
+    sys_print("llm: ")
+    sys_print(what)
+    sys_print(" refused: ")
+    sys_print(guest_code_text(code))
+    sys_print("\n")
+end
+
+-- Logs the frame in frame as one line after llm: .
+proc log_frame(got: u64) in any
+    var n = got
+    if n > 0 and frame[(n - 1) % FRAME_CAP] == 10 then n <- n - 1 end
+    sys_print("llm: ")
+    sys.write(&frame[0], n)
+    sys_print("\n")
+end
+
+proc kmain(u: u64) -> u64 in boot
+    n = sys_args(&args[0], ARGS_CAP)
+    var g0: u64 = 0
+    g1 = word_at(n, 0, &g0)
+    var m0: u64 = 0
+    m1 = word_at(n, g1, &m0)
+    var p0: u64 = 0
+    word_at(n, m1, &p0)
+    var id: u64 = 0
+    if g1 == g0 then
+        id <- find_guest(&"gpu".bytes[0], 3)
+        if id == 0 then sys_print("llm: no guest gpu\n") end
+    else
+        id <- find_guest(&args[g0], g1 - g0)
+        if id == 0 then
+            sys_print("llm: no guest ")
+            sys.write(&args[g0], g1 - g0)
+            sys_print("\n")
+        end
+    end
+    if id == 0 then return 1 end
+    if m1 == m0 or p0 >= n then
+        sys_print("llm: usage: start /programs/chat/llm.tmxl <guest> <model> <prompt>\n")
+        return 1
+    end
+    var at = body_str(0, "{\"model\":\"")
+    at <- body_escaped(at, &args[m0], m1 - m0)
+    at <- body_str(at, "\",\"prompt\":\"")
+    at <- body_escaped(at, &args[p0], n - p0)
+    -- num_gpu 99 puts every layer on the card, since Ollama's own estimate leaves part of a 4b model in RAM and answers ten times slower.
+    at <- body_str(at, "\",\"stream\":true,\"think\":false,\"options\":{\"num_gpu\":99}}")
+    if at > BODY_CAP then
+        sys_print("llm: prompt too long\n")
+        return 1
+    end
+    t0 = sys_uptime_ms()
+    var h: u64 = 0
+    code = guest_http(id, "POST", 11434, "/api/generate", &body[0], at, &h)
+    if code != GUEST_OK then
+        log_code("open", code)
+        return 2
+    end
+    var frames: u64 = 0
+    var bytes: u64 = 0
+    var got: u64 = 0
+    var status_ok = false
+    var failed = false
+    var done = false
+    loop
+        c = guest_read(h, &frame[0], FRAME_CAP, &got)
+        if c == GUEST_E_TOO_BIG then
+            sys_print("llm: a line too long was skipped\n")
+        elif c != GUEST_OK then
+            log_code("read", c)
+            guest_close(h)
+            return 3
+        elif got == 0 then
+            break
+        elif starts(&frame[0], got, "error:") then
+            log_frame(got)
+            failed <- true
+        elif frames == 0 and not status_ok and not failed then
+            if starts(&frame[0], got, "200") and got == 3 then
+                status_ok <- true
+            else
+                sys_print("llm: status ")
+                sys.write(&frame[0], got)
+                sys_print("\n")
+                failed <- true
+            end
+        elif failed then
+            log_frame(got)
+        elif not done then
+            frames <- frames + 1
+            t = json_str_field(&frame[0], got, "response", &text[0], TEXT_CAP)
+            if t > 0 then
+                sys.write(&text[0], t)
+                bytes <- bytes + t
+            end
+            e = json_str_field(&frame[0], got, "error", &text[0], TEXT_CAP)
+            if e > 0 then
+                sys_print("\nllm: error: ")
+                sys.write(&text[0], e)
+                failed <- true
+            end
+            if json_bool_field(&frame[0], got, "done") == 1 then done <- true end
+        end
+    end
+    guest_close(h)
+    if failed then return 3 end
+    if bytes > 0 then sys_print("\n") end
+    sys_print("llm: ")
+    sys_print_dec(frames)
+    sys_print(" frames, ")
+    sys_print_dec(bytes)
+    sys_print(" bytes in ")
+    sys_print_dec(sys_uptime_ms() - t0)
+    sys_print(" ms\n")
+    return 0
+end

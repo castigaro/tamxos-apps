@@ -1,0 +1,238 @@
+-- The video ring in a guest's shared memory (M64b): the header's fields read once each and checked against the share's real size, the slot of a frame, and the frame due at a time; pure procedures over the header's words, without statics.
+
+-- The header's first word holds the bytes J X V R and the version, 1 without sound, 2 with the sound fields (0.60.0).
+const VR_MAGIC: u64 = 0x52565854
+const VR_VERSION: u64 = 1
+const VR_VERSION_SOUND: u64 = 2
+-- Pixels as B, G, R and an unused byte, the layout of a TamXOs pixel in memory.
+const VR_FORMAT_BGRA: u64 = 1
+-- The header's page, the smallest share and the lowest offset of slot 0.
+const VR_HEADER: u64 = 4096
+-- The largest side the daemon makes and the bounds of a frame rate's two numbers.
+const VR_SIDE_MAX: u64 = 4096
+const VR_FPS_MAX: u64 = 1000000
+-- The words of head and tail.
+const VR_HEAD_WORD: u64 = 6
+const VR_TAIL_WORD: u64 = 7
+-- The sound's words (version 2): the region's offset and size, its head and tail in bytes, the rate with the channels, the format with the state.
+const VR_A_AT_WORD: u64 = 32
+const VR_A_SIZE_WORD: u64 = 33
+const VR_A_HEAD_WORD: u64 = 34
+const VR_A_TAIL_WORD: u64 = 35
+const VR_A_RATE_WORD: u64 = 36
+const VR_A_FORMAT_WORD: u64 = 37
+-- Interleaved little-endian 16-bit samples, the only sound format.
+const VR_A_S16LE: u64 = 1
+
+-- Why a header is refused: none, a share smaller than the header, magic, version, format, a size not the one asked for, stride, frame rate, fewer than two slots, slots too small for a frame, slot 0 outside the share, or slots past its end.
+const VR_OK: u64 = 0
+const VR_E_SMALL: u64 = 1
+const VR_E_MAGIC: u64 = 2
+const VR_E_VERSION: u64 = 3
+const VR_E_FORMAT: u64 = 4
+const VR_E_SIZE: u64 = 5
+const VR_E_STRIDE: u64 = 6
+const VR_E_FPS: u64 = 7
+const VR_E_SLOTS: u64 = 8
+const VR_E_SLOT_BYTES: u64 = 9
+const VR_E_SLOT0: u64 = 10
+const VR_E_FIT: u64 = 11
+const VR_E_SOUND: u64 = 12
+
+-- The header's fields as checked once, the copy the program works with.
+record VideoRing
+    width      : u64
+    height     : u64
+    stride     : u64
+    format     : u64
+    fps_num    : u64
+    fps_den    : u64
+    slots      : u64
+    slot_bytes : u64
+    slot0      : u64
+    -- Version 2 (0.60.0): the sound region's offset (0 for none) and size, its rate and channels.
+    a_at       : u64
+    a_size     : u64
+    a_rate     : u64
+    a_ch       : u64
+end
+
+-- Reads the header at h of a share of bytes into r and checks it for frames of w x h_want pixels; VR_OK or the first reason it is refused.
+proc vr_read(h: @u64, bytes: u64, w: u64, h_want: u64, r: @VideoRing) -> u64 in any
+    if bytes < VR_HEADER then return VR_E_SMALL end
+    w0 = h[0]
+    if w0 & 0xFFFFFFFF != VR_MAGIC then return VR_E_MAGIC end
+    version = w0 >> 32
+    if version != VR_VERSION and version != VR_VERSION_SOUND then return VR_E_VERSION end
+    w1 = h[1]
+    w2 = h[2]
+    w3 = h[3]
+    w4 = h[4]
+    r.width <- w1 & 0xFFFFFFFF
+    r.height <- w1 >> 32
+    r.stride <- w2 & 0xFFFFFFFF
+    r.format <- w2 >> 32
+    r.fps_num <- w3 & 0xFFFFFFFF
+    r.fps_den <- w3 >> 32
+    r.slots <- w4 & 0xFFFFFFFF
+    r.slot_bytes <- w4 >> 32
+    r.slot0 <- h[5]
+    if r.format != VR_FORMAT_BGRA then return VR_E_FORMAT end
+    if r.width != w or r.height != h_want or r.width == 0 or r.height == 0 or r.width > VR_SIDE_MAX or r.height > VR_SIDE_MAX then return VR_E_SIZE end
+    if r.stride != r.width * 4 then return VR_E_STRIDE end
+    if r.fps_num == 0 or r.fps_den == 0 or r.fps_num > VR_FPS_MAX or r.fps_den > VR_FPS_MAX then return VR_E_FPS end
+    if r.slots < 2 then return VR_E_SLOTS end
+    if r.slot_bytes < r.stride * r.height then return VR_E_SLOT_BYTES end
+    if r.slot0 < VR_HEADER or r.slot0 > bytes then return VR_E_SLOT0 end
+    if r.slots * r.slot_bytes > bytes - r.slot0 then return VR_E_FIT end
+    r.a_at <- 0
+    r.a_size <- 0
+    r.a_rate <- 0
+    r.a_ch <- 0
+    if version == VR_VERSION_SOUND then
+        at = h[VR_A_AT_WORD]
+        if at != 0 then
+            size = h[VR_A_SIZE_WORD]
+            rw = h[VR_A_RATE_WORD]
+            fw = h[VR_A_FORMAT_WORD]
+            r.a_at <- at
+            r.a_size <- size
+            r.a_rate <- rw & 0xFFFFFFFF
+            r.a_ch <- rw >> 32
+            if fw & 0xFFFFFFFF != VR_A_S16LE or r.a_rate < 8000 or r.a_rate > 96000 or r.a_ch == 0 or r.a_ch > 2 then return VR_E_SOUND end
+            if size == 0 or at < r.slot0 + r.slots * r.slot_bytes or at > bytes or size > bytes - at then return VR_E_SOUND end
+        end
+    end
+    return VR_OK
+end
+
+-- The words of a reason for the log line.
+proc vr_why(code: u64) -> str in any
+    if code == VR_OK then return "ok" end
+    if code == VR_E_SMALL then return "share smaller than the header" end
+    if code == VR_E_MAGIC then return "magic" end
+    if code == VR_E_VERSION then return "version" end
+    if code == VR_E_FORMAT then return "format" end
+    if code == VR_E_SIZE then return "size" end
+    if code == VR_E_STRIDE then return "stride" end
+    if code == VR_E_FPS then return "frame rate" end
+    if code == VR_E_SLOTS then return "slots" end
+    if code == VR_E_SLOT_BYTES then return "slot size" end
+    if code == VR_E_SLOT0 then return "slot 0" end
+    if code == VR_E_SOUND then return "sound region" end
+    return "slots past the share"
+end
+
+-- The byte offset of frame k's slot from the share's start, for a checked ring.
+proc vr_slot(r: @VideoRing, k: u64) -> u64 in any
+    return r.slot0 + (k % r.slots) * r.slot_bytes
+end
+
+-- The bytes of one frame in its slot.
+proc vr_frame_bytes(r: @VideoRing) -> u64 in any
+    return r.stride * r.height
+end
+
+-- The frames the guest made so far.
+proc vr_head(h: @u64) -> u64 in any
+    return atomic.load(&h[VR_HEAD_WORD])
+end
+
+-- Tells the guest that the frames below t were taken out.
+proc vr_set_tail(h: @u64, t: u64) in any
+    atomic.store(&h[VR_TAIL_WORD], t)
+end
+
+-- The sound bytes the guest made so far.
+proc vr_audio_head(h: @u64) -> u64 in any
+    return atomic.load(&h[VR_A_HEAD_WORD])
+end
+
+-- Tells the guest that the sound bytes below t were taken out.
+proc vr_audio_set_tail(h: @u64, t: u64) in any
+    atomic.store(&h[VR_A_TAIL_WORD], t)
+end
+
+-- The sound bytes due ms milliseconds into the video, whole sample frames.
+proc vr_audio_due(r: @VideoRing, ms: u64) -> u64 in any
+    return ms * r.a_rate / 1000 * r.a_ch * 2
+end
+
+-- How many of the avail sound bytes from tail on to take now when sent went out and due are due: at most the end of the region and cap, whole sample frames.
+proc vr_audio_take(r: @VideoRing, tail: u64, avail: u64, sent: u64, due: u64, cap: u64) -> u64 in any
+    if r.a_size == 0 or due <= sent then return 0 end
+    var n = due - sent
+    if n > avail then n <- avail end
+    if n > cap then n <- cap end
+    room = r.a_size - tail % r.a_size
+    if n > room then n <- room end
+    step = r.a_ch * 2
+    return n / step * step
+end
+
+-- The time in ms at which frame k is due when frame 0 was due at t0.
+proc vr_due(r: @VideoRing, t0: u64, k: u64) -> u64 in any
+    return t0 + k * 1000 * r.fps_den / r.fps_num
+end
+
+-- The newest frame below head that is due at now, never below tail; tail itself when none past it is due.
+proc vr_newest(r: @VideoRing, t0: u64, now: u64, tail: u64, head: u64) -> u64 in any
+    if head <= tail or now < t0 then return tail end
+    var k = (now - t0) * r.fps_num / (1000 * r.fps_den)
+    if k >= head then k <- head - 1 end
+    if k < tail then k <- tail end
+    return k
+end
+
+-- The frame size for a room of rw x rh pixels with a bar of bar rows above the picture: the largest 16:9 size with even sides that fits, from 32x18 to 1920x1080 (M71; 1280x720 before); width << 32 | height.
+proc vr_frame_for_room(rw: u64, rh: u64, bar: u64) -> u64 in any
+    var ph: u64 = 0
+    if rh > bar then ph <- rh - bar end
+    var k = rw / 16
+    if ph / 9 < k then k <- ph / 9 end
+    if k > 120 then k <- 120 end
+    if k < 2 then k <- 2 end
+    return (16 * k) << 32 | ((9 * k) & 0xFFFFFFFE)
+end
+
+-- The region of the share a player asks the daemon for (M71): the header, four slots of w x h and the sound region of 1 MiB when sound goes into the ring, at most the share; a multiple of 4096.
+proc vr_region_wish(w: u64, h: u64, sound: bool, share: u64) -> u64 in any
+    slot = (w * h * 4 + 4095) & ~4095
+    var wish = VR_HEADER + 4 * slot
+    if sound then wish <- wish + 1048576 end
+    if wish > share then wish <- share end
+    return wish
+end
+
+-- The offset after the word region in the first text frame of n bytes at p (M71), 0 without one.
+proc vr_text_region(p: @u8, n: u64) -> u64 in any
+    var at: u64 = 0
+    while at + 7 <= n do
+        if p[at] == 'r' and p[at + 1] == 'e' and p[at + 2] == 'g' and p[at + 3] == 'i' and p[at + 4] == 'o' and p[at + 5] == 'n' and p[at + 6] == ' ' and (at == 0 or p[at - 1] == ' ') then
+            var v: u64 = 0
+            var i = at + 7
+            while i < n and p[i] >= '0' and p[i] <= '9' and v < 1099511627776 do
+                v <- v * 10 + (p[i] - '0') as u64
+                i <- i + 1
+            end
+            return v
+        end
+        at <- at + 1
+    end
+    return 0
+end
+
+-- The size a frame of fw x fh is shown at in a picture of pw x ph: the frame itself when it fits, else scaled down to the largest size of the same shape that does, at least 1x1; width << 32 | height.
+proc vr_fit(fw: u64, fh: u64, pw: u64, ph: u64) -> u64 in any
+    if fw <= pw and fh <= ph then return fw << 32 | fh end
+    var tw = pw
+    var th = ph
+    if pw * fh <= ph * fw then
+        th <- fh * pw / fw
+    else
+        tw <- fw * ph / fh
+    end
+    if tw == 0 then tw <- 1 end
+    if th == 0 then th <- 1 end
+    return tw << 32 | th
+end

@@ -1,4 +1,4 @@
-﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
@@ -141,6 +141,36 @@ function Ends-Done([string]$id) {
     return [pscustomobject]@{ Ok = ($ps -match "(?m)^\s*$id\s+$name\s+done 0\s"); Output = $ps }
 }
 
+# Runs a command on the Docker host itself.
+function Server([string]$command) {
+    $ErrorActionPreference = "Continue"
+    return (& ssh $RemoteAlias $command 2>&1 | Out-String)
+}
+
+function Started([string]$out) {
+    if ($out -match "started (\d+) ") { return $Matches[1] }
+    return "0"
+}
+
+# Waits until the log of id matches pattern or seconds pass; the log.
+function Wait-Log([string]$id, [string]$pattern, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    $log = ""
+    do {
+        $log = Remote "log $id"
+        if ($log -match $pattern) { return $log }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    return $log
+}
+
+# The last n lines of a text.
+function Tail-Lines([string]$text, [int]$n) {
+    $lines = $text -split "`r?`n"
+    if ($lines.Count -le $n) { return ($lines -join "`n") }
+    return ($lines[($lines.Count - $n)..($lines.Count - 1)] -join "`n")
+}
+
 # True when the log holds the lines in this order.
 function In-Order([string]$log, [string[]]$lines) {
     $at = 0
@@ -158,6 +188,7 @@ $created = $false
 $loggedIn = $false
 $madeShortcut = $false
 $game = "TamX Invaders"
+$guestId = "0"
 
 try {
     # 1: the game is installed as its page says: its folder goes to /programs/, and tam's shortcut with its picture comes along unless tam has it already.
@@ -205,10 +236,61 @@ try {
     foreach ($m in [regex]::Matches($log, "tamxinvaders: fps [^\r\n]*")) { Write-Output $m.Value }
     $done = Ends-Done $pid3
     Check $done.Ok "ps shows tamxinvaders done with 0" $done.Output
+
+    # 4: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
+    foreach ($p in @("chat", "video", "videos")) {
+        $scpOut = (& scp -O -r -P $Port @common (Join-Path $AppsRoot "programs\$p") "${target}:/programs/" 2>&1 | Out-String)
+        Check ($LASTEXITCODE -eq 0) "scp copied programs/$p to /programs/ on $Container" $scpOut
+    }
+
+    # 5: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
+    $guestDir = Join-Path $TamxosDir "docker\guest"
+    $null = Server "mkdir -p /tmp/tamxos-guest-build"
+    & scp -q (Join-Path $guestDir "Dockerfile") (Join-Path $guestDir "make-guest.sh") (Join-Path $guestDir "tamxd.c") "${RemoteAlias}:/tmp/tamxos-guest-build/"
+    $made = Server "sed -i 's/\r$//' /tmp/tamxos-guest-build/make-guest.sh && docker build -q -t tamxos-guest:local /tmp/tamxos-guest-build > /dev/null && docker run --rm -v /tmp/tamxos-guest:/out tamxos-guest:local /make-guest.sh"
+    Check ($made -match "make-guest: vmlinuz-\S+ \d+ bytes, initrd \d+ bytes, .*tamxd \d+ bytes") "the checkout's linux guest is built on the server" $made
+    $local = Join-Path $env:TEMP "tamxos-apps-guest"
+    New-Item -ItemType Directory -Force $local | Out-Null
+    foreach ($f in "kernel", "initrd", "cmdline") { & scp -q "${RemoteAlias}:/tmp/tamxos-guest/$f" (Join-Path $local $f) }
+    $null = Remote "mkdir /vm"
+    $null = Remote "mkdir /vm/linux"
+    $up = (& scp -O -q -P $Port @common (Join-Path $local "kernel") (Join-Path $local "initrd") (Join-Path $local "cmdline") "${target}:/vm/linux/" 2>&1 | Out-String)
+    Check ($LASTEXITCODE -eq 0) "kernel, initrd and cmdline reached /vm/linux" $up
+    $out = Remote "vm start linux 512 shm 4"
+    $guestId = Started $out
+    Check ($guestId -ne "0") "vm start linux started the guest" $out
+    $console = ""
+    $deadline = (Get-Date).AddSeconds(120)
+    do {
+        Start-Sleep -Seconds 3
+        $console = Remote "vm output $guestId 65536"
+    } while ($console -notmatch "tamxd: listening on vsock port 5000" -and (Get-Date) -lt $deadline)
+    Check ($console -match "tamxd: listening on vsock port 5000") "the guest's daemon listens" (Tail-Lines $console 10)
+
+    # 6: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
+    $llmId = Started (Remote "start /programs/chat/llm.tmxl linux qwen2.5:0.5b hello")
+    Check ($llmId -ne "0") "llm.tmxl started for the guest linux" ""
+    $log = Wait-Log $llmId "llm: (error|no guest|status)" 30
+    Check ($log -match "llm: error: cannot connect") "llm.tmxl found the guest and logged the missing model server" $log
+
+    # 7: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
+    $videoId = Started (Remote "start /programs/video test:60 linux 320x180")
+    Check ($videoId -ne "0") "video started for the guest linux" ""
+    $log = Wait-Log $videoId "video: \d+x\d+ \d+/\d+ fps|video: no guest|video: no shared|video: bad ring|video: error" 60
+    Check ($log -match "video: video 320x180 30/1 60 \d+ test") "video got the first text frame of the test source" $log
+    $videoOk = $false
+    if ($log -match "video: 320x180 30/1 fps test, (\d+) shown, (\d+) dropped of 60 in (\d+) ms") {
+        $videoOk = ([int]$Matches[1] + [int]$Matches[2] -eq 60) -and ([int]$Matches[3] -ge 1900) -and ([int]$Matches[3] -le 2600)
+    }
+    Check $videoOk "video took the 60 pictures out of the ring at 30 per second" $log
 } catch {
     Write-Output "FAIL: $($_.Exception.Message)"
     $failures++
 } finally {
+    if ($guestId -ne "0") {
+        $stop = Remote "vm stop $guestId"
+        Check ($stop -match "stopped $guestId") "vm stop ended the guest" $stop
+    }
     # A shell takes Esc as the start of a sequence and would eat the next byte, so Enter comes between.
     if ($loggedIn) { Invoke-Qmp ((Key-Steps @("esc")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 0.3) + (Type-Steps "logout" $true) + (Pause 1)) | Out-Null }
     if ($created) {

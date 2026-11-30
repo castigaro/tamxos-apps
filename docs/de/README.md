@@ -1,22 +1,31 @@
 # TamXOs-Apps
 
-Programme für [TamXOs](https://github.com/castigaro/tamxos), die nicht
-zum System gehören: Spiele und andere Anwendungen. Jedes ist ein
-gewöhnliches Programm auf der Platte, gestartet aus einer Shell oder
-über eine Verknüpfung auf dem Desktop, und braucht nichts im Kernel.
-TamXOs selbst, seine Werkzeuge und die Programme, die es einbettet,
-bleiben in seinem eigenen Repository. Englisch: [README.md](../../README.md).
+Pakete für [TamXOs](https://github.com/castigaro/tamxos), die nicht zum
+System gehören: Spiele und andere Anwendungen und die Gastsets, die
+manche von ihnen brauchen. Ein Programm ist ein gewöhnliches Programm
+auf der Platte, gestartet aus einer Shell oder über eine Verknüpfung auf
+dem Desktop, und braucht nichts im Kernel; ein Gastset ist ein Linux,
+das der Hypervisor von TamXOs startet. TamXOs selbst, seine Werkzeuge,
+die Programme, die es einbettet, und sein kleiner Linux-Gast bleiben in
+seinem eigenen Repository. Englisch: [README.md](../../README.md).
 
-## Programme
+## Pakete
 
-| Programm | Version | Braucht TamXOs | Was es ist |
-| --- | --- | --- | --- |
-| [TamX Invaders](tamxinvaders.md) | 1.0.0 | 1.1.0 | ein 3D-Weltraumspiel in leuchtenden Vektorlinien: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
+| Paket | Version | Braucht TamXOs | Benutzt | Was es ist |
+| --- | --- | --- | --- | --- |
+| [Chat](chat.md) | 1.0.0 | 1.1.0 | GPU | ein Chat mit einem Sprachmodell auf der Grafikkarte, und `llm.tmxl`, das einmal fragt und ins Log schreibt |
+| [GPU](gpu.md) | 1.0.0 | 1.1.0 | – | ein Gastset: Debians Linux mit NVIDIAs Treiber, Ollama mit seinem kleinsten Modell und ffmpeg, gebaut auf einem PC mit Docker |
+| [TamX Invaders](tamxinvaders.md) | 1.0.0 | 1.1.0 | – | ein 3D-Weltraumspiel in leuchtenden Vektorlinien: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
+| [Video](video.md) | 1.0.0 | 1.1.0 | GPU | ein Videoplayer: Der Gast dekodiert auf der Grafikkarte, das Fenster zeigt die Bilder mit Ton |
+| [Videos](videos.md) | 1.0.0 | 1.1.0 | Video, GPU | die Liste der Videos auf der Platte des Gasts; eine Zeile spielt mit Video |
 
 ## Installieren
 
-Jedes Programm wird für sich installiert, wie seine Seite es sagt:
-welches TamXOs es braucht, was es sonst braucht, und die Schritte.
+Jedes Paket wird für sich installiert, wie seine Seite es sagt: welches
+TamXOs es braucht, welche Pakete es benutzt, was es sonst braucht, und
+die Schritte. Installieren heißt immer einen Ordner kopieren: den eines
+Programms nach `/programs/<Name>/`, die Dateien eines Gastsets nach
+`/vm/<Name>/`.
 
 ## Testen und die Skripte
 
@@ -27,13 +36,15 @@ gegen die `lib/` des Checkouts übersetzt.
 1. `scripts/site.env.example` nach `scripts/site.env` kopieren und
    `TAMXOS_DIR` auf den Checkout setzen. Docker-Host und Schlüssel für
    `tam` kommen aus der `scripts/site.env` jenes Checkouts.
-2. `scripts/test.ps1` prüft die `main.tmxl` jedes Programms und führt
-   seine Host-Tests aus.
-3. `scripts/live-test.ps1` installiert jedes Programm auf `tamxos-next`,
-   wie seine Seite es sagt, und spielt es über den Monitor von QEMU auf
-   dessen Bildschirm.
+2. `scripts/test.ps1` prüft die Einstiege jedes Programms (`main.tmxl`
+   und andere mit einem `kmain`) und führt seine Host-Tests aus.
+3. `scripts/live-test.ps1` installiert die Programme auf `tamxos-next`,
+   wie ihre Seiten es sagen, und spielt TamX Invaders über den Monitor
+   von QEMU auf dessen Bildschirm; der kleine Gast `linux` von TamXOs
+   steht für das Gastset GPU, sodass `llm.tmxl` von Chat und Video gegen
+   ihn laufen.
 
-Wie ein Programm aufgebaut ist und was eine Änderung braucht:
+Wie ein Paket aufgebaut ist und was eine Änderung braucht:
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Lizenz

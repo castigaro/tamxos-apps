@@ -1,4 +1,4 @@
-﻿# Checks every program's main.tmxl and runs its host tests (*_test.tmxl) with the tamxlc of the TamXOs checkout; a test passes with result 0.
+﻿# Checks every program's entries (main.tmxl and others with a kmain, such as chat's llm.tmxl) and runs its host tests (*_test.tmxl) with the tamxlc of the TamXOs checkout; a test passes with result 0.
 param(
     [string[]]$Program = @()
 )
@@ -25,9 +25,10 @@ function Check([bool]$ok, [string]$what, [string]$detail) {
 Push-Location $script:TamxosDir
 try {
     foreach ($app in (Get-Apps $Program)) {
-        $main = Join-Path $app.Dir "main.tmxl"
-        $out = (& $tamxlc check $main 2>&1 | Out-String)
-        Check ($LASTEXITCODE -eq 0 -and $out -match "checked:") "$($app.Id)/main.tmxl compiles" $out
+        foreach ($source in (Get-ChildItem $app.Dir -Filter "*.tmxl" | Where-Object { $_.Name -notlike "*_test.tmxl" -and (Select-String -Path $_.FullName -Pattern '^proc kmain\(' -Quiet) } | Sort-Object Name)) {
+            $out = (& $tamxlc check $source.FullName 2>&1 | Out-String)
+            Check ($LASTEXITCODE -eq 0 -and $out -match "checked:") "$($app.Id)/$($source.Name) compiles" $out
+        }
         foreach ($test in (Get-ChildItem $app.Dir -Filter "*_test.tmxl" | Sort-Object Name)) {
             $out = (& $tamxlc run $test.FullName 2>&1 | Out-String)
             Check ($out -match "(?m)^result: 0\s*$") "$($app.Id)/$($test.Name) ends with result 0" $out

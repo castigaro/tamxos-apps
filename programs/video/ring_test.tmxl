@@ -1,0 +1,109 @@
+-- Host test of the video ring (ring.tmxl): the header's checks, the slots and due frames, the frame for a room, the ring's sound, and the helpers for regions and big rooms.
+
+use "ring.tmxl"
+
+-- A video ring of 16 x 16 pixels with two slots of a page each after its header.
+static ring : [u64; 1536]
+static vr : VideoRing
+
+-- Lays out a good ring header: 16 x 16 BGRA at 30/1 fps, two slots of 4096 bytes from offset 4096, head 3 and tail 1.
+proc ring_good() in any
+    for i in 0 .. 1536 do ring[i] <- 0 end
+    ring[0] <- VR_MAGIC | VR_VERSION << 32
+    ring[1] <- 16 | 16 << 32
+    ring[2] <- 64 | VR_FORMAT_BGRA << 32
+    ring[3] <- 30 | 1 << 32
+    ring[4] <- 2 | 4096 << 32
+    ring[5] <- 4096
+    ring[6] <- 3
+    ring[7] <- 1
+end
+
+-- The reason vr_read gives for the ring as it is, for 16 x 16 frames in 12288 bytes.
+proc ring_why() -> u64 in any
+    return vr_read(&ring[0], 12288, 16, 16, &vr)
+end
+
+proc kmain(u: u64) -> u64 in boot
+    -- 1: the video ring: a good header with its fields, the slots of frames 0 to 3, head and tail, the due times and the newest due frame, and each check that refuses.
+    ring_good()
+    if ring_why() != VR_OK or vr.width != 16 or vr.height != 16 or vr.stride != 64 or vr.fps_num != 30 or vr.fps_den != 1 or vr.slots != 2 or vr.slot_bytes != 4096 or vr.slot0 != 4096 then return 1 end
+    if vr_slot(&vr, 0) != 4096 or vr_slot(&vr, 1) != 8192 or vr_slot(&vr, 2) != 4096 or vr_slot(&vr, 3) != 8192 or vr_frame_bytes(&vr) != 1024 then return 1 end
+    if vr_head(&ring[0]) != 3 then return 1 end
+    vr_set_tail(&ring[0], 2)
+    if ring[7] != 2 then return 1 end
+    if vr_due(&vr, 1000, 0) != 1000 or vr_due(&vr, 1000, 3) != 1100 or vr_due(&vr, 1000, 60) != 3000 then return 1 end
+    if vr_newest(&vr, 1000, 1000, 0, 3) != 0 or vr_newest(&vr, 1000, 1070, 0, 3) != 2 or vr_newest(&vr, 1000, 5000, 1, 3) != 2 or vr_newest(&vr, 1000, 1010, 1, 3) != 1 or vr_newest(&vr, 1000, 5000, 3, 3) != 3 then return 1 end
+    if vr_read(&ring[0], 12288, 32, 16, &vr) != VR_E_SIZE or vr_read(&ring[0], 12288, 16, 8, &vr) != VR_E_SIZE then return 1 end
+    if vr_read(&ring[0], 4095, 16, 16, &vr) != VR_E_SMALL or vr_read(&ring[0], 12287, 16, 16, &vr) != VR_E_FIT then return 1 end
+    ring[0] <- 0x5256584B | VR_VERSION << 32
+    if ring_why() != VR_E_MAGIC then return 1 end
+    ring[0] <- VR_MAGIC | 3 << 32
+    if ring_why() != VR_E_VERSION then return 1 end
+    ring_good()
+    ring[2] <- 64 | 2 << 32
+    if ring_why() != VR_E_FORMAT then return 1 end
+    ring[2] <- 60 | VR_FORMAT_BGRA << 32
+    if ring_why() != VR_E_STRIDE then return 1 end
+    ring_good()
+    ring[3] <- 30
+    if ring_why() != VR_E_FPS then return 1 end
+    ring[3] <- 1 << 32
+    if ring_why() != VR_E_FPS then return 1 end
+    ring_good()
+    ring[4] <- 1 | 4096 << 32
+    if ring_why() != VR_E_SLOTS then return 1 end
+    ring[4] <- 2 | 1000 << 32
+    if ring_why() != VR_E_SLOT_BYTES then return 1 end
+    ring[4] <- 3 | 4096 << 32
+    if ring_why() != VR_E_FIT then return 1 end
+    ring_good()
+    ring[5] <- 2048
+    if ring_why() != VR_E_SLOT0 then return 1 end
+    ring[5] <- 12289
+    if ring_why() != VR_E_SLOT0 then return 1 end
+    ring[5] <- 4097
+    if ring_why() != VR_E_FIT then return 1 end
+    ring_good()
+    ring[1] <- 0
+    if vr_read(&ring[0], 12288, 0, 0, &vr) != VR_E_SIZE then return 1 end
+    ring_good()
+    ring[4] <- 0xFFFFFFFF | 0xFFFFFFFF << 32
+    if ring_why() != VR_E_FIT then return 1 end
+    -- 2: the frame for a room (M66): the video's frame fits the room at 16:9 and is scaled into a smaller window.
+    if vr_frame_for_room(268, 535, 20) != (256 << 32 | 144) or vr_frame_for_room(600, 230, 20) != (368 << 32 | 206) or vr_frame_for_room(1900, 1000, 20) != (1728 << 32 | 972) then return 2 end
+    if vr_fit(320, 180, 600, 210) != (320 << 32 | 180) or vr_fit(1280, 720, 268, 515) != (268 << 32 | 150) or vr_fit(1280, 720, 600, 210) != (373 << 32 | 210) then return 2 end
+    -- 3: the sound of the video ring (0.60.0): a version 2 header without a region has no sound, one with a region gives its place, rate and channels, a region over the slots, past the share or of another format is refused; the bytes due at a time, what to take within the region's end, the cap and whole sample frames.
+    ring_good()
+    ring[0] <- VR_MAGIC | VR_VERSION_SOUND << 32
+    if ring_why() != VR_OK or vr.a_at != 0 or vr.a_size != 0 then return 3 end
+    ring[VR_A_AT_WORD] <- 12288
+    ring[VR_A_SIZE_WORD] <- 8192
+    ring[VR_A_RATE_WORD] <- 48000 | 2 << 32
+    ring[VR_A_FORMAT_WORD] <- VR_A_S16LE | 1 << 32
+    if vr_read(&ring[0], 20480, 16, 16, &vr) != VR_OK or vr.a_at != 12288 or vr.a_size != 8192 or vr.a_rate != 48000 or vr.a_ch != 2 then return 3 end
+    if vr_read(&ring[0], 20479, 16, 16, &vr) != VR_E_SOUND then return 3 end
+    ring[VR_A_AT_WORD] <- 8192
+    if vr_read(&ring[0], 20480, 16, 16, &vr) != VR_E_SOUND then return 3 end
+    ring[VR_A_AT_WORD] <- 12288
+    ring[VR_A_FORMAT_WORD] <- 2
+    if vr_read(&ring[0], 20480, 16, 16, &vr) != VR_E_SOUND then return 3 end
+    ring[VR_A_FORMAT_WORD] <- VR_A_S16LE
+    ring[VR_A_RATE_WORD] <- 48000 | 3 << 32
+    if vr_read(&ring[0], 20480, 16, 16, &vr) != VR_E_SOUND then return 3 end
+    ring[VR_A_RATE_WORD] <- 48000 | 2 << 32
+    if vr_read(&ring[0], 20480, 16, 16, &vr) != VR_OK then return 3 end
+    ring[VR_A_HEAD_WORD] <- 5000
+    if vr_audio_head(&ring[0]) != 5000 then return 3 end
+    vr_audio_set_tail(&ring[0], 4000)
+    if ring[VR_A_TAIL_WORD] != 4000 then return 3 end
+    if vr_audio_due(&vr, 1000) != 192000 or vr_audio_due(&vr, 10) != 1920 then return 3 end
+    if vr_audio_take(&vr, 0, 6000, 0, 1920, 16384) != 1920 or vr_audio_take(&vr, 0, 1003, 0, 1920, 16384) != 1000 then return 3 end
+    if vr_audio_take(&vr, 8000, 6000, 0, 192000, 16384) != 192 or vr_audio_take(&vr, 0, 9000, 0, 192000, 4002) != 4000 or vr_audio_take(&vr, 0, 6000, 2000, 1920, 16384) != 0 then return 3 end
+    -- 4: the player's helpers for regions and big rooms (M71): the region wish holds the header and four slots, plus 1 MiB for ring sound, and never more than the share; the first text frame's region word is read, 0 without one; a 4K room gets 1920x1080.
+    if vr_region_wish(320, 180, false, 4194304) != 937984 or vr_region_wish(320, 180, true, 4194304) != 1986560 or vr_region_wish(320, 180, true, 1048576) != 1048576 then return 4 end
+    t14 = "video 320x180 30/1 60 4 test sound none region 2097152 1048576"
+    if vr_text_region(&t14.bytes[0], t14.len) != 2097152 or vr_text_region(&"video 320x180 30/1 60 4 test".bytes[0], 28) != 0 then return 4 end
+    if vr_frame_for_room(3840, 2160, 20) != (1920 << 32 | 1080) or vr_frame_for_room(1300, 760, 20) != (1296 << 32 | 728) then return 4 end
+    return 0
+end

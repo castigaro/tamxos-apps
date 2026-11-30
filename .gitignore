@@ -3,3 +3,5 @@
 /scripts/site.env
 # A file named NUL appears when a script is run from Git Bash with UserKnownHostsFile=NUL.
 NUL
+# The daemon each guest set copies in from the TamXOs checkout before its build.
+/guests/*/tamxd.c
