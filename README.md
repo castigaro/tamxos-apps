@@ -37,7 +37,7 @@ checkout's `lib/`.
    host tests.
 3. `scripts/install.ps1` copies the programs to `tamxos-next`
    (`-Instance ""` for `tamxos`, `-HostName <address> -User <name>` for
-   a PC) after checking the TamXOs version each one needs; `-Shortcut`
+   a PC, `-Key <file>` for its key) after checking the TamXOs version each one needs; `-Shortcut`
    puts each on that user's desktop with its picture, `-Program <name>`
    takes one.
 4. `scripts/live-test.ps1` installs on `tamxos-next` and plays each

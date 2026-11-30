@@ -1,10 +1,11 @@
-﻿# Copies programs onto a running TamXOs into /programs/<name>/ over SCP once its version meets each program's needs; -Shortcut puts each on the desktop of the user who logs in, with its picture.
+﻿# Copies programs onto a running TamXOs into /programs/<name>/ over SCP once its version meets each program's needs; -Shortcut puts each on the desktop of the user who logs in, with its picture; -Key names another key than the checkout's, as a PC may want.
 param(
     [string[]]$Program = @(),
     [string]$Instance = "next",
     [string]$HostName = "",
     [int]$Port = 0,
     [string]$User = "tam",
+    [string]$Key = "",
     [switch]$Shortcut,
     [int]$TimeoutSeconds = 20
 )
@@ -20,7 +21,8 @@ if ($HostName -eq "") {
     $Port = 22
 }
 
-$common = @("-i", (Get-SiteKey), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$env:TEMP/tamxos-known-hosts", "-o", "ConnectTimeout=$TimeoutSeconds", "-o", "PreferredAuthentications=publickey", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR")
+if ($Key -eq "") { $Key = Get-SiteKey }
+$common = @("-i", $Key, "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$env:TEMP/tamxos-known-hosts", "-o", "ConnectTimeout=$TimeoutSeconds", "-o", "PreferredAuthentications=publickey", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR")
 $sshOptions = @("-p", "$Port") + $common
 $scpOptions = @("-O", "-r", "-P", "$Port") + $common
 $target = "$User@$HostName"
