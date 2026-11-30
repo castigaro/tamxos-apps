@@ -7,6 +7,9 @@ language, its library and the services are TamXOs': its
 
 ## Rules
 
+- **One repository, for convenience only:** each program stands alone,
+  apart from what its page names as needed. The repository itself has
+  no version, no tags and no releases; only the programs have versions.
 - **Language:** code, identifiers, comments, commit messages, PR and
   issue texts and the decisions under `docs/decisions/` are English.
   Every other page is written in English first and has a German
