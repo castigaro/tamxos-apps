@@ -48,9 +48,11 @@ Each program is a folder under `programs/`, named as `ps` shows it:
   only fixes. A new program or a new version changes the table in
   `README.md` in both languages.
 - **Docs:** each program has its page, `docs/<name>.md` and
-  `docs/de/<name>.md`: how to play or use it, then how it is built.
-- **Install:** `scripts/install.ps1` copies the sources without the
-  tests, the pictures and `app.txt`.
+  `docs/de/<name>.md`: how to install it, how to play or use it, then
+  how it is built.
+- **Installing** is the user's step, by the program's page: the TamXOs
+  it needs, anything else it needs and where that comes from, and the
+  steps by hand. The repository has no installer.
 
 ## Testing
 
@@ -61,5 +63,4 @@ Each program is a folder under `programs/`, named as `ps` shows it:
    lines over SSH, so a change to them changes the test too. It runs
    alone, never beside a test of the TamXOs repository that uses the
    screen.
-3. **On a real PC:** `scripts/install.ps1 -HostName <address> -User
-   <name>` and play once.
+3. **On a real PC:** install it as its page says and play once.
