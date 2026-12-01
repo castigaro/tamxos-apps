@@ -1,4 +1,4 @@
--- TamXInvaders' sound: effects made in code at the start and played through the mixer of lib/audio, placed left or right and fading with distance, and a soft piece for the FM synthesizer, pads, bass and bells over A minor, F, C and G.
+-- TamXInvaders' sound: effects made in code at the start and played through the mixer of lib/audio, placed left or right and fading with distance, and two pieces for the FM synthesizer: a soft one for the retro graphics, pads, bass and bells over A minor, F, C and G, and a faster one for the low-poly graphics with arpeggio, octave bass, lead and drums over D minor, B flat, F and C.
 
 use "/lib/audio/mix.tmxl"
 use "/lib/audio/opl.tmxl"
@@ -7,6 +7,13 @@ const INV_RATE: u64 = 22050
 const INV_MUSIC_GAIN: i32 = 300
 -- An eighth at 80 beats a minute; a chord lasts a bar of eight.
 const INV_STEP_MS: u64 = 375
+-- A sixteenth at 128 beats a minute; a chord lasts a bar of sixteen, and the piece builds up again every 16 bars.
+const INV_SYN_STEP_MS: u64 = 117
+const INV_SYN_CYCLE: u64 = 256
+
+-- The two pieces, one for each graphics mode.
+const INV_TRACK_RETRO: u64 = 0
+const INV_TRACK_SYNTH: u64 = 1
 
 const INV_FX_SHOT: u64 = 0
 const INV_FX_LASER: u64 = 1
@@ -17,16 +24,24 @@ const INV_FX_PICK: u64 = 5
 const INV_FX_UP: u64 = 6
 const INV_FX_BLAST: u64 = 7
 const INV_FX_ZAP: u64 = 8
-const INV_FXS: u64 = 9
+const INV_FX_KICK: u64 = 9
+const INV_FX_SNARE: u64 = 10
+const INV_FX_HAT: u64 = 11
+const INV_FXS: u64 = 12
+const INV_FX_BYTES: u64 = 262144
 
 static inv_mix : AudioMix
 static inv_opl : Opl
 static inv_sound_on : bool
 static inv_music : bool
--- The effects as signed 16-bit samples at INV_RATE, one after another, with where each starts and how many bytes it has.
-static inv_fx : [u8; 240000]
-static inv_fx_at : [u64; 9]
-static inv_fx_len : [u64; 9]
+static inv_track : u64
+-- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
+static inv_pump_last : u64
+static inv_pump_gap : u64
+-- The effects and the drums as signed 16-bit samples at INV_RATE, one after another, with where each starts and how many bytes it has.
+static inv_fx : [u8; 262144]
+static inv_fx_at : [u64; 12]
+static inv_fx_len : [u64; 12]
 static inv_fx_end : u64
 static inv_noise : u64
 static inv_mus_step : u64
@@ -40,6 +55,14 @@ static inv_chord_pad : [u64; 12] = [57, 60, 64, 57, 60, 65, 55, 60, 64, 55, 59, 
 static inv_chord_arp : [u64; 16] = [69, 72, 76, 79, 69, 72, 77, 81, 67, 72, 76, 79, 67, 71, 74, 79]
 -- Which of a chord's four bell notes each eighth plays, 9 for a rest.
 static inv_arp_steps : [u64; 8] = [0, 9, 1, 2, 9, 3, 2, 9]
+
+-- The synth piece: bass roots, pad chords and arpeggio notes of D minor, B flat, F and C, the arpeggio's order over a bar of sixteenths, and a lead of four bars in eighths (0 holds, 1 lets go).
+static inv_lead_note : u64
+static inv_syn_bass : [u64; 4] = [38, 34, 41, 36]
+static inv_syn_pad : [u64; 12] = [57, 62, 65, 58, 62, 65, 57, 60, 65, 55, 60, 64]
+static inv_syn_arp : [u64; 16] = [74, 77, 81, 86, 70, 74, 77, 82, 72, 77, 81, 84, 72, 76, 79, 84]
+static inv_syn_arp_steps : [u64; 16] = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 3, 2, 1, 2]
+static inv_syn_lead : [u64; 32] = [81, 0, 79, 0, 77, 0, 74, 0, 77, 0, 0, 74, 0, 70, 0, 1, 72, 0, 77, 0, 81, 0, 84, 0, 84, 0, 0, 79, 0, 76, 79, 1]
 
 proc inv_noise_next() -> f64 in any
     var x = inv_noise
@@ -60,7 +83,7 @@ end
 
 proc inv_fx_put(k: u64, i: u64, v: f64) in any
     at = inv_fx_at[k] + i * 2
-    if at + 2 > 240000 then return end
+    if at + 2 > INV_FX_BYTES then return end
     s = (inv_clampf(v, -1.0, 1.0) * 32000.0) as i64
     var u: u64 = 0
     if s < 0 then u <- (s + 65536) as u64 else u <- s as u64 end
@@ -70,7 +93,7 @@ end
 
 proc inv_fx_done(k: u64) in any
     inv_fx_end <- inv_fx_at[k] + inv_fx_len[k]
-    if inv_fx_end > 240000 then inv_fx_end <- 240000 end
+    if inv_fx_end > INV_FX_BYTES then inv_fx_end <- INV_FX_BYTES end
 end
 
 -- Builds every effect: sweeps, filtered noise and little bell figures.
@@ -205,6 +228,43 @@ proc inv_fx_make() in any
         inv_fx_put(INV_FX_ZAP, i, tri * e * 0.5)
     end
     inv_fx_done(INV_FX_ZAP)
+    -- The kick: a sine falling from 150 to 45 Hz with a click at its start.
+    n <- inv_fx_begin(INV_FX_KICK, 0.22)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 45.0 + 105.0 * (1.0 - t) * (1.0 - t) * (1.0 - t)
+        ph <- ph + INV_TAU * f / rate
+        e = (1.0 - t) * (1.0 - t)
+        var click = 0.0
+        if i < 40 then click <- inv_noise_next() * (1.0 - (i as f64) / 40.0) * 0.3 end
+        inv_fx_put(INV_FX_KICK, i, inv_sin(ph) * e * 0.95 + click)
+    end
+    inv_fx_done(INV_FX_KICK)
+    -- The snare: bright noise over a short tone at 190 Hz.
+    n <- inv_fx_begin(INV_FX_SNARE, 0.16)
+    ph <- 0.0
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        w = inv_noise_next()
+        y <- y + 0.35 * (w - y)
+        ph <- ph + INV_TAU * 190.0 / rate
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_SNARE, i, ((w - y) * 0.8 + inv_sin(ph) * 0.35 * (1.0 - t)) * e)
+    end
+    inv_fx_done(INV_FX_SNARE)
+    -- The hi-hat: a short tick of the highest noise.
+    n <- inv_fx_begin(INV_FX_HAT, 0.035)
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        w = inv_noise_next()
+        y <- y + 0.6 * (w - y)
+        e = (1.0 - t) * (1.0 - t)
+        inv_fx_put(INV_FX_HAT, i, (w - y) * e * 0.6)
+    end
+    inv_fx_done(INV_FX_HAT)
 end
 
 -- Opens the sound: the effects, the mixer for the speakers and the viewers, the synthesizer's instruments; false when nothing plays.
@@ -215,13 +275,37 @@ proc inv_sound_init(now: u64) -> bool in any
     inv_sound_on <- dest != 0
     inv_music <- true
     opl_reset(&inv_opl)
+    inv_track <- INV_TRACK_RETRO
+    inv_patches()
+    inv_mus_step <- 0
+    inv_mus_next <- now + 500
+    return inv_sound_on
+end
+
+-- The instruments of the current piece: soft pads, bass and bells for the retro one; slow pads, a punchy bass, a bright arpeggio and a lead with vibrato for the synth one.
+proc inv_patches() in any
+    if inv_track == INV_TRACK_SYNTH then
+        for c in 0 .. 3 do inv_patch(c, 0x22, 0x2A, 0x62, 0x14, 0x21, 0x0E, 0x53, 0x15, 0x06) end
+        inv_patch(3, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A)
+        inv_patch(4, 0x21, 0x1A, 0xF3, 0x47, 0x21, 0x0C, 0xF4, 0x48, 0x0C)
+        inv_patch(5, 0x21, 0x1A, 0xF3, 0x47, 0x21, 0x0C, 0xF4, 0x48, 0x0C)
+        inv_patch(6, 0x61, 0x1C, 0xD3, 0x25, 0x61, 0x08, 0xD4, 0x26, 0x08)
+        return
+    end
     for c in 0 .. 3 do inv_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x0C, 0x42, 0x15, 0x02) end
     inv_patch(3, 0x21, 0x1A, 0xA5, 0x26, 0x21, 0x06, 0xA4, 0x27, 0x08)
     inv_patch(4, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
     inv_patch(5, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
+end
+
+-- Switches to piece t (one for each graphics mode): the old notes let go, the instruments change and the new piece starts from its first step.
+proc inv_music_track(t: u64, now: u64) in any
+    if t == inv_track then return end
+    inv_mus_quiet()
+    inv_track <- t
+    inv_patches()
     inv_mus_step <- 0
-    inv_mus_next <- now + 500
-    return inv_sound_on
+    inv_mus_next <- now + 200
 end
 
 proc inv_sound_stop() in any
@@ -282,6 +366,47 @@ proc inv_mus_tick() in any
     inv_mus_step <- inv_mus_step + 1
 end
 
+-- Plays or lets go of note n on channel c, remembering it in held, so that the next note on c first lets the old one go.
+proc inv_play(c: u64, held: @u64, n: u64) in any
+    if held[0] != 0 then inv_note(c, held[0], false) end
+    if n != 0 then inv_note(c, n, true) end
+    held[0] <- n
+end
+
+-- One sixteenth of the synth piece. Over a cycle of 16 bars the first four have pads, bass, kick and hi-hats, the arpeggio and the snare join from the fifth, the lead from the ninth, and soft sixteenth hats in the last four.
+proc inv_syn_tick() in any
+    step = inv_mus_step % 16
+    bar = (inv_mus_step / 16) % 16
+    chord = bar % 4
+    if step == 0 then
+        for c in 0 .. 3 do inv_play(c, &inv_pad_notes[c], inv_syn_pad[chord * 3 + c]) end
+    end
+    if step % 2 == 0 then
+        var n = inv_syn_bass[chord]
+        if (step / 2) % 2 == 1 then n <- n + 12 end
+        inv_play(3, &inv_bass_note, n)
+    elif step % 4 == 3 then
+        inv_play(3, &inv_bass_note, 0)
+    end
+    if bar >= 4 then
+        c = 4 + inv_mus_step % 2
+        inv_play(c, &inv_arp_note[c - 4], inv_syn_arp[chord * 4 + inv_syn_arp_steps[step]])
+    end
+    if bar >= 8 and step % 2 == 0 then
+        lead = inv_syn_lead[chord * 8 + step / 2]
+        if lead == 1 then
+            inv_play(6, &inv_lead_note, 0)
+        elif lead != 0 then
+            inv_play(6, &inv_lead_note, lead)
+        end
+    end
+    if step % 4 == 0 then inv_fx_play(INV_FX_KICK, INV_RATE, 200, 128) end
+    if bar >= 4 and (step == 4 or step == 12) then inv_fx_play(INV_FX_SNARE, INV_RATE, 130, 140) end
+    if step % 4 == 2 then inv_fx_play(INV_FX_HAT, INV_RATE, 70, 150) end
+    if bar >= 12 and step % 2 == 1 then inv_fx_play(INV_FX_HAT, INV_RATE + 2000, 30, 110) end
+    inv_mus_step <- (inv_mus_step + 1) % INV_SYN_CYCLE
+end
+
 -- Lets every note of the piece go.
 proc inv_mus_quiet() in any
     for c in 0 .. 3 do
@@ -294,16 +419,25 @@ proc inv_mus_quiet() in any
         if inv_arp_note[k] != 0 then inv_note(4 + k, inv_arp_note[k], false) end
         inv_arp_note[k] <- 0
     end
+    if inv_lead_note != 0 then inv_note(6, inv_lead_note, false) end
+    inv_lead_note <- 0
 end
 
 -- Keeps the sound fed: the piece's eighths that are due, then the mixer's samples with the synthesizer added.
 proc inv_sound_pump(now: u64) in any
     if not inv_sound_on then return end
+    if inv_pump_last != 0 and now - inv_pump_last > inv_pump_gap then inv_pump_gap <- now - inv_pump_last end
+    inv_pump_last <- now
     if inv_music then
         if now >= inv_mus_next + 2000 then inv_mus_next <- now end
         while now >= inv_mus_next do
-            inv_mus_tick()
-            inv_mus_next <- inv_mus_next + INV_STEP_MS
+            if inv_track == INV_TRACK_SYNTH then
+                inv_syn_tick()
+                inv_mus_next <- inv_mus_next + INV_SYN_STEP_MS
+            else
+                inv_mus_tick()
+                inv_mus_next <- inv_mus_next + INV_STEP_MS
+            end
         end
     else
         inv_mus_next <- now

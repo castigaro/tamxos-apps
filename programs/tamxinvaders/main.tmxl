@@ -10,6 +10,8 @@ const INV_START_W: u64 = 1024
 const INV_START_H: u64 = 640
 const INV_MIN_W: u64 = 480
 const INV_MIN_H: u64 = 320
+-- The pixels of one stripe of the flush: about 7 ms of copying at the speed measured on tamxos-next.
+const INV_FLUSH_PIXELS: u64 = 262144
 const INV_TICK_MS: f64 = 1000.0 / 60.0
 -- Radians the ship turns per count of the mouse, and per second on the arrow keys.
 const INV_MOUSE_TURN: f64 = 0.0022
@@ -158,6 +160,8 @@ proc inv_choose(k: u64) in any
         if inv_state == INV_ST_TITLE then inv_start_game() else inv_resume() end
     elif k == 1 then
         inv_mode <- (inv_mode + 1) % INV_MODES
+        inv_music_track(inv_mode, sys_uptime_ms())
+        if inv_mode == INV_MODE_LOWPOLY then sys_print("tamxinvaders: graphics low-poly\n") else sys_print("tamxinvaders: graphics retro\n") end
     elif k == 2 then
         inv_music_set(not inv_music)
     elif k == 3 then
@@ -253,6 +257,20 @@ proc inv_on_key(code: u64, down: bool) in any
                 end
             end
         end
+    end
+end
+
+-- Sends the frame in stripes of about INV_FLUSH_PIXELS and feeds the sound between them, since one long flush of a big window outlasts the mixer's lead.
+proc inv_flush_fed() in any
+    var rows = INV_FLUSH_PIXELS / inv_w
+    if rows < 16 then rows <- 16 end
+    var y: u64 = 0
+    while y < inv_h do
+        var n = rows
+        if y + n > inv_h then n <- inv_h - y end
+        sys_flush(0, y, inv_w, n)
+        inv_sound_pump(sys_uptime_ms())
+        y <- y + n
     end
 end
 
@@ -355,7 +373,10 @@ proc inv_menu_label(k: u64) -> str in any
         if inv_state == INV_ST_TITLE then return "START" end
         return "RESUME"
     end
-    if k == 1 then return "GRAPHICS: RETRO" end
+    if k == 1 then
+        if inv_mode == INV_MODE_LOWPOLY then return "GRAPHICS: LOW-POLY" end
+        return "GRAPHICS: RETRO"
+    end
     if k == 2 then
         if inv_music then return "MUSIC: ON" end
         return "MUSIC: OFF"
@@ -533,7 +554,8 @@ proc kmain(u: u64) -> u64 in boot
         inv_sound_pump(now)
         inv_draw()
         t2 = sys_uptime_ms()
-        sys_flush(0, 0, inv_w, inv_h)
+        inv_sound_pump(t2)
+        inv_flush_fed()
         t3 = sys_uptime_ms()
         inv_ms_tick <- inv_ms_tick + (t1 - now)
         inv_ms_draw <- inv_ms_draw + (t2 - t1)
@@ -547,7 +569,9 @@ proc kmain(u: u64) -> u64 in boot
             inv_log_num(" flush ", inv_ms_flush / f)
             inv_log_num(" size ", inv_w)
             inv_log_num("x", inv_h)
+            inv_log_num(" sound gap ", inv_pump_gap)
             sys_print("\n")
+            inv_pump_gap <- 0
             inv_fps_frames <- 0
             inv_fps_since <- now
             inv_ms_tick <- 0

@@ -1,7 +1,8 @@
--- Host test of TamX Invaders' world (game.tmxl) and drawing (render.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing.
+-- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece.
 
 use "game.tmxl"
 use "render.tmxl"
+use "sound.tmxl"
 
 proc kmain(u: u64) -> u64 in boot
     return t_inv()
@@ -180,5 +181,127 @@ proc t_inv() -> u64 in any
         if t_inv_px[i] != 0 then lit <- lit + 1 end
     end
     if lit < 300 then return 10 end
+    return t_lowpoly()
+end
+
+-- Whether a mesh of nf faces is closed: every edge belongs to exactly two faces.
+proc t_closed(f: @u64, nf: u64, nv: u64) -> bool in any
+    var edges: u64 = 0
+    for a in 0 .. nv do
+        for b in a + 1 .. nv do
+            var n: u64 = 0
+            for k in 0 .. nf do
+                var has_a = false
+                var has_b = false
+                for c in 0 .. 3 do
+                    if f[k * 3 + c] == a then has_a <- true end
+                    if f[k * 3 + c] == b then has_b <- true end
+                end
+                if has_a and has_b then n <- n + 1 end
+            end
+            if n != 0 and n != 2 then return false end
+            if n == 2 then edges <- edges + 1 end
+        end
+    end
+    return edges * 2 == nf * 3
+end
+
+-- The sky's colour in row y of a frame h high.
+proc t_sky(y: u64, h: u64) -> u32 in any
+    return inv_mix_c(INV_SKY_TOP, INV_SKY_BOT, (y * 256 / h) as u32)
+end
+
+-- 11 closed meshes, 12 the near plane, 13 the order far to near, 14 filling a triangle, 15 a low-poly frame, 16 the synth piece and its drums.
+proc t_lowpoly() -> u64 in any
+    if not t_closed(&inv_alien_f[0], 24, INV_ALIEN_VERTS) or not t_closed(&inv_cube_f[0], 12, 8) then return 11 end
+    if not t_closed(&inv_rock_f[0], INV_ROCK_FACES, INV_ROCK_VERTS) then return 11 end
+    inv_frame(&t_inv_px[0], 160, 120)
+    inv_tri_n <- 0
+    inv_tri_add(0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0xFFFFFF)
+    if inv_tri_n != 0 then return 12 end
+    inv_tri_add(-5.0, -5.0, 1.0, 5.0, -5.0, 20.0, 0.0, 5.0, 20.0, 0xFFFFFF)
+    if inv_tri_n != 2 then return 12 end
+    inv_tri_add(-5.0, -5.0, 1.0, 5.0, -5.0, 1.0, 0.0, 5.0, 20.0, 0xFFFFFF)
+    if inv_tri_n != 3 then return 12 end
+    inv_tri_add(-5.0, -5.0, 20.0, 5.0, -5.0, 20.0, 0.0, 5.0, 20.0, 0xFFFFFF)
+    if inv_tri_n != 4 then return 12 end
+    for t in 0 .. inv_tri_n * 6 do
+        v = inv_tri_xy[t]
+        if not (v > -100000.0 and v < 100000.0) then return 12 end
+    end
+    inv_tri_n <- 0
+    inv_tri_add(-5.0, -5.0, 100.0, 5.0, -5.0, 100.0, 0.0, 5.0, 100.0, 1)
+    inv_tri_add(-5.0, -5.0, 900.0, 5.0, -5.0, 900.0, 0.0, 5.0, 900.0, 2)
+    inv_tri_add(-5.0, -5.0, 400.0, 5.0, -5.0, 400.0, 0.0, 5.0, 400.0, 3)
+    inv_tri_sort()
+    if inv_tri_n != 3 or inv_tri_order[0] != 1 or inv_tri_order[1] != 2 or inv_tri_order[2] != 0 then return 13 end
+    inv_tri_n <- 1
+    inv_tri_xy[0] <- 10.0
+    inv_tri_xy[1] <- 10.0
+    inv_tri_xy[2] <- 60.0
+    inv_tri_xy[3] <- 10.0
+    inv_tri_xy[4] <- 10.0
+    inv_tri_xy[5] <- 60.0
+    inv_tri_c[0] <- 0xABCDEF
+    inv_tri_order[0] <- 0
+    j = &inv_job
+    j.px <- &t_inv_px[0]
+    j.w <- 160
+    j.h <- 120
+    j.xy <- &inv_tri_xy[0]
+    j.color <- &inv_tri_c[0]
+    j.order <- &inv_tri_order[0]
+    j.n <- 1
+    j.stars <- &inv_lp_star[0]
+    j.star_c <- &inv_lp_star_c[0]
+    j.star_a <- &inv_lp_star_a[0]
+    j.nstars <- 0
+    j.rows <- INV_STRIP_ROWS
+    j.top <- INV_SKY_TOP
+    j.bot <- INV_SKY_BOT
+    inv_raster(j, 0, 60)
+    inv_raster(j, 60, 120)
+    if t_inv_px[20 * 160 + 20] != 0xABCDEF or t_inv_px[10 * 160 + 10] != 0xABCDEF then return 14 end
+    if t_inv_px[55 * 160 + 55] != t_sky(55, 120) or t_inv_px[100 * 160 + 100] != t_sky(100, 120) then return 14 end
+    if t_inv_px[10 * 160 + 60] != t_sky(10, 120) then return 14 end
+    s = &inv_ship
+    rk = &inv_rocks[0]
+    rk.live <- true
+    rk.size <- 3
+    rk.shape <- 0
+    rk.x <- s.x + s.fx * 120.0
+    rk.y <- s.y + s.fy * 120.0
+    rk.z <- s.z + s.fz * 120.0
+    rk.ax <- 0.0
+    rk.ay <- 1.0
+    rk.az <- 0.0
+    rk.ang <- 0.3
+    inv_mode <- INV_MODE_LOWPOLY
+    inv_frame(&t_inv_px[0], 160, 120)
+    inv_draw_world()
+    var faces: u64 = 0
+    for y in 0 .. 120 do
+        for x in 0 .. 160 do
+            if t_inv_px[y * 160 + x] != t_sky(y, 120) then faces <- faces + 1 end
+        end
+    end
+    if inv_tri_n == 0 or faces < 300 then return 15 end
+    inv_mode <- INV_MODE_RETRO
+    inv_fx_make()
+    if inv_fx_end > INV_FX_BYTES or inv_fx_len[INV_FX_HAT] == 0 or inv_fx_end != inv_fx_at[INV_FX_HAT] + inv_fx_len[INV_FX_HAT] then return 16 end
+    opl_reset(&inv_opl)
+    inv_track <- INV_TRACK_RETRO
+    inv_music_track(INV_TRACK_SYNTH, 0)
+    if inv_track != INV_TRACK_SYNTH or inv_mus_step != 0 then return 16 end
+    for s in 0 .. 16 do inv_syn_tick() end
+    if inv_pad_notes[0] != 57 or inv_pad_notes[1] != 62 or inv_pad_notes[2] != 65 then return 16 end
+    if inv_arp_note[0] != 0 or inv_arp_note[1] != 0 or inv_lead_note != 0 then return 16 end
+    for s in 16 .. 64 do inv_syn_tick() end
+    inv_syn_tick()
+    if inv_arp_note[0] == 0 or inv_lead_note != 0 then return 16 end
+    for s in 65 .. 129 do inv_syn_tick() end
+    if inv_lead_note == 0 then return 16 end
+    inv_music_track(INV_TRACK_RETRO, 0)
+    if inv_lead_note != 0 or inv_pad_notes[0] != 0 or inv_bass_note != 0 or inv_arp_note[0] != 0 then return 16 end
     return 0
 end
