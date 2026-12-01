@@ -61,6 +61,8 @@ static inv_buttons : u64
 static inv_mdx : i64
 static inv_mdy : i64
 static inv_mouse_taken : bool
+-- Full screen was chosen once in this start of the game, by F11 or by the first finger.
+static inv_full_chosen : bool
 static inv_over_time : f64
 static inv_rank : u64
 static inv_name : [u8; 3]
@@ -226,8 +228,16 @@ proc inv_entry_done() in any
     inv_hs_save()
 end
 
--- A finger of the web desktop (TamXOs 1.4.0): during a run the stick and the buttons, the pause button pauses; in the menus a tap chooses, after a run a tap goes on, and the initials take a tap as Enter.
+-- A finger of the web desktop (TamXOs 1.4.0): the first press of a start only puts the game on the whole screen, unless F11 chose, since the places under it move; then during a run the stick and the buttons, the pause button pauses; in the menus a tap chooses, after a run a tap goes on, and the initials take a tap as Enter.
 proc inv_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
+    if phase == TOUCH_DOWN and not inv_full_chosen then
+        inv_full_chosen <- true
+        if sys_fullscreen(true) then
+            inv_touch_on <- true
+            sys_print("tamxinvaders: full screen on\n")
+            return
+        end
+    end
     st = inv_state
     if st == INV_ST_PLAY then
         role = inv_touch_take(n, phase, x, y, inv_w, inv_h)
@@ -263,6 +273,7 @@ proc inv_on_key(code: u64, down: bool) in any
     inv_keys[code & 511] <- down
     if not down then return end
     if code == INV_K_F11 then
+        inv_full_chosen <- true
         if sys_fullscreen_toggle() then sys_print("tamxinvaders: full screen on\n") else sys_print("tamxinvaders: full screen off\n") end
         inv_sound_pump(sys_uptime_ms())
         return

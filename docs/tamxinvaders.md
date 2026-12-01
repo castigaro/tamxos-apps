@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.2.0. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.3.0. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -52,8 +52,10 @@ good pilot can fly for a long time.
 | Esc | pause with the menu; the mouse is free again |
 | F11 | full screen on and off; Alt+Tab or another window ends it too |
 
-On a phone, in the web desktop, the fingers play (TamXOs 1.4.0): once
-a finger touched, rings show the controls. The left half is a thumb
+On a phone, in the web desktop, the fingers play (TamXOs 1.4.0). The
+first tap puts the game on the whole screen and does nothing else;
+F11 on the page's bar (behind `Fn`, TamXOs 1.4.2) switches it back.
+Once a finger touched, rings show the controls. The left half is a thumb
 stick that starts where the thumb goes down and turns the ship the
 way it is pushed; at the bottom right are FIRE, GO (thrust) and BLAST,
 held as long as a finger rests on them, and II at the top right
@@ -233,7 +235,10 @@ the screen, and the longest gap in feeding the sound.
   like the arrow keys at full push, with a dead zone of 8 %
   (`inv_stick_axis`), and the buttons' size is a ninth of the shorter
   side, at least 26 pixels (`inv_tb_r`).
-- F11 asks TamXOs for full screen (`sys_fullscreen_toggle`, 1.3.0):
+- F11 asks TamXOs for full screen (`sys_fullscreen_toggle`, 1.3.0),
+  and so does the first finger of a start (`sys_fullscreen`, game
+  1.3.0) unless F11 chose before (`inv_full_chosen`); that press does
+  nothing else, since the places under it move with the new size:
   the window covers the whole screen without frame and status bar at the
   size the desktop sends. The game reserves pixels for the whole screen
   (`sys_screen_size`) besides the room of a maximized window, so the
