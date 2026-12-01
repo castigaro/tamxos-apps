@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.2.0. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.3.0. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -55,9 +55,11 @@ kann.
 | Esc | Pause mit dem Menü; die Maus ist wieder frei |
 | F11 | Vollbild an und aus; auch Alt+Tab oder ein anderes Fenster beendet es |
 
-Auf einem Handy spielen im Web-Desktop die Finger (TamXOs 1.4.0):
-Sobald ein Finger den Bildschirm berührt hat, zeigen Ringe die
-Steuerung. Die linke Hälfte ist ein Daumen-Joystick, der dort beginnt,
+Auf einem Handy spielen im Web-Desktop die Finger (TamXOs 1.4.0). Das
+erste Tippen legt das Spiel über den ganzen Bildschirm und tut sonst
+nichts; F11 in der Leiste der Seite (hinter `Fn`, TamXOs 1.4.2)
+schaltet zurück. Sobald ein Finger den Bildschirm berührt hat, zeigen
+Ringe die Steuerung. Die linke Hälfte ist ein Daumen-Joystick, der dort beginnt,
 wo der Daumen aufsetzt, und das Schiff in die Richtung dreht, in die er
 geschoben wird; unten rechts liegen FIRE, GO (Schub) und BLAST, gehalten,
 solange ein Finger darauf liegt, und II oben rechts pausiert. In den
@@ -253,7 +255,11 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Joystick dreht bei vollem Schub wie die Pfeiltasten, mit 8 % totem
   Bereich (`inv_stick_axis`), und die Knöpfe sind ein Neuntel der
   kürzeren Seite groß, mindestens 26 Pixel (`inv_tb_r`).
-- F11 bittet TamXOs um das Vollbild (`sys_fullscreen_toggle`, 1.3.0):
+- F11 bittet TamXOs um das Vollbild (`sys_fullscreen_toggle`, 1.3.0),
+  ebenso der erste Finger eines Starts (`sys_fullscreen`, Spiel 1.3.0),
+  wenn F11 nicht schon gewählt hat (`inv_full_chosen`); dieser Druck
+  tut sonst nichts, da sich die Stellen unter ihm mit der neuen Größe
+  verschieben:
   Das Fenster bedeckt ohne Rahmen und Statusleiste den ganzen Bildschirm
   in der Größe, die der Desktop schickt. Das Spiel reserviert Pixel für
   den ganzen Bildschirm (`sys_screen_size`) neben dem Platz eines
