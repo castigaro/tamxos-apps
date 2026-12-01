@@ -35,6 +35,9 @@ static inv_opl : Opl
 static inv_sound_on : bool
 static inv_music : bool
 static inv_track : u64
+-- Where the session was shown when the sound last looked, and when.
+static inv_place : u64
+static inv_place_at : u64
 -- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
 static inv_pump_last : u64
 static inv_pump_gap : u64
@@ -271,8 +274,9 @@ end
 proc inv_sound_init(now: u64) -> bool in any
     inv_fx_make()
     am_init(&inv_mix, 12)
-    dest = am_start(&inv_mix, SYS_AUDIO_SPEAKERS | SYS_AUDIO_VIEWERS)
-    inv_sound_on <- dest != 0
+    inv_place <- sys_place()
+    inv_place_at <- now
+    inv_sound_on <- inv_sound_to(inv_place) != 0
     inv_music <- true
     opl_reset(&inv_opl)
     inv_track <- INV_TRACK_RETRO
@@ -306,6 +310,25 @@ proc inv_music_track(t: u64, now: u64) in any
     inv_patches()
     inv_mus_step <- 0
     inv_mus_next <- now + 200
+end
+
+-- Starts the mixer where the session is shown: the viewers' browser or viewer when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
+proc inv_sound_to(place: u64) -> u64 in any
+    if place & SYS_PLACE_VIEWERS != 0 then return am_start(&inv_mix, SYS_AUDIO_VIEWERS) end
+    dest = am_start(&inv_mix, SYS_AUDIO_SPEAKERS)
+    if dest != 0 then return dest end
+    return am_start(&inv_mix, SYS_AUDIO_VIEWERS)
+end
+
+-- Once a second asks where the session is shown and moves the sound there when it changed, as when a phone's viewer takes the desktop.
+proc inv_sound_follow(now: u64) in any
+    if now - inv_place_at < 1000 then return end
+    inv_place_at <- now
+    p = sys_place()
+    if p == inv_place then return end
+    inv_place <- p
+    am_stop(&inv_mix)
+    inv_sound_on <- inv_sound_to(p) != 0
 end
 
 proc inv_sound_stop() in any
@@ -425,6 +448,7 @@ end
 
 -- Keeps the sound fed: the piece's eighths that are due, then the mixer's samples with the synthesizer added.
 proc inv_sound_pump(now: u64) in any
+    inv_sound_follow(now)
     if not inv_sound_on then return end
     if inv_pump_last != 0 and now - inv_pump_last > inv_pump_gap then inv_pump_gap <- now - inv_pump_last end
     inv_pump_last <- now

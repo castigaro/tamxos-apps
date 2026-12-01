@@ -34,6 +34,7 @@ const INV_K_A: u64 = 0x1E
 const INV_K_S: u64 = 0x1F
 const INV_K_D: u64 = 0x20
 const INV_K_F: u64 = 0x21
+const INV_K_F11: u64 = 0x57
 const INV_K_SPACE: u64 = 0x39
 const INV_K_UP: u64 = 0x148
 const INV_K_LEFT: u64 = 0x14B
@@ -227,6 +228,10 @@ end
 proc inv_on_key(code: u64, down: bool) in any
     inv_keys[code & 511] <- down
     if not down then return end
+    if code == INV_K_F11 then
+        if sys_fullscreen_toggle() then sys_print("tamxinvaders: full screen on\n") else sys_print("tamxinvaders: full screen off\n") end
+        return
+    end
     st = inv_state
     if st == INV_ST_PLAY then
         if code == INV_K_ESC then inv_pause() end
@@ -500,6 +505,9 @@ proc kmain(u: u64) -> u64 in boot
     area = ui_win_area(INV_START_W, INV_START_H)
     var max_w = area >> 32
     var max_h = area & 0xFFFFFFFF
+    screen = sys_screen_size()
+    if (screen >> 32) > max_w then max_w <- screen >> 32 end
+    if (screen & 0xFFFFFFFF) > max_h then max_h <- screen & 0xFFFFFFFF end
     if max_w > 4096 then max_w <- 4096 end
     if max_h > 4096 then max_h <- 4096 end
     px = ui_take_pixels(&inv_grant, max_w, max_h)
