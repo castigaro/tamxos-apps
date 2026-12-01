@@ -256,9 +256,22 @@ proc inv_on_key(code: u64, down: bool) in any
     end
 end
 
+-- The smallest window, width << 32 | height: INV_MIN_W x INV_MIN_H, or the desktop's room where that is smaller, as on a phone.
+proc inv_min_size() -> u64 in any
+    var w = INV_MIN_W
+    var h = INV_MIN_H
+    room = sys_win_room()
+    if room != 0 then
+        if (room >> 32) < w then w <- room >> 32 end
+        if (room & 0xFFFFFFFF) < h then h <- room & 0xFFFFFFFF end
+    end
+    return w << 32 | h
+end
+
 -- Takes a new size from the desktop: the frame is cleared and drawn at it before the window takes it.
 proc inv_resize(w: u64, h: u64) in any
-    if w < INV_MIN_W or h < INV_MIN_H or w > inv_max_w or h > inv_max_h then return end
+    least = inv_min_size()
+    if w < (least >> 32) or h < (least & 0xFFFFFFFF) or w > inv_max_w or h > inv_max_h then return end
     inv_w <- w
     inv_h <- h
     for i in 0 .. w * h do inv_px[i] <- 0 end
@@ -473,7 +486,8 @@ proc kmain(u: u64) -> u64 in boot
     inv_px <- px
     inv_max_w <- max_w
     inv_max_h <- max_h
-    fit = ui_win_fit(INV_START_W, INV_START_H, INV_MIN_W, INV_MIN_H)
+    least = inv_min_size()
+    fit = ui_win_fit(INV_START_W, INV_START_H, least >> 32, least & 0xFFFFFFFF)
     inv_w <- fit >> 32
     inv_h <- fit & 0xFFFFFFFF
     inv_req.pixels <- px

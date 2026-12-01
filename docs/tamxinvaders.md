@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.1.0 and later, version 1.0.0. It shows
+A game in space for TamXOs 1.1.0 and later, version 1.0.1. It shows
 what the system can do: floating point, raw keys and mouse, the FM
 synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -174,7 +174,10 @@ spends in the world, the drawing and the flush to the screen.
   while it is free.
 - The window opens at 1024 × 640 or what the screen allows and can be
   resized and maximized up to the screen (`ui_win_area`,
-  `sys_resizable`); a resize clears the frame.
+  `sys_resizable`); a resize clears the frame. It is at least 480 × 320,
+  or the desktop's room where that is smaller, as in phone mode
+  (`inv_min_size`); version 1.0.0 asked for 480 × 320 there and, refused,
+  ran without a window.
 - Without a window, as under `tamxlc run`, a fixed minute from seed 1
   runs and logs its score (`inv_headless`).
 - The log: `ready`, `start`, `wave`, `pause`, `over`, `highscores saved`,
