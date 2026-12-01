@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.3.0. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.3.1. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -66,6 +66,10 @@ solange ein Finger darauf liegt, und II oben rechts pausiert. In den
 Menüs wählt ein Tippen einen Eintrag, nach einem Lauf geht ein Tippen
 weiter, und ein neuer bester Lauf nimmt ein Tippen als Enter (YOU ohne
 Buchstaben).
+Während Finger spielen, steht die Welle oben links unter den Kanonen
+und der Schrottbalken über der Energie, abseits der Knöpfe. Auf einem
+niedrigen Fenster stehen die besten Läufe neben dem Menü, und die
+Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
 
 - **Energie** geht von 100 bis 0. Ein Brocken nimmt umso mehr, je
   größer er ist (6, 12, 18), der Schuss eines Aliens 8, ein Zusammenstoß
@@ -114,6 +118,7 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
 | `lowpoly.tmxl` | das Low-Poly-Zeichnen: Flächen beleuchtet und im Nebel, von fern nach nah sortiert, in Streifen auf allen Kernen gefüllt |
 | `sound.tmxl` | im Code erzeugte Effekte und Trommeln, ihre Platzierung, die beiden FM-Stücke |
 | `touch.tmxl` | die Finger: die Orte von Joystick und Knöpfen, die Rollen der Finger, ihre Eingabe für einen Lauf, die Ringe über dem Bild |
+| `layout.tmxl` | kleine Fenster: Menü, beste Läufe und Hilfe des Titelbildschirms und die Orte von Welle und Schrottbalken, während Finger spielen (Spiel 1.3.1) |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Zustände und Menüs, der 60-Hz-Takt, die Datei der besten Läufe |
 | `game_test.tmxl` | der Host-Test der Welt, beider Grafiken und des Synthesizer-Stücks |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
@@ -295,7 +300,10 @@ statt 19, das Vollbild mit 1280 × 800 in 9 ms.
   Ebene, die Folge von fern nach nah, ein gefülltes Dreieck und ein
   Low-Poly-Bild; die ersten Takte des Synthesizer-Stücks, seine
   Trommeln und das Zurückschalten; Knöpfe und Rollen der Finger, der
-  Schub des Joysticks und die Eingabe eines Laufs aus gehaltenen Fingern.
+  Schub des Joysticks und die Eingabe eines Laufs aus gehaltenen Fingern;
+  der Titelbildschirm auf Fenstern von Handys und PCs mit 0 bis 10
+  besten Läufen, auf denen sich nichts überlappt, und Welle und
+  Schrottbalken abseits der Knöpfe, während Finger spielen.
 - `scripts/live-test.ps1`: installiert mit der Verknüpfung von tam und
   ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, auf
   Low-Poly geschaltet, ein Lauf mit Feuern, Drehen und Schub, die Pause,

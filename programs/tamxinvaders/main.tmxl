@@ -6,6 +6,7 @@ use "game.tmxl"
 use "render.tmxl"
 use "sound.tmxl"
 use "touch.tmxl"
+use "layout.tmxl"
 
 const INV_START_W: u64 = 1024
 const INV_START_H: u64 = 640
@@ -41,7 +42,6 @@ const INV_K_UP: u64 = 0x148
 const INV_K_LEFT: u64 = 0x14B
 const INV_K_RIGHT: u64 = 0x14D
 const INV_K_DOWN: u64 = 0x150
-const INV_MENU_ITEMS: u64 = 4
 
 const INV_SCORES: str = "tamxinvaders.scores"
 
@@ -174,21 +174,27 @@ proc inv_choose(k: u64) in any
     end
 end
 
--- The menu's first row and the height of a row.
+-- The menu's first row and the height of a row; the title screen's moves up on a short window (layout.tmxl).
 proc inv_menu_top() -> u64 in any
-    if inv_state == INV_ST_TITLE then return inv_h * 38 / 100 end
+    if inv_state == INV_ST_TITLE then return inv_title_menu_top(inv_w, inv_h, inv_ui, inv_hs_n, inv_touch_on) end
     return inv_h * 45 / 100
+end
+
+-- The width the menu takes from the left: less than the window on the title screen when the best runs stand beside it.
+proc inv_menu_w() -> u64 in any
+    if inv_state == INV_ST_TITLE then return inv_title_menu_w(inv_w, inv_h, inv_ui, inv_hs_n, inv_touch_on) end
+    return inv_w
 end
 
 proc inv_menu_row() -> u64 in any
     return 12 * (inv_ui + 1)
 end
 
--- The menu entry at y, INV_NONE for none.
-proc inv_menu_at(y: u64) -> u64 in any
+-- The menu entry at (x, y), INV_NONE for none.
+proc inv_menu_at(x: u64, y: u64) -> u64 in any
     top = inv_menu_top()
     row = inv_menu_row()
-    if y < top then return INV_NONE end
+    if y < top or x >= inv_menu_w() then return INV_NONE end
     k = (y - top) / row
     if k >= INV_MENU_ITEMS then return INV_NONE end
     return k
@@ -250,7 +256,9 @@ proc inv_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
     inv_touch_on <- true
     if phase != TOUCH_DOWN or y < 0 then return end
     if st == INV_ST_TITLE or st == INV_ST_PAUSE then
-        at = inv_menu_at(y as u64)
+        var ax: u64 = 0
+        if x > 0 then ax <- x as u64 end
+        at = inv_menu_at(ax, y as u64)
         if at != INV_NONE then
             inv_sel <- at
             inv_choose(at)
@@ -372,12 +380,12 @@ proc inv_event() -> bool in any
         inv_buttons <- e.c
     elif k == EV_MOVE then
         if inv_state == INV_ST_TITLE or inv_state == INV_ST_PAUSE then
-            at = inv_menu_at(e.b)
+            at = inv_menu_at(e.a, e.b)
             if at != INV_NONE then inv_sel <- at end
         end
     elif k == EV_DOWN then
         if inv_state == INV_ST_TITLE or inv_state == INV_ST_PAUSE then
-            at = inv_menu_at(e.b)
+            at = inv_menu_at(e.a, e.b)
             if at != INV_NONE then
                 inv_sel <- at
                 inv_choose(at)
@@ -445,37 +453,54 @@ end
 proc inv_draw_menu() in any
     top = inv_menu_top()
     row = inv_menu_row()
+    mw = inv_menu_w()
     sc = inv_ui + 1
     for k in 0 .. INV_MENU_ITEMS do
         label = inv_menu_label(k)
         y = top + k * row
+        lw = label.len * 8 * sc
+        var lx: u64 = 0
+        if mw > lw then lx <- (mw - lw) / 2 end
         if k == inv_sel then
             w = (label.len + 4) * 8 * sc
             var x: u64 = 0
-            if inv_w > w then x <- (inv_w - w) / 2 end
+            if mw > w then x <- (mw - w) / 2 end
             inv_str(x, y, ">", sc, 0xFFE27A)
             inv_str(x + (label.len + 3) * 8 * sc, y, "<", sc, 0xFFE27A)
-            inv_str_mid(y, label, sc, 0xFFFFFF)
+            inv_str(lx, y, label, sc, 0xFFFFFF)
         else
-            inv_str_mid(y, label, sc, 0x6A8CC8)
+            inv_str(lx, y, label, sc, 0x6A8CC8)
         end
     end
 end
 
--- The best runs, two columns of five below the menu.
-proc inv_draw_scores(y: u64) in any
+-- The best runs: two columns of five below the menu, or one column beside it on a short window (layout.tmxl), as many lines as fit above the help.
+proc inv_draw_scores() in any
     u = inv_ui
-    inv_str_mid(y, "BEST RUNS", u, 0xFFA43A)
+    colw = INV_RUN_LETTERS * 8 * u
+    beside = inv_runs_beside(inv_w, inv_h, u, inv_hs_n, inv_touch_on)
+    var y = inv_menu_top() + INV_MENU_ITEMS * inv_menu_row() + 10 * u
+    var x0: u64 = 0
+    var per: u64 = 5
+    if beside then
+        x0 <- inv_menu_w()
+        y <- inv_menu_top()
+        per <- 10
+    elif inv_w > 2 * colw + 16 * u then
+        x0 <- (inv_w - 2 * colw - 16 * u) / 2
+    end
+    fit = inv_runs_fit(y, per, inv_w, inv_h, u, inv_touch_on)
+    if fit == 0 then return end
+    hx = x0 + (colw - 9 * 8 * u) / 2
+    if beside then inv_str(hx, y, "BEST RUNS", u, 0xFFA43A) else inv_str_mid(y, "BEST RUNS", u, 0xFFA43A) end
     if inv_hs_n == 0 then
-        inv_str_mid(y + 14 * u, "NONE YET", u, 0x6A8CC8)
+        if beside then inv_str(hx, y + 14 * u, "NONE YET", u, 0x6A8CC8) else inv_str_mid(y + 14 * u, "NONE YET", u, 0x6A8CC8) end
         return
     end
-    colw = 15 * 8 * u
-    var x0: u64 = 0
-    if inv_w > 2 * colw + 16 * u then x0 <- (inv_w - 2 * colw - 16 * u) / 2 end
     for i in 0 .. inv_hs_n do
-        col = i / 5
-        line = i % 5
+        col = i / per
+        line = i % per
+        if line >= fit then continue end
         x = x0 + col * (colw + 16 * u)
         yy = y + 14 * u + line * 11 * u
         var color: u32 = 0xC8D8FF
@@ -495,17 +520,18 @@ proc inv_draw() in any
     u = inv_ui
     h = inv_h
     if st == INV_ST_TITLE then
-        var ts = (inv_w * 9 / 10) / (13 * 8)
-        if ts > 7 then ts <- 7 end
-        if ts < 2 then ts <- 2 end
+        ts = inv_title_scale(inv_w)
         inv_str_mid(h / 10, "TAMX INVADERS", ts, 0x70D8FF)
         inv_str_mid(h / 10 + 9 * ts, "A GAME FOR TAMXOS", u, 0xFF5AD2)
         inv_draw_menu()
-        inv_draw_scores(inv_menu_top() + INV_MENU_ITEMS * inv_menu_row() + 10 * u)
+        inv_draw_scores()
         if inv_touch_on then
-            inv_str_mid(h - 14 * u, "TAP TO CHOOSE  LEFT THUMB AIMS  RIGHT FIRE GO BLAST", 1, 0x6A8CC8)
+            inv_str_mid(h - 14 * u, INV_HELP_TOUCH, 1, 0x6A8CC8)
+        elif inv_help_two(inv_w, false) then
+            inv_str_mid(h - 26 * u, INV_HELP_KEYS_1, 1, 0x6A8CC8)
+            inv_str_mid(h - 14 * u, INV_HELP_KEYS_2, 1, 0x6A8CC8)
         else
-            inv_str_mid(h - 14 * u, "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE", 1, 0x6A8CC8)
+            inv_str_mid(h - 14 * u, INV_HELP_KEYS, 1, 0x6A8CC8)
         end
     elif st == INV_ST_PLAY then
         inv_draw_hud()
