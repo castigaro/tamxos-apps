@@ -1,0 +1,168 @@
+-- TamXInvaders on a phone: the web desktop's fingers (TamXOs 1.4.0) as a thumb stick on the left half, fire, thrust and blaster buttons at the bottom right and a pause button at the top right, drawn over the picture once a finger touched; the places are pure functions of the window's size, so game_test.tmxl can try them.
+
+const INV_FINGERS: u64 = 10
+const INV_TR_NONE: u64 = 0
+const INV_TR_STICK: u64 = 1
+const INV_TR_FIRE: u64 = 2
+const INV_TR_THRUST: u64 = 3
+const INV_TR_BLAST: u64 = 4
+const INV_TR_PAUSE: u64 = 5
+const INV_TR_TAP: u64 = 6
+
+-- A finger touched, so the controls show; each finger's place, its role and where the stick began.
+static inv_touch_on : bool
+static inv_tf_down : [bool; 10]
+static inv_tf_x : [i64; 10]
+static inv_tf_y : [i64; 10]
+static inv_tf_role : [u64; 10]
+static inv_tf_x0 : [i64; 10]
+static inv_tf_y0 : [i64; 10]
+
+-- The radius of a button in a window of w x h: a ninth of the shorter side, at least 26 pixels.
+proc inv_tb_r(w: u64, h: u64) -> f64 in any
+    var s = w
+    if h < s then s <- h end
+    var r = (s as f64) / 9.0
+    if r < 26.0 then r <- 26.0 end
+    return r
+end
+
+-- The middle of button k (fire, thrust, blaster, pause) in a window of w x h, x and y.
+proc inv_tb_x(k: u64, w: u64, h: u64) -> f64 in any
+    r = inv_tb_r(w, h)
+    fw = w as f64
+    if k == INV_TR_THRUST then return fw - 3.9 * r end
+    if k == INV_TR_PAUSE then return fw - 0.9 * r end
+    return fw - 1.5 * r
+end
+
+proc inv_tb_y(k: u64, w: u64, h: u64) -> f64 in any
+    r = inv_tb_r(w, h)
+    fh = h as f64
+    if k == INV_TR_BLAST then return fh - 4.0 * r end
+    if k == INV_TR_PAUSE then return 0.9 * r end
+    return fh - 1.6 * r
+end
+
+-- The radius of button k: the pause button is smaller.
+proc inv_tb_size(k: u64, w: u64, h: u64) -> f64 in any
+    if k == INV_TR_PAUSE then return inv_tb_r(w, h) * 0.6 end
+    return inv_tb_r(w, h)
+end
+
+-- Whether (x, y) lies on button k, with a little room around it for a thumb.
+proc inv_tb_hit(k: u64, x: i64, y: i64, w: u64, h: u64) -> bool in any
+    dx = (x as f64) - inv_tb_x(k, w, h)
+    dy = (y as f64) - inv_tb_y(k, w, h)
+    rr = inv_tb_size(k, w, h) * 1.25
+    return dx * dx + dy * dy <= rr * rr
+end
+
+-- What a finger pressed at (x, y) during a run holds: a button, the stick on the left half, or nothing.
+proc inv_touch_role(x: i64, y: i64, w: u64, h: u64) -> u64 in any
+    if inv_tb_hit(INV_TR_PAUSE, x, y, w, h) then return INV_TR_PAUSE end
+    if inv_tb_hit(INV_TR_FIRE, x, y, w, h) then return INV_TR_FIRE end
+    if inv_tb_hit(INV_TR_THRUST, x, y, w, h) then return INV_TR_THRUST end
+    if inv_tb_hit(INV_TR_BLAST, x, y, w, h) then return INV_TR_BLAST end
+    if x >= 0 and x < (w / 2) as i64 then return INV_TR_STICK end
+    return INV_TR_NONE
+end
+
+-- How far the stick is pushed along one axis, -1 to 1: the push of d from its start against the stick's reach, cut at the reach, with a small dead zone.
+proc inv_stick_axis(d: i64, other: i64, reach: f64) -> f64 in any
+    fd = d as f64
+    fo = other as f64
+    len = float.sqrt(fd * fd + fo * fo)
+    if len < reach * 0.08 then return 0.0 end
+    var k = fd / reach
+    if len > reach then k <- fd / len end
+    return k
+end
+
+-- A finger's press, move or release at (x, y) of the window w x h during a run: it takes its role on the press and keeps it until the release; the role it holds.
+proc inv_touch_take(n: u64, phase: u64, x: i64, y: i64, w: u64, h: u64) -> u64 in any
+    inv_touch_on <- true
+    if n >= INV_FINGERS then return INV_TR_NONE end
+    inv_tf_x[n] <- x
+    inv_tf_y[n] <- y
+    if phase == TOUCH_DOWN then
+        inv_tf_down[n] <- true
+        inv_tf_role[n] <- inv_touch_role(x, y, w, h)
+        inv_tf_x0[n] <- x
+        inv_tf_y0[n] <- y
+    elif phase == TOUCH_UP then
+        inv_tf_down[n] <- false
+        r = inv_tf_role[n]
+        inv_tf_role[n] <- INV_TR_NONE
+        return r
+    end
+    return inv_tf_role[n]
+end
+
+-- Lets every finger go, as when a run ends or pauses.
+proc inv_touch_clear() in any
+    for n in 0 .. INV_FINGERS do
+        inv_tf_down[n] <- false
+        inv_tf_role[n] <- INV_TR_NONE
+    end
+end
+
+-- Adds what the fingers hold to the tick's input: the stick turns like the arrow keys at its full push, the buttons fire, thrust and blast.
+proc inv_touch_input(i: @InvInput, w: u64, h: u64, turn: f64) in any
+    reach = inv_tb_r(w, h) * 1.8
+    for n in 0 .. INV_FINGERS do
+        if not inv_tf_down[n] then continue end
+        r = inv_tf_role[n]
+        if r == INV_TR_STICK then
+            dx = inv_tf_x[n] - inv_tf_x0[n]
+            dy = inv_tf_y[n] - inv_tf_y0[n]
+            i.yaw <- i.yaw + inv_stick_axis(dx, dy, reach) * turn
+            i.pitch <- i.pitch - inv_stick_axis(dy, dx, reach) * turn
+        elif r == INV_TR_FIRE then
+            i.fire <- true
+        elif r == INV_TR_THRUST then
+            i.thrust <- 1.0
+        elif r == INV_TR_BLAST then
+            i.blast <- true
+        end
+    end
+end
+
+-- Draws the controls over a run's picture: the buttons as glowing rings with their names, held ones brighter, and the stick under its finger or a hint of it at the bottom left.
+proc inv_touch_draw(w: u64, h: u64) in any
+    if not inv_touch_on then return end
+    var held: [bool; 8]
+    for k in 0 .. 8 do held[k] <- false end
+    var stick = INV_FINGERS
+    for n in 0 .. INV_FINGERS do
+        if inv_tf_down[n] then
+            held[inv_tf_role[n]] <- true
+            if inv_tf_role[n] == INV_TR_STICK then stick <- n end
+        end
+    end
+    for k in INV_TR_FIRE .. INV_TR_PAUSE + 1 do
+        var a: u32 = 110
+        if held[k] then a <- 230 end
+        var color: u32 = 0x9CC8FF
+        if k == INV_TR_FIRE then color <- 0xFFE27A end
+        if k == INV_TR_BLAST then color <- 0xFF4A3A end
+        cx = inv_tb_x(k, w, h)
+        cy = inv_tb_y(k, w, h)
+        inv_circle(cx, cy, inv_tb_size(k, w, h), color, a)
+        var label = "FIRE"
+        if k == INV_TR_THRUST then label <- "GO" end
+        if k == INV_TR_BLAST then label <- "BLAST" end
+        if k == INV_TR_PAUSE then label <- "II" end
+        lx = cx - (label.len * 4) as f64
+        if lx > 0.0 then inv_str(lx as u64, (cy - 4.0) as u64, label, 1, color) end
+    end
+    reach = inv_tb_r(w, h) * 1.8
+    if stick < INV_FINGERS then
+        x0 = inv_tf_x0[stick] as f64
+        y0 = inv_tf_y0[stick] as f64
+        inv_circle(x0, y0, reach, 0x9CC8FF, 90)
+        inv_circle(inv_tf_x[stick] as f64, inv_tf_y[stick] as f64, reach * 0.35, 0x9CC8FF, 220)
+    else
+        inv_circle(reach + 12.0, (h as f64) - reach - 12.0, reach, 0x9CC8FF, 50)
+    end
+end

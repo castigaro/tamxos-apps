@@ -1,13 +1,13 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.3.0 and later, version 1.1.1. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.2.0. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
 
 ## Installing
 
-The game needs TamXOs 1.3.0 or later (1.1.0 for its version 1.1.0); `version` in a shell names the
+The game needs TamXOs 1.4.0 or later (1.3.0 for its version 1.1.1, 1.1.0 for 1.1.0); `version` in a shell names the
 running one. It needs nothing else.
 
 1. Copy the folder `programs/tamxinvaders` of this repository to
@@ -51,6 +51,14 @@ good pilot can fly for a long time.
 | right button, `F` | fire the blaster |
 | Esc | pause with the menu; the mouse is free again |
 | F11 | full screen on and off; Alt+Tab or another window ends it too |
+
+On a phone, in the web desktop, the fingers play (TamXOs 1.4.0): once
+a finger touched, rings show the controls. The left half is a thumb
+stick that starts where the thumb goes down and turns the ship the
+way it is pushed; at the bottom right are FIRE, GO (thrust) and BLAST,
+held as long as a finger rests on them, and II at the top right
+pauses. In the menus a tap chooses an entry, after a run a tap goes
+on, and a new best run takes a tap as Enter (YOU without letters).
 
 - **Energy** goes from 100 to 0. A rock takes the more the bigger it
   is (6, 12, 18), an alien's shot 8, running into an alien 15. After
@@ -96,6 +104,7 @@ the screen, and the longest gap in feeding the sound.
 | `render.tmxl` | the drawing into the window's pixels: the view, the retro lines, stars, dust, meshes, HUD, scanner, texts |
 | `lowpoly.tmxl` | the low-poly drawing: faces lit and fogged, sorted far to near, filled in stripes on every core |
 | `sound.tmxl` | effects and drums made in code, their placing, the two FM pieces |
+| `touch.tmxl` | the fingers: the places of the stick and the buttons, the roles fingers take, their input for a run, the rings drawn over the picture |
 | `main.tmxl` | the window, raw keys and mouse, states and menus, the 60 Hz tick, the file of the best runs |
 | `game_test.tmxl` | the host test of the world, both looks and the synth piece |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
@@ -217,6 +226,13 @@ the screen, and the longest gap in feeding the sound.
   or the desktop's room where that is smaller, as in phone mode
   (`inv_min_size`); version 1.0.0 asked for 480 × 320 there and, refused,
   ran without a window.
+- The fingers (`sys_touch_raw`, TamXOs 1.4.0) come as `EV_TOUCH`;
+  `inv_on_touch` gives them to `touch.tmxl` during a run and turns a tap
+  into a choice elsewhere. A finger takes its role where it goes down
+  (`inv_touch_role`) and keeps it until it lifts; the stick's push turns
+  like the arrow keys at full push, with a dead zone of 8 %
+  (`inv_stick_axis`), and the buttons' size is a ninth of the shorter
+  side, at least 26 pixels (`inv_tb_r`).
 - F11 asks TamXOs for full screen (`sys_fullscreen_toggle`, 1.3.0):
   the window covers the whole screen without frame and status bar at the
   size the desktop sends. The game reserves pixels for the whole screen
@@ -235,9 +251,9 @@ On `tamxos-next` (QEMU, four cores, watched through the web desktop) a
 1024 × 640 window draws in 1 to 2 ms in low-poly and 4 to 5 ms in retro
 and flushes in 13 to 14 ms, about 55 to 60 frames a second. Maximized
 to 1278 × 770 the flush takes 20 ms, about 40 frames a second, and the
-sound gap stays at 10 to 20 ms. The flush is TamXOs' desktop copying the
-window pixel by pixel through `fb_pixel`; a faster copy is planned in
-TamXOs 1.3.0.
+sound gap stays at 10 to 20 ms. Since TamXOs 1.3.0 the desktop copies
+a row at a time: on the local screen the 1024 × 640 window flushes in 8
+to 9 ms instead of 19, and full screen at 1280 × 800 in 9 ms.
 
 ## Tests
 
@@ -249,7 +265,8 @@ TamXOs 1.3.0.
   from one seed; a line's pixels and a whole frame; the closed meshes
   of the saucer, the cube and the rocks, the near plane, the order far
   to near, a filled triangle and a low-poly frame; the synth piece's
-  first bars, its drums and the switch back.
+  first bars, its drums and the switch back; the fingers' buttons and
+  roles, the stick's push and a run's input from held fingers.
 - `scripts/live-test.ps1`: installed with tam's shortcut and its
   picture, started from a shell window of a throwaway user, switched to
   low-poly, a run with firing, turning and thrust, the pause, back to

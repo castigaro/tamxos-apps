@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.3.0, Version 1.1.1. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.2.0. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -8,7 +8,7 @@ allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 
 ## Installieren
 
-Das Spiel braucht TamXOs ab 1.3.0 (ab 1.1.0 für seine Version 1.1.0); `version` in einer Shell nennt das
+Das Spiel braucht TamXOs ab 1.4.0 (ab 1.3.0 für seine Version 1.1.1, ab 1.1.0 für 1.1.0); `version` in einer Shell nennt das
 laufende. Sonst braucht es nichts.
 
 1. Den Ordner `programs/tamxinvaders` dieses Repositorys nach
@@ -54,6 +54,16 @@ kann.
 | rechte Taste, `F` | feuert den Blaster |
 | Esc | Pause mit dem Menü; die Maus ist wieder frei |
 | F11 | Vollbild an und aus; auch Alt+Tab oder ein anderes Fenster beendet es |
+
+Auf einem Handy spielen im Web-Desktop die Finger (TamXOs 1.4.0):
+Sobald ein Finger den Bildschirm berührt hat, zeigen Ringe die
+Steuerung. Die linke Hälfte ist ein Daumen-Joystick, der dort beginnt,
+wo der Daumen aufsetzt, und das Schiff in die Richtung dreht, in die er
+geschoben wird; unten rechts liegen FIRE, GO (Schub) und BLAST, gehalten,
+solange ein Finger darauf liegt, und II oben rechts pausiert. In den
+Menüs wählt ein Tippen einen Eintrag, nach einem Lauf geht ein Tippen
+weiter, und ein neuer bester Lauf nimmt ein Tippen als Enter (YOU ohne
+Buchstaben).
 
 - **Energie** geht von 100 bis 0. Ein Brocken nimmt umso mehr, je
   größer er ist (6, 12, 18), der Schuss eines Aliens 8, ein Zusammenstoß
@@ -101,6 +111,7 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
 | `render.tmxl` | das Zeichnen in die Pixel des Fensters: die Sicht, die Retro-Linien, Sterne, Staub, Netze, HUD, Scanner, Texte |
 | `lowpoly.tmxl` | das Low-Poly-Zeichnen: Flächen beleuchtet und im Nebel, von fern nach nah sortiert, in Streifen auf allen Kernen gefüllt |
 | `sound.tmxl` | im Code erzeugte Effekte und Trommeln, ihre Platzierung, die beiden FM-Stücke |
+| `touch.tmxl` | die Finger: die Orte von Joystick und Knöpfen, die Rollen der Finger, ihre Eingabe für einen Lauf, die Ringe über dem Bild |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Zustände und Menüs, der 60-Hz-Takt, die Datei der besten Läufe |
 | `game_test.tmxl` | der Host-Test der Welt, beider Grafiken und des Synthesizer-Stücks |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
@@ -235,6 +246,13 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Platz des Desktops, wo der kleiner ist, wie im Handy-Modus
   (`inv_min_size`); Version 1.0.0 verlangte dort 480 × 320 und lief nach
   der Absage ohne Fenster.
+- Die Finger (`sys_touch_raw`, TamXOs 1.4.0) kommen als `EV_TOUCH`;
+  `inv_on_touch` gibt sie während eines Laufs an `touch.tmxl` und macht
+  sonst aus einem Tippen eine Wahl. Ein Finger nimmt seine Rolle dort, wo
+  er aufsetzt (`inv_touch_role`), und behält sie, bis er sich hebt; der
+  Joystick dreht bei vollem Schub wie die Pfeiltasten, mit 8 % totem
+  Bereich (`inv_stick_axis`), und die Knöpfe sind ein Neuntel der
+  kürzeren Seite groß, mindestens 26 Pixel (`inv_tb_r`).
 - F11 bittet TamXOs um das Vollbild (`sys_fullscreen_toggle`, 1.3.0):
   Das Fenster bedeckt ohne Rahmen und Statusleiste den ganzen Bildschirm
   in der Größe, die der Desktop schickt. Das Spiel reserviert Pixel für
@@ -254,9 +272,9 @@ zeichnet ein Fenster von 1024 × 640 in Low-Poly in 1 bis 2 ms und in
 Retro in 4 bis 5 ms und überträgt in 13 bis 14 ms, rund 55 bis 60
 Bilder in der Sekunde. Maximiert auf 1278 × 770 dauert das Übertragen
 20 ms, rund 40 Bilder in der Sekunde, und die Lücke beim Ton bleibt bei
-10 bis 20 ms. Das Übertragen ist der Desktop von TamXOs, der das
-Fenster Pixel für Pixel über `fb_pixel` kopiert; ein schnelleres
-Kopieren ist für TamXOs 1.3.0 geplant.
+10 bis 20 ms. Seit TamXOs 1.3.0 kopiert der Desktop zeilenweise: Am
+eigenen Bildschirm überträgt das Fenster mit 1024 × 640 in 8 bis 9 ms
+statt 19, das Vollbild mit 1280 × 800 in 9 ms.
 
 ## Tests
 
@@ -270,7 +288,8 @@ Kopieren ist für TamXOs 1.3.0 geplant.
   geschlossenen Netze von Untertasse, Würfel und Brocken, die nahe
   Ebene, die Folge von fern nach nah, ein gefülltes Dreieck und ein
   Low-Poly-Bild; die ersten Takte des Synthesizer-Stücks, seine
-  Trommeln und das Zurückschalten.
+  Trommeln und das Zurückschalten; Knöpfe und Rollen der Finger, der
+  Schub des Joysticks und die Eingabe eines Laufs aus gehaltenen Fingern.
 - `scripts/live-test.ps1`: installiert mit der Verknüpfung von tam und
   ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, auf
   Low-Poly geschaltet, ein Lauf mit Feuern, Drehen und Schub, die Pause,
