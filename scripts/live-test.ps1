@@ -224,15 +224,15 @@ try {
     Check $login.Ok "QMP typed the login with Tab between name and password and opened a shell window" $login.Output
     $loggedIn = $login.Ok
 
-    # 3: TamX Invaders starts from the shell, the title's second entry switches to the low-poly look, Enter on the first starts a run, Space fires while the arrows turn and W thrusts, Esc pauses, the pause menu's last entry goes back to the title and the title's last entry ends the game.
+    # 3: TamX Invaders starts from the shell, the title's second entry switches to the low-poly look, Enter on the first starts a run, F11 goes full screen and back, Space fires while the arrows turn and W thrusts, Esc pauses, the pause menu's last entry goes back to the title and the title's last entry ends the game.
     $start = Invoke-Qmp ((Type-Steps "start /programs/tamxinvaders" $true) + (Pause 8))
     Check $start.Ok "QMP typed start /programs/tamxinvaders" $start.Output
     $pid3 = Find-Process "tamxinvaders"
     Check ($pid3 -ne "") "ps shows tamxinvaders running as $name" (Remote "ps")
-    $k = Invoke-Qmp ((Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Hold-Steps "spc" 3) + (Hold-Steps "right" 1.5) + (Hold-Steps "w" 1) + (Pause 4) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1.5) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
-    Check $k.Ok "QMP switched to low-poly, started a run, fired, turned, thrust, paused and went back to the title and out" $k.Output
+    $k = Invoke-Qmp ((Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("f11")) + (Pause 2) + (Key-Steps @("f11")) + (Pause 1) + (Hold-Steps "spc" 3) + (Hold-Steps "right" 1.5) + (Hold-Steps "w" 1) + (Pause 4) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1.5) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $k.Ok "QMP switched to low-poly, started a run, went full screen and back, fired, turned, thrust, paused and went back to the title and out" $k.Output
     $log = Remote "log $pid3"
-    Check (In-Order $log @("tamxinvaders: ready", "tamxinvaders: graphics low-poly", "tamxinvaders: start", "tamxinvaders: fps", "tamxinvaders: pause", "tamxinvaders: bye")) "tamxinvaders logged ready, low-poly, start, its frame rate, pause and bye in order" $log
+    Check (In-Order $log @("tamxinvaders: ready", "tamxinvaders: graphics low-poly", "tamxinvaders: start", "tamxinvaders: full screen on", "tamxinvaders: full screen off", "tamxinvaders: fps", "tamxinvaders: pause", "tamxinvaders: bye")) "tamxinvaders logged ready, low-poly, start, full screen on and off, its frame rate, pause and bye in order" $log
     foreach ($m in [regex]::Matches($log, "tamxinvaders: fps [^\r\n]*")) { Write-Output $m.Value }
     $gaps = @([regex]::Matches($log, "sound gap (\d+)") | ForEach-Object { [int]$_.Groups[1].Value })
     Check ($gaps.Count -gt 0 -and ($gaps | Measure-Object -Maximum).Maximum -lt 60) "the sound was fed at least every 60 ms, the mixer's lead (largest gap $(($gaps | Measure-Object -Maximum).Maximum) ms)" $log

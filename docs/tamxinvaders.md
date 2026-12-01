@@ -1,13 +1,13 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.1.0 and later, version 1.1.0. It shows
+A game in space for TamXOs 1.3.0 and later, version 1.1.1. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
 
 ## Installing
 
-The game needs TamXOs 1.1.0 or later; `version` in a shell names the
+The game needs TamXOs 1.3.0 or later (1.1.0 for its version 1.1.0); `version` in a shell names the
 running one. It needs nothing else.
 
 1. Copy the folder `programs/tamxinvaders` of this repository to
@@ -50,6 +50,7 @@ good pilot can fly for a long time.
 | left button, Space | fire the cannons |
 | right button, `F` | fire the blaster |
 | Esc | pause with the menu; the mouse is free again |
+| F11 | full screen on and off; Alt+Tab or another window ends it too |
 
 - **Energy** goes from 100 to 0. A rock takes the more the bigger it
   is (6, 12, 18), an alien's shot 8, running into an alien 15. After
@@ -179,6 +180,10 @@ the screen, and the longest gap in feeding the sound.
   variants. The world's sounds are placed left or right by where they
   happened in the view and fade with distance; the ship's own come from
   the middle.
+- The sound plays where the session is shown (`sys_place`, TamXOs
+  1.3.0): in the browser or viewer while they hold the desktop, as on a
+  phone, else on the machine's speakers. Once a second the game asks
+  again and moves the sound when it changed (`inv_sound_follow`).
 - The retro piece runs on six FM channels, three pads, a bass and two
   bell channels, over A minor, F, C and G at 80 beats a minute
   (`inv_mus_tick`, eighths of 375 ms).
@@ -212,10 +217,15 @@ the screen, and the longest gap in feeding the sound.
   or the desktop's room where that is smaller, as in phone mode
   (`inv_min_size`); version 1.0.0 asked for 480 × 320 there and, refused,
   ran without a window.
+- F11 asks TamXOs for full screen (`sys_fullscreen_toggle`, 1.3.0):
+  the window covers the whole screen without frame and status bar at the
+  size the desktop sends. The game reserves pixels for the whole screen
+  (`sys_screen_size`) besides the room of a maximized window, so the
+  picture has no bars.
 - Without a window, as under `tamxlc run`, a fixed minute from seed 1
   runs and logs its score (`inv_headless`).
-- The log: `ready`, `graphics retro` or `graphics low-poly`, `start`,
-  `wave`, `pause`, `over`, `highscores saved`, `bye`, and every five
+- The log: `ready`, `graphics retro` or `graphics low-poly`,
+  `full screen on` or `off`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye`, and every five
   seconds `fps` with the milliseconds a frame spends in the ticks, the
   drawing and the flush, and the `sound gap`.
 

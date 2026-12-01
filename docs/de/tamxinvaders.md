@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.1.0. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.3.0, Version 1.1.1. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -8,7 +8,7 @@ allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 
 ## Installieren
 
-Das Spiel braucht TamXOs ab 1.1.0; `version` in einer Shell nennt das
+Das Spiel braucht TamXOs ab 1.3.0 (ab 1.1.0 für seine Version 1.1.0); `version` in einer Shell nennt das
 laufende. Sonst braucht es nichts.
 
 1. Den Ordner `programs/tamxinvaders` dieses Repositorys nach
@@ -53,6 +53,7 @@ kann.
 | linke Taste, Leertaste | feuern die Kanonen |
 | rechte Taste, `F` | feuert den Blaster |
 | Esc | Pause mit dem Menü; die Maus ist wieder frei |
+| F11 | Vollbild an und aus; auch Alt+Tab oder ein anderes Fenster beendet es |
 
 - **Energie** geht von 100 bis 0. Ein Brocken nimmt umso mehr, je
   größer er ist (6, 12, 18), der Schuss eines Aliens 8, ein Zusammenstoß
@@ -195,6 +196,11 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   links oder rechts, je nachdem, wo sie in der Sicht geschahen, und
   werden mit der Entfernung leiser; die des Schiffs kommen aus der
   Mitte.
+- Der Ton spielt dort, wo die Sitzung gezeigt wird (`sys_place`, TamXOs
+  1.3.0): im Browser oder Viewer, solange sie den Desktop halten, wie auf
+  einem Handy, sonst auf den Lautsprechern der Maschine. Einmal in der
+  Sekunde fragt das Spiel neu und verlegt den Ton, wenn es sich geändert
+  hat (`inv_sound_follow`).
 - Das Retro-Stück läuft auf sechs FM-Kanälen, drei Flächen, einem Bass
   und zwei Glockenkanälen, über a-Moll, F, C und G mit 80 Schlägen in
   der Minute (`inv_mus_tick`, Achtel von 375 ms).
@@ -229,10 +235,15 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Platz des Desktops, wo der kleiner ist, wie im Handy-Modus
   (`inv_min_size`); Version 1.0.0 verlangte dort 480 × 320 und lief nach
   der Absage ohne Fenster.
+- F11 bittet TamXOs um das Vollbild (`sys_fullscreen_toggle`, 1.3.0):
+  Das Fenster bedeckt ohne Rahmen und Statusleiste den ganzen Bildschirm
+  in der Größe, die der Desktop schickt. Das Spiel reserviert Pixel für
+  den ganzen Bildschirm (`sys_screen_size`) neben dem Platz eines
+  maximierten Fensters, sodass das Bild keine Balken hat.
 - Ohne Fenster, wie unter `tamxlc run`, läuft eine feste Minute vom
   Startwert 1 und schreibt ihre Punkte ins Log (`inv_headless`).
-- Das Log: `ready`, `graphics retro` oder `graphics low-poly`, `start`,
-  `wave`, `pause`, `over`, `highscores saved`, `bye` und alle fünf
+- Das Log: `ready`, `graphics retro` oder `graphics low-poly`,
+  `full screen on` oder `off`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye` und alle fünf
   Sekunden `fps` mit den Millisekunden, die ein Bild in den Takten, beim
   Zeichnen und beim Übertragen braucht, und der `sound gap`.
 
