@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.0.0. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.0.1. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, den
 FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -188,7 +188,10 @@ braucht.
 - Das Fenster öffnet sich mit 1024 × 640 oder dem, was der Bildschirm
   erlaubt, und lässt sich bis zum Bildschirm in der Größe ändern und
   maximieren (`ui_win_area`, `sys_resizable`); eine Größenänderung
-  löscht das Bild.
+  löscht das Bild. Es ist mindestens 480 × 320 groß oder so groß wie der
+  Platz des Desktops, wo der kleiner ist, wie im Handy-Modus
+  (`inv_min_size`); Version 1.0.0 verlangte dort 480 × 320 und lief nach
+  der Absage ohne Fenster.
 - Ohne Fenster, wie unter `tamxlc run`, läuft eine feste Minute vom
   Startwert 1 und schreibt ihre Punkte ins Log (`inv_headless`).
 - Das Log: `ready`, `start`, `wave`, `pause`, `over`,
