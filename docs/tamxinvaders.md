@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.3.0. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.3.1. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -61,6 +61,10 @@ way it is pushed; at the bottom right are FIRE, GO (thrust) and BLAST,
 held as long as a finger rests on them, and II at the top right
 pauses. In the menus a tap chooses an entry, after a run a tap goes
 on, and a new best run takes a tap as Enter (YOU without letters).
+While fingers play, the wave stands under the guns at the top left and
+the scrap bar above the energy, away from the buttons. On a short
+window the best runs stand beside the menu, and the keyboard's help
+takes two lines when one is too wide.
 
 - **Energy** goes from 100 to 0. A rock takes the more the bigger it
   is (6, 12, 18), an alien's shot 8, running into an alien 15. After
@@ -107,6 +111,7 @@ the screen, and the longest gap in feeding the sound.
 | `lowpoly.tmxl` | the low-poly drawing: faces lit and fogged, sorted far to near, filled in stripes on every core |
 | `sound.tmxl` | effects and drums made in code, their placing, the two FM pieces |
 | `touch.tmxl` | the fingers: the places of the stick and the buttons, the roles fingers take, their input for a run, the rings drawn over the picture |
+| `layout.tmxl` | small windows: the title screen's menu, best runs and help, and the places of the wave and the scrap bar while fingers play (game 1.3.1) |
 | `main.tmxl` | the window, raw keys and mouse, states and menus, the 60 Hz tick, the file of the best runs |
 | `game_test.tmxl` | the host test of the world, both looks and the synth piece |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
@@ -271,7 +276,10 @@ to 9 ms instead of 19, and full screen at 1280 × 800 in 9 ms.
   of the saucer, the cube and the rocks, the near plane, the order far
   to near, a filled triangle and a low-poly frame; the synth piece's
   first bars, its drums and the switch back; the fingers' buttons and
-  roles, the stick's push and a run's input from held fingers.
+  roles, the stick's push and a run's input from held fingers; the
+  title screen on windows of phones and PCs with 0 to 10 best runs,
+  where nothing overlaps, and the wave and the scrap bar off the
+  buttons while fingers play.
 - `scripts/live-test.ps1`: installed with tam's shortcut and its
   picture, started from a shell window of a throwaway user, switched to
   low-poly, a run with firing, turning and thrust, the pause, back to

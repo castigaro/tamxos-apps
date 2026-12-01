@@ -579,10 +579,9 @@ proc inv_draw_hud() in any
     m = 12 * u
     x = inv_str(m, m, "SCORE ", u, 0xFFE27A)
     inv_num(x, m, s.score, 6, u, 0xFFE27A)
-    var wx: u64 = 0
-    if w > 10 * 8 * u + m then wx <- w - 10 * 8 * u - m end
-    x2 = inv_str(wx, m, "WAVE ", u, 0x9CC8FF)
-    inv_num(x2, m, inv_wave, 2, u, 0x9CC8FF)
+    wat = inv_hud_wave_at(w, u, inv_touch_on)
+    x2 = inv_str(wat >> 32, wat & 0xFFFFFFFF, "WAVE ", u, 0x9CC8FF)
+    inv_num(x2, wat & 0xFFFFFFFF, inv_wave, 2, u, 0x9CC8FF)
     gx = inv_str(m, m + 12 * u, "GUNS ", u, 0x9CC8FF)
     gx2 = inv_num(gx, m + 12 * u, s.cannons, 1, u, 0x9CC8FF)
     if s.laser then inv_str(gx2, m + 12 * u, " + LASER", u, INV_C_LASER) end
@@ -594,9 +593,10 @@ proc inv_draw_hud() in any
     if s.energy < 30.0 then ec <- 0xFF4A3A end
     inv_bar(m, by, bw, bh, s.energy / 100.0, ec, "ENERGY")
     if s.energy < 25.0 and s.alive and (inv_blink / 10) % 2 == 0 then inv_str(m, by - 22 * u, "WARNING: LOW ENERGY", u, 0xFF4A3A) end
-    var sx: u64 = 0
-    if w > bw + m then sx <- w - bw - m end
-    inv_bar(sx, by, bw, bh, s.scrap / 100.0, INV_C_SCRAP, inv_next_name())
+    sat = inv_hud_scrap_at(w, h, u, inv_touch_on)
+    sx = sat >> 32
+    sy = sat & 0xFFFFFFFF
+    inv_bar(sx, sy, bw, bh, s.scrap / 100.0, INV_C_SCRAP, inv_next_name())
     if s.blaster then
         var bc: u32 = 0xFF8A6A
         var label = "BLASTER"
@@ -604,7 +604,7 @@ proc inv_draw_hud() in any
             label <- "BLASTER READY"
             if (inv_blink / 8) % 2 == 0 then bc <- 0xFFFFFF end
         end
-        inv_bar(sx, by - 24 * u, bw, bh / 2 + 1, s.charge / INV_BLAST_CHARGE, bc, label)
+        inv_bar(sx, sy - 24 * u, bw, bh / 2 + 1, s.charge / INV_BLAST_CHARGE, bc, label)
     end
     inv_draw_scanner()
     if inv_banner > 0.0 then

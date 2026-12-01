@@ -1,9 +1,10 @@
--- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece, 17 the fingers.
+-- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece, 17 the fingers, 18 the layout on small windows.
 
 use "game.tmxl"
 use "render.tmxl"
 use "sound.tmxl"
 use "touch.tmxl"
+use "layout.tmxl"
 
 proc kmain(u: u64) -> u64 in boot
     return t_inv()
@@ -343,5 +344,74 @@ proc t_touch() -> u64 in any
     inv_touch_input(i, w, h, 0.03)
     if i.fire or not t_near(i.pitch, 0.03, 0.0001) or not t_near(i.yaw, 0.0, 0.0001) then return 17 end
     inv_touch_clear()
+    return t_layout()
+end
+
+-- Whether a rectangle of w x h at (x, y) touches a finger button of a window fw x fh at one of its corners or its middle.
+proc t_on_button(x: u64, y: u64, w: u64, h: u64, fw: u64, fh: u64) -> bool in any
+    for k in INV_TR_FIRE .. INV_TR_PAUSE + 1 do
+        for c in 0 .. 5 do
+            var px = x
+            var py = y
+            if c == 1 or c == 3 then px <- x + w end
+            if c == 2 or c == 3 then py <- y + h end
+            if c == 4 then
+                px <- x + w / 2
+                py <- y + h / 2
+            end
+            if inv_tb_hit(k, px as i64, py as i64, fw, fh) then return true end
+        end
+    end
+    return false
+end
+
+-- The title screen on one window with n best runs: the menu below the subtitle and above the help, the runs above the help, below the menu or beside it in its own room; 0 when it holds.
+proc t_title_fits(w: u64, h: u64, u: u64, n: u64, touch: bool) -> u64 in any
+    top = inv_title_menu_top(w, h, u, n, touch)
+    limit = inv_help_top(w, h, u, touch) - 4 * u
+    menu_end = top + INV_MENU_ITEMS * 12 * (u + 1)
+    if top < inv_title_end(w, h, u) or menu_end > limit then return 1 end
+    var y = menu_end + 10 * u
+    var most = inv_runs_below(n)
+    if inv_runs_beside(w, h, u, n, touch) then
+        if inv_title_menu_w(w, h, u, n, touch) < INV_MENU_LETTERS * 8 * (u + 1) then return 2 end
+        y <- top
+        most <- n
+    end
+    var per: u64 = 10
+    if not inv_runs_beside(w, h, u, n, touch) then per <- 5 end
+    fit = inv_runs_fit(y, per, w, h, u, touch)
+    var lines = fit
+    if most < lines then lines <- most end
+    if fit > 0 and y + inv_runs_h(lines, u) > limit then return 3 end
+    return 0
+end
+
+-- Windows of phones and PCs, w x h, and counts of best runs for test 18.
+static t_ws : [u64; 8] = [610, 597, 480, 640, 800, 915, 1024, 1280]
+static t_hs : [u64; 8] = [235, 207, 320, 360, 480, 300, 640, 800]
+static t_ns : [u64; 5] = [0, 1, 5, 6, 10]
+
+-- 18: the title screen and the HUD on small windows: as before on a PC's window, nothing overlapping on a phone's, the runs beside the menu in a phone's full screen, and while fingers play the wave and the scrap bar away from the buttons.
+proc t_layout() -> u64 in any
+    if inv_title_menu_top(1280, 800, 2, 10, false) != 304 or inv_runs_beside(1280, 800, 2, 10, false) then return 18 end
+    if inv_title_menu_top(1024, 640, 2, 10, true) != 243 or inv_title_menu_w(1024, 640, 2, 10, true) != 1024 then return 18 end
+    for i in 0 .. 8 do
+        var u: u64 = 1
+        if t_ws[i] >= 900 and t_hs[i] >= 560 then u <- 2 end
+        for j in 0 .. 5 do
+            if t_title_fits(t_ws[i], t_hs[i], u, t_ns[j], false) != 0 or t_title_fits(t_ws[i], t_hs[i], u, t_ns[j], true) != 0 then return 18 end
+        end
+    end
+    if not inv_runs_beside(610, 235, 1, 10, true) then return 18 end
+    if inv_runs_fit(inv_title_menu_top(610, 235, 1, 10, true), 10, 610, 235, 1, true) != 10 then return 18 end
+    if not inv_help_two(610, false) or inv_help_two(610, true) or inv_help_two(1024, false) then return 18 end
+    if inv_hud_wave_at(610, 1, false) != (610 - 80 - 12) << 32 | 12 then return 18 end
+    if inv_hud_scrap_at(610, 235, 1, false) != (610 - 150 - 12) << 32 | (235 - 12 - 8) then return 18 end
+    wat = inv_hud_wave_at(610, 1, true)
+    sat = inv_hud_scrap_at(610, 235, 1, true)
+    if t_on_button(wat >> 32, wat & 0xFFFFFFFF, 80, 8, 610, 235) then return 18 end
+    if t_on_button(sat >> 32, (sat & 0xFFFFFFFF) - 34, 150, 42, 610, 235) then return 18 end
+    if not t_on_button(inv_hud_scrap_at(610, 235, 1, false) >> 32, 235 - 12 - 8 - 34, 150, 42, 610, 235) then return 18 end
     return 0
 end

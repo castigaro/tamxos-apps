@@ -1,0 +1,104 @@
+-- TamXInvaders on a small window, such as a phone's: the title screen's menu, best runs and help, and the places of the wave and the scrap bar while fingers play; pure functions of the window's size, so game_test.tmxl can try them.
+
+const INV_MENU_ITEMS: u64 = 4
+-- The widest menu entry with its arrows, and a column of best runs ("10. ABC  000000"), in letters.
+const INV_MENU_LETTERS: u64 = 22
+const INV_RUN_LETTERS: u64 = 15
+const INV_HELP_TOUCH: str = "TAP TO CHOOSE  LEFT THUMB AIMS  RIGHT FIRE GO BLAST"
+const INV_HELP_KEYS: str = "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE"
+const INV_HELP_KEYS_1: str = "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL"
+const INV_HELP_KEYS_2: str = "LEFT FIRE  RIGHT BLASTER  ESC PAUSE"
+
+-- The title's letter size for a window w wide: nine tenths of the width for its 13 letters, 2 to 7.
+proc inv_title_scale(w: u64) -> u64 in any
+    var ts = (w * 9 / 10) / (13 * 8)
+    if ts > 7 then ts <- 7 end
+    if ts < 2 then ts <- 2 end
+    return ts
+end
+
+-- The first row below the title and its subtitle.
+proc inv_title_end(w: u64, h: u64, u: u64) -> u64 in any
+    return h / 10 + 9 * inv_title_scale(w) + 14 * u
+end
+
+-- Whether the help takes two lines: the keyboard's is wider than the window.
+proc inv_help_two(w: u64, touch: bool) -> bool in any
+    return not touch and INV_HELP_KEYS.len * 8 > w
+end
+
+-- The top of the help at the bottom of the title screen.
+proc inv_help_top(w: u64, h: u64, u: u64, touch: bool) -> u64 in any
+    if inv_help_two(w, touch) then return h - 26 * u end
+    return h - 14 * u
+end
+
+-- The height of the best runs with their heading and lines lines, NONE YET for none.
+proc inv_runs_h(lines: u64, u: u64) -> u64 in any
+    if lines == 0 then return 22 * u end
+    return 22 * u + (lines - 1) * 11 * u
+end
+
+-- The lines of n best runs below the menu, in two columns of five.
+proc inv_runs_below(n: u64) -> u64 in any
+    if n > 5 then return 5 end
+    return n
+end
+
+-- Whether the best runs stand in one column beside the menu: below it they would reach the help even with the menu right under the subtitle, and the window is wide enough for both.
+proc inv_runs_beside(w: u64, h: u64, u: u64, n: u64, touch: bool) -> bool in any
+    rows = INV_MENU_ITEMS * 12 * (u + 1)
+    limit = inv_help_top(w, h, u, touch) - 4 * u
+    if inv_title_end(w, h, u) + rows + 10 * u + inv_runs_h(inv_runs_below(n), u) <= limit then return false end
+    return w >= INV_MENU_LETTERS * 8 * (u + 1) + INV_RUN_LETTERS * 8 * u + 48 * u
+end
+
+-- The menu's top on the title screen: 38 % down but below the subtitle, and higher when the best runs below it would reach the help.
+proc inv_title_menu_top(w: u64, h: u64, u: u64, n: u64, touch: bool) -> u64 in any
+    least = inv_title_end(w, h, u)
+    var top = h * 38 / 100
+    if top < least then top <- least end
+    if inv_runs_beside(w, h, u, n, touch) then return top end
+    bottom = top + INV_MENU_ITEMS * 12 * (u + 1) + 10 * u + inv_runs_h(inv_runs_below(n), u)
+    limit = inv_help_top(w, h, u, touch) - 4 * u
+    if bottom > limit then
+        up = bottom - limit
+        if top >= least + up then top <- top - up else top <- least end
+    end
+    return top
+end
+
+-- The width the menu takes from the left: the whole window, or up to the column of best runs beside it.
+proc inv_title_menu_w(w: u64, h: u64, u: u64, n: u64, touch: bool) -> u64 in any
+    if inv_runs_beside(w, h, u, n, touch) then return w - INV_RUN_LETTERS * 8 * u - 24 * u end
+    return w
+end
+
+-- How many lines of best runs, at most most, fit from y down to the help; 0 when not even the heading does.
+proc inv_runs_fit(y: u64, most: u64, w: u64, h: u64, u: u64, touch: bool) -> u64 in any
+    limit = inv_help_top(w, h, u, touch) - 4 * u
+    if y + 22 * u > limit then return 0 end
+    k = (limit - y - 22 * u) / (11 * u) + 1
+    if k > most then return most end
+    return k
+end
+
+-- The wave's place, x << 32 | y: top right, or below the guns on the left while fingers play, away from the pause button.
+proc inv_hud_wave_at(w: u64, u: u64, touch: bool) -> u64 in any
+    m = 12 * u
+    if touch then return m << 32 | (m + 24 * u) end
+    var x: u64 = 0
+    if w > 10 * 8 * u + m then x <- w - 10 * 8 * u - m end
+    return x << 32 | m
+end
+
+-- The scrap bar's place, x << 32 | y: bottom right, or above the energy on the left while fingers play, away from the buttons.
+proc inv_hud_scrap_at(w: u64, h: u64, u: u64, touch: bool) -> u64 in any
+    m = 12 * u
+    bw = 150 * u
+    by = h - m - 8 * u
+    if touch then return m << 32 | (by - 34 * u) end
+    var x: u64 = 0
+    if w > bw + m then x <- w - bw - m end
+    return x << 32 | by
+end
