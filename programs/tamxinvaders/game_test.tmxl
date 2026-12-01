@@ -1,8 +1,9 @@
--- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece.
+-- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece, 17 the fingers.
 
 use "game.tmxl"
 use "render.tmxl"
 use "sound.tmxl"
+use "touch.tmxl"
 
 proc kmain(u: u64) -> u64 in boot
     return t_inv()
@@ -303,5 +304,44 @@ proc t_lowpoly() -> u64 in any
     if inv_lead_note == 0 then return 16 end
     inv_music_track(INV_TRACK_RETRO, 0)
     if inv_lead_note != 0 or inv_pad_notes[0] != 0 or inv_bass_note != 0 or inv_arp_note[0] != 0 then return 16 end
+    return t_touch()
+end
+
+-- 17: the fingers on a phone's 272 x 541 window: the buttons' places and roles, the stick's push with its dead zone and its limit, and what a run's input takes from held fingers.
+proc t_touch() -> u64 in any
+    var w: u64 = 272
+    var h: u64 = 541
+    r = inv_tb_r(w, h)
+    if r < 30.0 or r > 31.0 then return 17 end
+    fx = inv_tb_x(INV_TR_FIRE, w, h) as i64
+    fy = inv_tb_y(INV_TR_FIRE, w, h) as i64
+    if inv_touch_role(fx, fy, w, h) != INV_TR_FIRE then return 17 end
+    if inv_touch_role(inv_tb_x(INV_TR_THRUST, w, h) as i64, inv_tb_y(INV_TR_THRUST, w, h) as i64, w, h) != INV_TR_THRUST then return 17 end
+    if inv_touch_role(inv_tb_x(INV_TR_BLAST, w, h) as i64, inv_tb_y(INV_TR_BLAST, w, h) as i64, w, h) != INV_TR_BLAST then return 17 end
+    if inv_touch_role(inv_tb_x(INV_TR_PAUSE, w, h) as i64, inv_tb_y(INV_TR_PAUSE, w, h) as i64, w, h) != INV_TR_PAUSE then return 17 end
+    if inv_touch_role(40, 300, w, h) != INV_TR_STICK or inv_touch_role(200, 200, w, h) != INV_TR_NONE then return 17 end
+    reach = r * 1.8
+    if inv_stick_axis(0, 0, reach) != 0.0 or inv_stick_axis(2, 0, reach) != 0.0 then return 17 end
+    if not t_near(inv_stick_axis(reach as i64, 0, reach), (reach as i64) as f64 / reach, 0.0001) then return 17 end
+    if not t_near(inv_stick_axis(1000, 0, reach), 1.0, 0.0001) or not t_near(inv_stick_axis(-1000, 0, reach), -1.0, 0.0001) then return 17 end
+    inv_touch_clear()
+    inv_touch_on <- false
+    if inv_touch_take(0, TOUCH_DOWN, 40, 400, w, h) != INV_TR_STICK or not inv_touch_on then return 17 end
+    inv_touch_take(0, TOUCH_MOVE, 40 + 200, 400, w, h)
+    if inv_touch_take(1, TOUCH_DOWN, fx, fy, w, h) != INV_TR_FIRE then return 17 end
+    i = &inv_input
+    i.yaw <- 0.0
+    i.pitch <- 0.0
+    i.fire <- false
+    i.thrust <- 0.0
+    inv_touch_input(i, w, h, 0.03)
+    if not t_near(i.yaw, 0.03, 0.0001) or not t_near(i.pitch, 0.0, 0.0001) or not i.fire then return 17 end
+    if inv_touch_take(1, TOUCH_UP, fx, fy, w, h) != INV_TR_FIRE or inv_tf_down[1] then return 17 end
+    inv_touch_take(0, TOUCH_MOVE, 40, 400 - 200, w, h)
+    i.yaw <- 0.0
+    i.fire <- false
+    inv_touch_input(i, w, h, 0.03)
+    if i.fire or not t_near(i.pitch, 0.03, 0.0001) or not t_near(i.yaw, 0.0, 0.0001) then return 17 end
+    inv_touch_clear()
     return 0
 end

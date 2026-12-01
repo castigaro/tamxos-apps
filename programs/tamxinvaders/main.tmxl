@@ -5,6 +5,7 @@ use "/lib/ui/ui.tmxl"
 use "game.tmxl"
 use "render.tmxl"
 use "sound.tmxl"
+use "touch.tmxl"
 
 const INV_START_W: u64 = 1024
 const INV_START_H: u64 = 640
@@ -130,6 +131,7 @@ proc inv_start_game() in any
     inv_state <- INV_ST_PLAY
     inv_sel <- 0
     inv_keys_clear()
+    inv_touch_clear()
     inv_take_mouse(true)
     sys_print("tamxinvaders: start\n")
 end
@@ -222,6 +224,38 @@ proc inv_entry_done() in any
     inv_to_title()
     inv_new_rank <- inv_hs_insert(score, &inv_name[0])
     inv_hs_save()
+end
+
+-- A finger of the web desktop (TamXOs 1.4.0): during a run the stick and the buttons, the pause button pauses; in the menus a tap chooses, after a run a tap goes on, and the initials take a tap as Enter.
+proc inv_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
+    st = inv_state
+    if st == INV_ST_PLAY then
+        role = inv_touch_take(n, phase, x, y, inv_w, inv_h)
+        if phase == TOUCH_DOWN and role == INV_TR_PAUSE then
+            inv_touch_clear()
+            inv_pause()
+        end
+        return
+    end
+    inv_touch_on <- true
+    if phase != TOUCH_DOWN or y < 0 then return end
+    if st == INV_ST_TITLE or st == INV_ST_PAUSE then
+        at = inv_menu_at(y as u64)
+        if at != INV_NONE then
+            inv_sel <- at
+            inv_choose(at)
+        end
+    elif st == INV_ST_OVER then
+        if inv_over_time > 1.0 then inv_over_done() end
+    elif st == INV_ST_ENTRY then
+        if inv_name_n == 0 then
+            inv_name[0] <- 'Y'
+            inv_name[1] <- 'O'
+            inv_name[2] <- 'U'
+            inv_name_n <- 3
+        end
+        inv_entry_done()
+    end
 end
 
 -- A key went down or up.
@@ -319,6 +353,8 @@ proc inv_event() -> bool in any
         if inv_state == INV_ST_PLAY then inv_pause() end
     elif k == EV_KEYCODE then
         inv_on_key(e.a, e.b != 0)
+    elif k == EV_TOUCH then
+        inv_on_touch(e.a & 0xFF, (e.a >> 8) & 0xFF, e.b as i64, e.c as i64)
     elif k == EV_MOUSERAW then
         inv_mdx <- inv_mdx + e.a as i64
         inv_mdy <- inv_mdy + e.b as i64
@@ -357,6 +393,7 @@ proc inv_tick() in any
         i.roll <- (inv_key(INV_K_E) - inv_key(INV_K_Q)) * 1.5 * INV_DT
         i.fire <- inv_buttons & 1 != 0 or inv_keys[INV_K_SPACE]
         i.blast <- inv_buttons & 2 != 0 or inv_keys[INV_K_F]
+        inv_touch_input(i, inv_w, inv_h, INV_KEY_TURN * INV_DT)
         inv_mdx <- 0
         inv_mdy <- 0
         was = inv_wave
@@ -454,10 +491,15 @@ proc inv_draw() in any
         inv_str_mid(h / 10 + 9 * ts, "A GAME FOR TAMXOS", u, 0xFF5AD2)
         inv_draw_menu()
         inv_draw_scores(inv_menu_top() + INV_MENU_ITEMS * inv_menu_row() + 10 * u)
-        inv_str_mid(h - 14 * u, "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE", 1, 0x6A8CC8)
+        if inv_touch_on then
+            inv_str_mid(h - 14 * u, "TAP TO CHOOSE  LEFT THUMB AIMS  RIGHT FIRE GO BLAST", 1, 0x6A8CC8)
+        else
+            inv_str_mid(h - 14 * u, "MOUSE AIM  W S THRUST  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE", 1, 0x6A8CC8)
+        end
     elif st == INV_ST_PLAY then
         inv_draw_hud()
-        if not inv_mouse_taken then inv_str_mid(h / 2 + 30 * u, "CLICK TO FLY", u, 0xFFE27A) end
+        inv_touch_draw(inv_w, inv_h)
+        if not inv_mouse_taken and not inv_touch_on then inv_str_mid(h / 2 + 30 * u, "CLICK TO FLY", u, 0xFFE27A) end
     elif st == INV_ST_PAUSE then
         inv_draw_hud()
         inv_str_mid(h * 25 / 100, "PAUSED", 3 * u, 0xFFFFFF)
@@ -534,6 +576,7 @@ proc kmain(u: u64) -> u64 in boot
         sys_print("tamxinvaders: no raw keys\n")
         return 2
     end
+    sys_touch_raw(true)
     now0 = sys_uptime_ms()
     if inv_sound_init(now0) then sys_print("tamxinvaders: sound on\n") else sys_print("tamxinvaders: sound off\n") end
     inv_hs_load()

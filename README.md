@@ -14,7 +14,7 @@ repository. German: [docs/de/README.md](docs/de/README.md).
 | --- | --- | --- | --- | --- |
 | [Chat](docs/chat.md) | 1.0.0 | 1.1.0 | GPU | a chat with a language model on the graphics card, and `llm.tmxl`, which asks once into its log |
 | [GPU](docs/gpu.md) | 1.0.0 | 1.1.0 | – | a guest set: Debian's Linux with NVIDIA's driver, Ollama with its smallest model and ffmpeg, built on a PC with Docker |
-| [TamX Invaders](docs/tamxinvaders.md) | 1.1.1 | 1.3.0 | – | a 3D space game in glowing vector lines or lit low-poly faces, each with its own music: rocks that split, aliens, scrap for upgrades, the best ten runs |
+| [TamX Invaders](docs/tamxinvaders.md) | 1.2.0 | 1.4.0 | – | a 3D space game in glowing vector lines or lit low-poly faces, each with its own music: rocks that split, aliens, scrap for upgrades, the best ten runs |
 | [Video](docs/video.md) | 1.0.0 | 1.1.0 | GPU | a video player: the guest decodes on the graphics card, the window shows the pictures with sound |
 | [Videos](docs/videos.md) | 1.0.0 | 1.1.0 | Video, GPU | the list of the videos on the guest's disk; a row plays with Video |
 
