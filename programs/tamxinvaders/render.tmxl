@@ -1,8 +1,11 @@
--- TamXInvaders' drawing: the world through the ship's eyes as glowing vector lines that fade like a phosphor screen, the stars, the dust, the HUD and the texts; it draws only into the pixels it is given, so game_test.tmxl can try it on the host.
+-- TamXInvaders' drawing: the world through the ship's eyes as glowing vector lines that fade like a phosphor screen or as lit low-poly faces (lowpoly.tmxl), the stars, the dust, the HUD and the texts; it draws only into the pixels it is given, so game_test.tmxl can try it on the host.
 
--- The ways to draw the world; step 1 has the retro lines.
+use "lowpoly.tmxl"
+
+-- The ways to draw the world: the retro lines and the low-poly faces.
 const INV_MODE_RETRO: u64 = 0
-const INV_MODES: u64 = 1
+const INV_MODE_LOWPOLY: u64 = 1
+const INV_MODES: u64 = 2
 
 const INV_NEAR: f64 = 2.0
 const INV_STARS: u64 = 360
@@ -254,7 +257,11 @@ end
 
 -- Draws the world the way inv_mode says.
 proc inv_draw_world() in any
-    inv_draw_retro()
+    if inv_mode == INV_MODE_LOWPOLY then
+        inv_draw_lowpoly()
+    else
+        inv_draw_retro()
+    end
 end
 
 -- The retro world: stars, dust, rocks, aliens, scrap, shots, sparks and the blaster's beam as lines.
@@ -276,6 +283,12 @@ proc inv_draw_retro() in any
         sc = &inv_scraps[i]
         if sc.live then inv_draw_scrap(sc) end
     end
+    inv_draw_lines()
+end
+
+-- What glows in both looks: shots, sparks and the blaster's beam as lines.
+proc inv_draw_lines() in any
+    s = &inv_ship
     for i in 0 .. INV_SHOTS do
         sh = &inv_shots[i]
         if sh.live then

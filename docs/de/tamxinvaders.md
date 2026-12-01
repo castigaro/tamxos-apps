@@ -1,8 +1,8 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.0.1. Es zeigt, was
-das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, den
-FM-Synthesizer und den Mischer. Entscheidung:
+Ein Spiel im Weltraum für TamXOs ab 1.1.0, Version 1.1.0. Es zeigt, was
+das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
+allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
 [tamxinvaders.md](../tamxinvaders.md).
 
@@ -80,14 +80,15 @@ kann.
   im Arbeitsverzeichnis, Ihrem Home, wenn das Symbol das Spiel startet.
 
 Das Menü nimmt die Pfeile oder `W` und `S`, Enter oder Leertaste oder
-einen Klick. Es startet einen Lauf, schaltet die Grafik um (diese
-Version zeichnet leuchtende Vektorlinien; ein Low-Poly-Bild mit Licht
-folgt), schaltet die Musik an und aus und beendet. Das Fenster lässt
-sich in der Größe ändern und maximieren; das Spiel zeichnet in seiner
-Größe. Alle fünf Sekunden schreibt es seine Bildrate ins Log,
+einen Klick. Es startet einen Lauf, schaltet die Grafik zwischen Retro,
+leuchtenden Vektorlinien mit einem sanften Stück, und Low-Poly,
+beleuchteten Flächen mit einem schnelleren Synthesizer-Stück, um,
+schaltet die Musik an und aus und beendet. Das Fenster lässt sich in
+der Größe ändern und maximieren; das Spiel zeichnet in seiner Größe.
+Alle fünf Sekunden schreibt es seine Bildrate ins Log,
 `tamxinvaders: fps …` in `log <id>`, mit den Millisekunden, die ein
 Bild in der Welt, beim Zeichnen und beim Übertragen auf den Bildschirm
-braucht.
+braucht, und der längsten Lücke beim Versorgen des Tons.
 
 ## Wie es gebaut ist
 
@@ -96,10 +97,11 @@ braucht.
 | Datei | Enthält |
 | --- | --- |
 | `game.tmxl` | die Welt: Schiff, Brocken, Aliens, Schüsse, Schrott, Funken, Upgrades, Schwierigkeit, die besten zehn Läufe; keine Dienste |
-| `render.tmxl` | das Zeichnen in die Pixel des Fensters: die Sicht, Linien, Sterne, Staub, Netze, HUD, Scanner, Texte |
-| `sound.tmxl` | im Code erzeugte Effekte, ihre Platzierung, das FM-Stück |
+| `render.tmxl` | das Zeichnen in die Pixel des Fensters: die Sicht, die Retro-Linien, Sterne, Staub, Netze, HUD, Scanner, Texte |
+| `lowpoly.tmxl` | das Low-Poly-Zeichnen: Flächen beleuchtet und im Nebel, von fern nach nah sortiert, in Streifen auf allen Kernen gefüllt |
+| `sound.tmxl` | im Code erzeugte Effekte und Trommeln, ihre Platzierung, die beiden FM-Stücke |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Zustände und Menüs, der 60-Hz-Takt, die Datei der besten Läufe |
-| `game_test.tmxl` | der Host-Test der Welt und des Zeichnens |
+| `game_test.tmxl` | der Host-Test der Welt, beider Grafiken und des Synthesizer-Stücks |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
 | `app.txt` | Name, Version und das TamXOs, das es braucht |
 
@@ -144,8 +146,8 @@ braucht.
 
 - `render.tmxl` zeichnet nur in die Pixel, die es bekommt (`inv_frame`),
   sodass `game_test.tmxl` ein Bild in einen eigenen Puffer zeichnet.
-  `inv_draw_world` wählt nach `inv_mode`; Version 1.0 hat
-  `inv_draw_retro`.
+  `inv_draw_world` wählt nach `inv_mode`: `inv_draw_retro` oder
+  `inv_draw_lowpoly`.
 - Jedes Bild lässt zuerst das letzte auf ein Viertel verblassen
   (`inv_fade`), das Nachleuchten eines Phosphorschirms, und addiert dann
   darauf: `inv_add` addiert eine Farbe mit einer Stärke von 256 Teilen,
@@ -164,6 +166,25 @@ braucht.
 - HUD und Scanner sind Linien und die 8 × 8-Schrift des Kernels
   (`sys_font`), vergrößert; ab 900 × 560 Pixeln ist alles doppelt so
   groß (`inv_ui`).
+- **Low-Poly** (`lowpoly.tmxl`) nimmt die Flächen der Netze – das
+  Ikosaeder der Brocken, 24 für die Untertasse, 12 für den Würfel – in
+  die Sicht, dreht jede Normale von der Mitte des Netzes nach außen,
+  lässt die Rückseiten weg, schneidet den Rest an der nahen Ebene
+  (Sutherland–Hodgman, aus einem Dreieck werden bis zu zwei) und
+  projiziert ihn.
+- Die Farbe einer Fläche: Umgebungslicht, ein Scheinwerfer vom Auge,
+  eine warme Sonne und ein kühles Fülllicht, fest in der Welt, ein Rand,
+  wo sich die Fläche abwendet, und ein eigenes Leuchten für Aliens und
+  Schrott; dann die Farbe des Nebels mit dem Quadrat der Entfernung
+  (`inv_shade`).
+- Ein Zählsortieren über 1024 Tiefen-Eimer bringt die Flächen von fern
+  nach nah (Maleralgorithmus). `par_for` aus `lib/thread.tmxl` füllt
+  Streifen von 32 Zeilen auf allen Kernen, jeder mit dem Farbverlauf des
+  Himmels, den Sternen und jeder Fläche, die ihn kreuzt (`inv_raster`,
+  das kein Static benutzt, sodass Threads es nebeneinander ausführen);
+  ohne Threads, wie unter `tamxlc run`, füllt das Programm das Bild
+  selbst. Schüsse, Funken, der Strahl und der Staub bleiben leuchtende
+  Linien darüber.
 
 ### Klang
 
@@ -174,9 +195,25 @@ braucht.
   links oder rechts, je nachdem, wo sie in der Sicht geschahen, und
   werden mit der Entfernung leiser; die des Schiffs kommen aus der
   Mitte.
-- Das Stück läuft auf sechs FM-Kanälen, drei Flächen, einem Bass und
-  zwei Glockenkanälen, über a-Moll, F, C und G mit 80 Schlägen in der
-  Minute (`inv_mus_tick`, Achtel von 375 ms). Das Menü schaltet es aus.
+- Das Retro-Stück läuft auf sechs FM-Kanälen, drei Flächen, einem Bass
+  und zwei Glockenkanälen, über a-Moll, F, C und G mit 80 Schlägen in
+  der Minute (`inv_mus_tick`, Achtel von 375 ms).
+- Das Low-Poly-Stück läuft auf sieben: drei langsame Flächen, ein
+  kräftiger Oktavbass, zwei Kanäle eines hellen Sechzehntel-Arpeggios
+  und ein Lead mit Vibrato, über d-Moll, B, F und C mit 128 Schlägen in
+  der Minute (`inv_syn_tick`, Sechzehntel von 117 ms), dazu Kick, Snare
+  und Hi-Hat, erzeugt wie die Effekte und über den Mischer gespielt.
+  Alle 16 Takte baut es sich neu auf: zuerst Flächen, Bass und
+  Trommeln, ab dem fünften Takt Arpeggio und Snare, ab dem neunten der
+  Lead, in den letzten vier leise Sechzehntel-Hi-Hats.
+- Das Umschalten der Grafik wechselt das Stück (`inv_music_track`); das
+  Menü schaltet die Musik aus.
+- Der Mischer von `lib/audio` bleibt 60 ms vor der Uhr. Das Übertragen
+  eines großen Fensters dauert länger, deshalb schickt `inv_flush_fed`
+  das Bild in Streifen von rund 262144 Pixeln und versorgt den Ton
+  dazwischen. `sound gap` im Log ist die längste Lücke seit der letzten
+  Zeile und muss unter 60 ms bleiben; Version 1.0 versorgte den Ton
+  einmal je Bild und stockte in einem maximierten Fenster.
 
 ### Das Programm
 
@@ -194,18 +231,21 @@ braucht.
   der Absage ohne Fenster.
 - Ohne Fenster, wie unter `tamxlc run`, läuft eine feste Minute vom
   Startwert 1 und schreibt ihre Punkte ins Log (`inv_headless`).
-- Das Log: `ready`, `start`, `wave`, `pause`, `over`,
-  `highscores saved`, `bye` und alle fünf Sekunden `fps` mit den
-  Millisekunden, die ein Bild in den Takten, beim Zeichnen und beim
-  Übertragen braucht.
+- Das Log: `ready`, `graphics retro` oder `graphics low-poly`, `start`,
+  `wave`, `pause`, `over`, `highscores saved`, `bye` und alle fünf
+  Sekunden `fps` mit den Millisekunden, die ein Bild in den Takten, beim
+  Zeichnen und beim Übertragen braucht, und der `sound gap`.
 
 ### Messungen
 
-Auf `tamxos-next` (QEMU, 1280 × 800 mit Faktor 2) zeichnet ein Fenster
-von 1024 × 640 in 5 ms und überträgt in 18 ms, rund 40 Bilder in der
-Sekunde. Das Übertragen ist der Desktop von TamXOs, der das Fenster
-Pixel für Pixel über `fb_pixel` kopiert; ein schnelleres Kopieren wäre
-eine Runde in TamXOs.
+Auf `tamxos-next` (QEMU, vier Kerne, über den Web-Desktop betrachtet)
+zeichnet ein Fenster von 1024 × 640 in Low-Poly in 1 bis 2 ms und in
+Retro in 4 bis 5 ms und überträgt in 13 bis 14 ms, rund 55 bis 60
+Bilder in der Sekunde. Maximiert auf 1278 × 770 dauert das Übertragen
+20 ms, rund 40 Bilder in der Sekunde, und die Lücke beim Ton bleibt bei
+10 bis 20 ms. Das Übertragen ist der Desktop von TamXOs, der das
+Fenster Pixel für Pixel über `fb_pixel` kopiert; ein schnelleres
+Kopieren ist für TamXOs 1.3.0 geplant.
 
 ## Tests
 
@@ -215,8 +255,13 @@ eine Runde in TamXOs.
   Schrott, orange und grün; Ladung und Ziel des Blasters; die
   Schwierigkeit in den Wellen 1, 10 und 40; die besten Läufe hinein,
   heraus, als Text und zurück; eine ganze Minute zweimal vom selben
-  Startwert; die Pixel einer Linie und ein ganzes Bild.
+  Startwert; die Pixel einer Linie und ein ganzes Bild; die
+  geschlossenen Netze von Untertasse, Würfel und Brocken, die nahe
+  Ebene, die Folge von fern nach nah, ein gefülltes Dreieck und ein
+  Low-Poly-Bild; die ersten Takte des Synthesizer-Stücks, seine
+  Trommeln und das Zurückschalten.
 - `scripts/live-test.ps1`: installiert mit der Verknüpfung von tam und
-  ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, ein
-  Lauf mit Feuern, Drehen und Schub, die Pause, zurück zum Titel und
-  hinaus, das Log in seiner Folge, die Bildrate ausgegeben.
+  ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, auf
+  Low-Poly geschaltet, ein Lauf mit Feuern, Drehen und Schub, die Pause,
+  zurück zum Titel und hinaus, das Log in seiner Folge, die Bildrate
+  ausgegeben, die Lücke beim Ton unter 60 ms.

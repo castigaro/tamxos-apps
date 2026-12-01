@@ -1,8 +1,8 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.1.0 and later, version 1.0.1. It shows
-what the system can do: floating point, raw keys and mouse, the FM
-synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
+A game in space for TamXOs 1.1.0 and later, version 1.1.0. It shows
+what the system can do: floating point, raw keys and mouse, threads on
+every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
 
 ## Installing
@@ -77,12 +77,13 @@ good pilot can fly for a long time.
   directory, your home when the icon starts the game.
 
 The menu takes the arrows or `W` and `S`, Enter or Space, or a click.
-It starts a run, switches the graphics (this version draws glowing
-vector lines; a low-poly look with light follows), switches the music
-on and off, and quits. The window can be resized and maximized; the
-game draws at its size. Every five seconds it logs its frame rate,
-`tamxinvaders: fps …` in `log <id>`, with the milliseconds a frame
-spends in the world, the drawing and the flush to the screen.
+It starts a run, switches the graphics between retro, glowing vector
+lines with a soft piece, and low-poly, lit faces with a faster synth
+piece, switches the music on and off, and quits. The window can be
+resized and maximized; the game draws at its size. Every five seconds
+it logs its frame rate, `tamxinvaders: fps …` in `log <id>`, with the
+milliseconds a frame spends in the world, the drawing and the flush to
+the screen, and the longest gap in feeding the sound.
 
 ## How it is built
 
@@ -91,10 +92,11 @@ spends in the world, the drawing and the flush to the screen.
 | File | Holds |
 | --- | --- |
 | `game.tmxl` | the world: ship, rocks, aliens, shots, scrap, sparks, upgrades, difficulty, the best ten runs; no services |
-| `render.tmxl` | the drawing into the window's pixels: the view, lines, stars, dust, meshes, HUD, scanner, texts |
-| `sound.tmxl` | effects made in code, their placing, the FM piece |
+| `render.tmxl` | the drawing into the window's pixels: the view, the retro lines, stars, dust, meshes, HUD, scanner, texts |
+| `lowpoly.tmxl` | the low-poly drawing: faces lit and fogged, sorted far to near, filled in stripes on every core |
+| `sound.tmxl` | effects and drums made in code, their placing, the two FM pieces |
 | `main.tmxl` | the window, raw keys and mouse, states and menus, the 60 Hz tick, the file of the best runs |
-| `game_test.tmxl` | the host test of the world and the drawing |
+| `game_test.tmxl` | the host test of the world, both looks and the synth piece |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
 | `app.txt` | name, version and the TamXOs it needs |
 
@@ -134,8 +136,8 @@ spends in the world, the drawing and the flush to the screen.
 
 - `render.tmxl` draws only into the pixels it is given (`inv_frame`), so
   `game_test.tmxl` draws a frame into a buffer of its own.
-  `inv_draw_world` chooses by `inv_mode`; version 1.0 has
-  `inv_draw_retro`.
+  `inv_draw_world` chooses by `inv_mode`: `inv_draw_retro` or
+  `inv_draw_lowpoly`.
 - Each frame first lets the last one fade to a quarter (`inv_fade`), a
   phosphor screen's afterglow, then adds to it: `inv_add` adds a colour
   at a strength of 256 parts, each channel saturating, so crossing lines
@@ -152,6 +154,22 @@ spends in the world, the drawing and the flush to the screen.
 - The HUD and the scanner are lines and the kernel's 8 × 8 font
   (`sys_font`), scaled; from 900 × 560 pixels on everything is twice as
   big (`inv_ui`).
+- **Low-poly** (`lowpoly.tmxl`) takes the meshes' faces – the rocks'
+  icosahedron, 24 for the saucer, 12 for the cube – into the view, turns
+  each normal outward from the mesh's middle, drops the back faces, cuts
+  the rest at the near plane (Sutherland–Hodgman, a triangle becomes up
+  to two) and projects them.
+- A face's colour: ambient light, a headlight from the eye, a warm sun
+  and a cool fill light fixed in the world, a rim where the face turns
+  away and a glow of its own for aliens and scrap; then the fog's colour
+  with the square of the distance (`inv_shade`).
+- A counting sort over 1024 depth buckets puts the faces far to near
+  (painter's algorithm). `par_for` of `lib/thread.tmxl` fills stripes of
+  32 rows on every core, each the sky's gradient, the stars and every
+  face that crosses it (`inv_raster`, which uses no static, so threads
+  run it side by side); without threads, as under `tamxlc run`, the
+  program fills the frame itself. Shots, sparks, the beam and the dust
+  stay glowing lines on top.
 
 ### Sound
 
@@ -161,9 +179,25 @@ spends in the world, the drawing and the flush to the screen.
   variants. The world's sounds are placed left or right by where they
   happened in the view and fade with distance; the ship's own come from
   the middle.
-- The piece runs on six FM channels, three pads, a bass and two bell
-  channels, over A minor, F, C and G at 80 beats a minute
-  (`inv_mus_tick`, eighths of 375 ms). The menu switches it off.
+- The retro piece runs on six FM channels, three pads, a bass and two
+  bell channels, over A minor, F, C and G at 80 beats a minute
+  (`inv_mus_tick`, eighths of 375 ms).
+- The low-poly piece runs on seven: three slow pads, a punchy octave
+  bass, two channels of a bright sixteenth arpeggio and a lead with
+  vibrato, over D minor, B flat, F and C at 128 beats a minute
+  (`inv_syn_tick`, sixteenths of 117 ms), with kick, snare and hi-hat
+  made like the effects and played through the mixer. Every 16 bars it
+  builds up again: pads, bass and drums first, the arpeggio and the
+  snare from the fifth bar, the lead from the ninth, soft sixteenth
+  hats in the last four.
+- Switching the graphics switches the piece (`inv_music_track`); the
+  menu switches the music off.
+- The mixer of `lib/audio` stays 60 ms ahead of the clock. A big
+  window's flush takes longer than that, so `inv_flush_fed` sends the
+  frame in stripes of about 262144 pixels and feeds the sound between
+  them. The log's `sound gap` is the longest gap since the last line and
+  must stay below 60 ms; version 1.0 fed the sound once a frame and
+  stuttered in a maximized window.
 
 ### The program
 
@@ -180,16 +214,20 @@ spends in the world, the drawing and the flush to the screen.
   ran without a window.
 - Without a window, as under `tamxlc run`, a fixed minute from seed 1
   runs and logs its score (`inv_headless`).
-- The log: `ready`, `start`, `wave`, `pause`, `over`, `highscores saved`,
-  `bye`, and every five seconds `fps` with the milliseconds a frame
-  spends in the ticks, the drawing and the flush.
+- The log: `ready`, `graphics retro` or `graphics low-poly`, `start`,
+  `wave`, `pause`, `over`, `highscores saved`, `bye`, and every five
+  seconds `fps` with the milliseconds a frame spends in the ticks, the
+  drawing and the flush, and the `sound gap`.
 
 ### Measurements
 
-On `tamxos-next` (QEMU, 1280 × 800 at scale 2) a 1024 × 640 window
-draws in 5 ms and flushes in 18 ms, about 40 frames a second. The flush
-is TamXOs' desktop copying the window pixel by pixel through
-`fb_pixel`; a faster copy would be a round in TamXOs.
+On `tamxos-next` (QEMU, four cores, watched through the web desktop) a
+1024 × 640 window draws in 1 to 2 ms in low-poly and 4 to 5 ms in retro
+and flushes in 13 to 14 ms, about 55 to 60 frames a second. Maximized
+to 1278 × 770 the flush takes 20 ms, about 40 frames a second, and the
+sound gap stays at 10 to 20 ms. The flush is TamXOs' desktop copying the
+window pixel by pixel through `fb_pixel`; a faster copy is planned in
+TamXOs 1.3.0.
 
 ## Tests
 
@@ -198,8 +236,12 @@ is TamXOs' desktop copying the window pixel by pixel through
   the recovery; the upgrades in order and the scrap, orange and green;
   the blaster's charge and target; the difficulty at waves 1, 10 and
   40; the best runs in, out, as text and back; a whole minute twice
-  from one seed; a line's pixels and a whole frame.
+  from one seed; a line's pixels and a whole frame; the closed meshes
+  of the saucer, the cube and the rocks, the near plane, the order far
+  to near, a filled triangle and a low-poly frame; the synth piece's
+  first bars, its drums and the switch back.
 - `scripts/live-test.ps1`: installed with tam's shortcut and its
-  picture, started from a shell window of a throwaway user, a run with
-  firing, turning and thrust, the pause, back to the title and out, the
-  log in order, the frame rate printed.
+  picture, started from a shell window of a throwaway user, switched to
+  low-poly, a run with firing, turning and thrust, the pause, back to
+  the title and out, the log in order, the frame rate printed, the sound
+  gap below 60 ms.

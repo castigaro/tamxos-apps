@@ -1,0 +1,476 @@
+-- TamXInvaders' second look: the world as filled low-poly faces lit by a warm sun, a cool fill light and a rim, fading into a deep blue fog, sorted far to near and drawn in stripes on every core; shots, sparks and the beam stay glowing lines.
+
+use "/lib/sys.tmxl"
+use "/lib/thread.tmxl"
+
+const INV_TRIS: u64 = 6144
+const INV_BUCKETS: u64 = 1024
+-- The rows of one stripe that a thread fills.
+const INV_STRIP_ROWS: u64 = 32
+const INV_SKY_TOP: u32 = 0x060A1C
+const INV_SKY_BOT: u32 = 0x100C26
+const INV_FOG_COLOR: u32 = 0x0B0C22
+
+-- What the threads draw: the frame, the triangles far to near, the stars and the sky's two colours.
+record InvJob
+    px      : @u32
+    w       : u64
+    h       : u64
+    xy      : @f64
+    color   : @u32
+    order   : @u64
+    n       : u64
+    stars   : @u64
+    star_c  : @u32
+    star_a  : @u32
+    nstars  : u64
+    rows    : u64
+    top     : u32
+    bot     : u32
+end
+
+-- The frame's triangles: three projected corners each, a colour, a depth bucket, and their order far to near.
+static inv_tri_xy : [f64; 36864]
+static inv_tri_c : [u32; 6144]
+static inv_tri_z : [u64; 6144]
+static inv_tri_order : [u64; 6144]
+static inv_tri_n : u64
+static inv_bucket : [u64; 1025]
+-- The stars on screen: x in the low half and y in the high half, their colour and strength.
+static inv_lp_star : [u64; 360]
+static inv_lp_star_c : [u32; 360]
+static inv_lp_star_a : [u32; 360]
+static inv_lp_nstars : u64
+static inv_job : InvJob
+static inv_job_lock : u64 shared
+static inv_job_at : @InvJob guarded by inv_job_lock
+-- The sun and the fill light as directions towards them in the view, and the colours of a face.
+static inv_sun_x : f64
+static inv_sun_y : f64
+static inv_sun_z : f64
+static inv_fill_x : f64
+static inv_fill_y : f64
+static inv_fill_z : f64
+static inv_one_color : [u32; 1]
+static inv_rock_colors : [u32; 6] = [0x8C8478, 0x7A8494, 0x96806A, 0x6E7C78, 0x9A9488, 0x7C7068]
+-- The saucer's 24 faces: a band from the rim to the dome's ring, the dome and the underside, and their colours.
+static inv_alien_f : [u64; 72] = [8, 1, 2, 8, 2, 9, 9, 2, 3, 9, 3, 4, 9, 4, 10, 10, 4, 5, 10, 5, 6, 10, 6, 11, 11, 6, 7, 11, 7, 0, 11, 0, 8, 8, 0, 1, 8, 9, 12, 9, 10, 12, 10, 11, 12, 11, 8, 12, 0, 1, 13, 1, 2, 13, 2, 3, 13, 3, 4, 13, 4, 5, 13, 5, 6, 13, 6, 7, 13, 7, 0, 13]
+static inv_alien_fc : [u32; 24] = [0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0xD8489E, 0x7CE8FF, 0x7CE8FF, 0x7CE8FF, 0x7CE8FF, 0x8A2E70, 0x8A2E70, 0x8A2E70, 0x8A2E70, 0x8A2E70, 0x8A2E70, 0x8A2E70, 0x8A2E70]
+-- The scrap cube's twelve faces.
+static inv_cube_f : [u64; 36] = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]
+
+-- The smallest integer from v up, held to 0 .. hi.
+proc inv_ceil_c(v: f64, hi: u64) -> u64 in any
+    if v <= 0.0 then return 0 end
+    if v >= hi as f64 then return hi end
+    var k = v as u64
+    if (k as f64) < v then k <- k + 1 end
+    if k > hi then k <- hi end
+    return k
+end
+
+-- The colour t of 256 of the way from a to b.
+proc inv_mix_c(a: u32, b: u32, t: u32) -> u32 in any
+    s = 256 - t
+    r = (((a >> 16) & 0xFF) * s + ((b >> 16) & 0xFF) * t) >> 8
+    g = (((a >> 8) & 0xFF) * s + ((b >> 8) & 0xFF) * t) >> 8
+    l = ((a & 0xFF) * s + (b & 0xFF) * t) >> 8
+    return (r << 16) | (g << 8) | l
+end
+
+-- Adds a of 256 parts of a colour to pixel i, each channel up to its brightest.
+proc inv_px_add(px: @u32, i: u64, color: u32, a: u32) in any
+    p = px[i]
+    var r = ((p >> 16) & 0xFF) + ((((color >> 16) & 0xFF) * a) >> 8)
+    var g = ((p >> 8) & 0xFF) + ((((color >> 8) & 0xFF) * a) >> 8)
+    var b = (p & 0xFF) + (((color & 0xFF) * a) >> 8)
+    if r > 255 then r <- 255 end
+    if g > 255 then g <- 255 end
+    if b > 255 then b <- 255 end
+    px[i] <- (r << 16) | (g << 8) | b
+end
+
+-- Fills rows y0 to y1 of the job's frame: the sky, the stars, then every triangle far to near; it uses no static, so threads run it side by side.
+proc inv_raster(j: @InvJob, y0: u64, y1: u64) in any
+    px = j.px
+    w = j.w
+    h = j.h
+    for y in y0 .. y1 do
+        c = inv_mix_c(j.top, j.bot, (y * 256 / h) as u32)
+        row = y * w
+        for x in 0 .. w do px[row + x] <- c end
+    end
+    stars = j.stars
+    for s in 0 .. j.nstars do
+        sx = stars[s] & 0xFFFFFFFF
+        sy = stars[s] >> 32
+        if sy >= y0 and sy < y1 and sx < w then
+            a = j.star_a[s]
+            inv_px_add(px, sy * w + sx, j.star_c[s], a)
+            if a > 160 and sx + 1 < w then inv_px_add(px, sy * w + sx + 1, j.star_c[s], a / 3) end
+        end
+    end
+    xy = j.xy
+    fy0 = y0 as f64
+    fy1 = y1 as f64
+    for k in 0 .. j.n do
+        t = j.order[k]
+        ax = xy[t * 6]
+        ay = xy[t * 6 + 1]
+        bx = xy[t * 6 + 2]
+        by = xy[t * 6 + 3]
+        cx = xy[t * 6 + 4]
+        cy = xy[t * 6 + 5]
+        var ymin = ay
+        if by < ymin then ymin <- by end
+        if cy < ymin then ymin <- cy end
+        var ymax = ay
+        if by > ymax then ymax <- by end
+        if cy > ymax then ymax <- cy end
+        if ymax <= fy0 or ymin >= fy1 then continue end
+        var rs = inv_ceil_c(ymin - 0.5, h)
+        var re = inv_ceil_c(ymax - 0.5, h)
+        if rs < y0 then rs <- y0 end
+        if re > y1 then re <- y1 end
+        color = j.color[t]
+        for row in rs .. re do
+            yc = (row as f64) + 0.5
+            var xl = 1.0e18
+            var xr = -1.0e18
+            if (ay <= yc and yc < by) or (by <= yc and yc < ay) then
+                x = ax + (yc - ay) * (bx - ax) / (by - ay)
+                if x < xl then xl <- x end
+                if x > xr then xr <- x end
+            end
+            if (by <= yc and yc < cy) or (cy <= yc and yc < by) then
+                x = bx + (yc - by) * (cx - bx) / (cy - by)
+                if x < xl then xl <- x end
+                if x > xr then xr <- x end
+            end
+            if (cy <= yc and yc < ay) or (ay <= yc and yc < cy) then
+                x = cx + (yc - cy) * (ax - cx) / (ay - cy)
+                if x < xl then xl <- x end
+                if x > xr then xr <- x end
+            end
+            if xl < xr then
+                xs = inv_ceil_c(xl - 0.5, w)
+                xe = inv_ceil_c(xr - 0.5, w)
+                base = row * w
+                for x in xs .. xe do px[base + x] <- color end
+            end
+        end
+    end
+end
+
+-- A thread's share of the frame: stripe i of the job.
+proc inv_strip_worker(i: u64) in worker
+    var j: @InvJob = 0
+    locked inv_job_lock do
+        j <- inv_job_at
+    end
+    y0 = i * j.rows
+    var y1 = y0 + j.rows
+    if y1 > j.h then y1 <- j.h end
+    if y0 < y1 then inv_raster(j, y0, y1) end
+end
+
+-- Stores a triangle of view-space corners in front of the near plane: projected, with its colour and the bucket of its mean depth.
+proc inv_tri_put(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, color: u32) in any
+    n = inv_tri_n
+    if n >= INV_TRIS then return end
+    sax = inv_cx0 + ax * inv_focal / az
+    say = inv_cy0 - ay * inv_focal / az
+    sbx = inv_cx0 + bx * inv_focal / bz
+    sby = inv_cy0 - by * inv_focal / bz
+    scx = inv_cx0 + cx * inv_focal / cz
+    scy = inv_cy0 - cy * inv_focal / cz
+    fw = inv_fw as f64
+    fh = inv_fh as f64
+    if sax < 0.0 and sbx < 0.0 and scx < 0.0 then return end
+    if sax > fw and sbx > fw and scx > fw then return end
+    if say < 0.0 and sby < 0.0 and scy < 0.0 then return end
+    if say > fh and sby > fh and scy > fh then return end
+    inv_tri_xy[n * 6] <- sax
+    inv_tri_xy[n * 6 + 1] <- say
+    inv_tri_xy[n * 6 + 2] <- sbx
+    inv_tri_xy[n * 6 + 3] <- sby
+    inv_tri_xy[n * 6 + 4] <- scx
+    inv_tri_xy[n * 6 + 5] <- scy
+    inv_tri_c[n] <- color
+    var k = ((az + bz + cz) / 3.0 / INV_FOG * (INV_BUCKETS as f64)) as u64
+    if k >= INV_BUCKETS then k <- INV_BUCKETS - 1 end
+    inv_tri_z[n] <- k
+    inv_tri_n <- n + 1
+end
+
+-- Adds a triangle of view-space corners: cut at the near plane into one or two triangles first where it crosses it.
+proc inv_tri_add(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, color: u32) in any
+    if az < INV_NEAR and bz < INV_NEAR and cz < INV_NEAR then return end
+    if az >= INV_NEAR and bz >= INV_NEAR and cz >= INV_NEAR then
+        inv_tri_put(ax, ay, az, bx, by, bz, cx, cy, cz, color)
+        return
+    end
+    var vx: [f64; 3]
+    var vy: [f64; 3]
+    var vz: [f64; 3]
+    vx[0] <- ax
+    vy[0] <- ay
+    vz[0] <- az
+    vx[1] <- bx
+    vy[1] <- by
+    vz[1] <- bz
+    vx[2] <- cx
+    vy[2] <- cy
+    vz[2] <- cz
+    var qx: [f64; 4]
+    var qy: [f64; 4]
+    var qz: [f64; 4]
+    var n: u64 = 0
+    for e in 0 .. 3 do
+        s = e
+        t = (e + 1) % 3
+        s_in = vz[s] >= INV_NEAR
+        t_in = vz[t] >= INV_NEAR
+        if s_in then
+            qx[n] <- vx[s]
+            qy[n] <- vy[s]
+            qz[n] <- vz[s]
+            n <- n + 1
+        end
+        if s_in != t_in then
+            f = (INV_NEAR - vz[s]) / (vz[t] - vz[s])
+            qx[n] <- vx[s] + (vx[t] - vx[s]) * f
+            qy[n] <- vy[s] + (vy[t] - vy[s]) * f
+            qz[n] <- INV_NEAR
+            n <- n + 1
+        end
+    end
+    if n >= 3 then inv_tri_put(qx[0], qy[0], qz[0], qx[1], qy[1], qz[1], qx[2], qy[2], qz[2], color) end
+    if n == 4 then inv_tri_put(qx[0], qy[0], qz[0], qx[2], qy[2], qz[2], qx[3], qy[3], qz[3], color) end
+end
+
+-- The colour of a face of a base colour with outward unit normal (nx, ny, nz) at view point (mx, my, mz): ambient light, a headlight from the eye, the warm sun, the cool fill light, a rim where the face turns away and the glow of its own, then the fog at distance d.
+proc inv_shade(base: u32, nx: f64, ny: f64, nz: f64, mx: f64, my: f64, mz: f64, d: f64, glow: f64) -> u32 in any
+    sun = inv_maxf(0.0, nx * inv_sun_x + ny * inv_sun_y + nz * inv_sun_z)
+    fill = inv_maxf(0.0, nx * inv_fill_x + ny * inv_fill_y + nz * inv_fill_z)
+    m = float.sqrt(mx * mx + my * my + mz * mz) + 0.000001
+    facing = inv_maxf(0.0, -(nx * mx + ny * my + nz * mz) / m)
+    rim = (1.0 - facing) * (1.0 - facing)
+    kr = 0.20 + facing * 0.35 + sun * 0.85 + fill * 0.20 + rim * 0.25 + glow
+    kg = 0.21 + facing * 0.35 + sun * 0.78 + fill * 0.30 + rim * 0.32 + glow
+    kb = 0.26 + facing * 0.38 + sun * 0.66 + fill * 0.50 + rim * 0.45 + glow
+    var r = (((base >> 16) & 0xFF) as f64) * kr
+    var g = (((base >> 8) & 0xFF) as f64) * kg
+    var b = ((base & 0xFF) as f64) * kb
+    if r > 255.0 then r <- 255.0 end
+    if g > 255.0 then g <- 255.0 end
+    if b > 255.0 then b <- 255.0 end
+    lit = ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+    var k = d / INV_FOG
+    if k > 1.0 then k <- 1.0 end
+    return inv_mix_c(lit, INV_FOG_COLOR, (k * k * 256.0) as u32)
+end
+
+-- The faces of a mesh whose view-space corners are in inv_tx, inv_ty, inv_tz around the middle (ox, oy, oz) at distance d: each normal turned outward from the middle, back faces dropped, the rest shaded with colour k % ncols of cols and its own glow and added.
+proc inv_mesh_faces(f: @u64, nf: u64, cols: @u32, ncols: u64, ox: f64, oy: f64, oz: f64, d: f64, glow: f64) in any
+    for k in 0 .. nf do
+        i = f[k * 3]
+        j = f[k * 3 + 1]
+        l = f[k * 3 + 2]
+        ax = inv_tx[i]
+        ay = inv_ty[i]
+        az = inv_tz[i]
+        bx = inv_tx[j]
+        by = inv_ty[j]
+        bz = inv_tz[j]
+        cx = inv_tx[l]
+        cy = inv_ty[l]
+        cz = inv_tz[l]
+        ux = bx - ax
+        uy = by - ay
+        uz = bz - az
+        vx = cx - ax
+        vy = cy - ay
+        vz = cz - az
+        var nx = uy * vz - uz * vy
+        var ny = uz * vx - ux * vz
+        var nz = ux * vy - uy * vx
+        mx = (ax + bx + cx) / 3.0
+        my = (ay + by + cy) / 3.0
+        mz = (az + bz + cz) / 3.0
+        if nx * (mx - ox) + ny * (my - oy) + nz * (mz - oz) < 0.0 then
+            nx <- -nx
+            ny <- -ny
+            nz <- -nz
+        end
+        if nx * mx + ny * my + nz * mz >= 0.0 then continue end
+        len = float.sqrt(nx * nx + ny * ny + nz * nz)
+        if len < 0.000000001 then continue end
+        color = inv_shade(cols[k % ncols], nx / len, ny / len, nz / len, mx, my, mz, d, glow)
+        inv_tri_add(ax, ay, az, bx, by, bz, cx, cy, cz, color)
+    end
+end
+
+-- Puts the frame's triangles in order far to near: a counting sort over the depth buckets.
+proc inv_tri_sort() in any
+    for b in 0 .. INV_BUCKETS + 1 do inv_bucket[b] <- 0 end
+    for t in 0 .. inv_tri_n do
+        k = INV_BUCKETS - 1 - inv_tri_z[t]
+        inv_bucket[k + 1] <- inv_bucket[k + 1] + 1
+    end
+    for b in 0 .. INV_BUCKETS do inv_bucket[b + 1] <- inv_bucket[b + 1] + inv_bucket[b] end
+    for t in 0 .. inv_tri_n do
+        k = INV_BUCKETS - 1 - inv_tri_z[t]
+        inv_tri_order[inv_bucket[k]] <- t
+        inv_bucket[k] <- inv_bucket[k] + 1
+    end
+end
+
+-- The stars that lie ahead, projected into inv_lp_star.
+proc inv_lp_stars() in any
+    s = &inv_ship
+    var n: u64 = 0
+    for i in 0 .. INV_STARS do
+        z = inv_star_x[i] * s.fx + inv_star_y[i] * s.fy + inv_star_z[i] * s.fz
+        if z > 0.1 then
+            x = inv_star_x[i] * s.rx + inv_star_y[i] * s.ry + inv_star_z[i] * s.rz
+            y = inv_star_x[i] * s.ux + inv_star_y[i] * s.uy + inv_star_z[i] * s.uz
+            sx = inv_cx0 + x * inv_focal / z
+            sy = inv_cy0 - y * inv_focal / z
+            if sx >= 0.0 and sy >= 0.0 and sx < inv_fw as f64 and sy < inv_fh as f64 then
+                inv_lp_star[n] <- (sx as u64) | ((sy as u64) << 32)
+                var color: u32 = 0xC8D8FF
+                if i % 7 == 0 then color <- 0xFFE0B0 end
+                inv_lp_star_c[n] <- color
+                inv_lp_star_a[n] <- inv_star_b[i]
+                n <- n + 1
+            end
+        end
+    end
+    inv_lp_nstars <- n
+end
+
+-- The rocks, the aliens and the scrap as faces into the frame's list.
+proc inv_lp_meshes() in any
+    s = &inv_ship
+    for i in 0 .. INV_ROCKS do
+        rk = &inv_rocks[i]
+        if not rk.live then continue end
+        rx = inv_delta(rk.x - s.x)
+        ry = inv_delta(rk.y - s.y)
+        rz = inv_delta(rk.z - s.z)
+        d = float.sqrt(rx * rx + ry * ry + rz * rz)
+        r = inv_rock_radius(rk.size)
+        if d >= INV_FOG or rx * s.fx + ry * s.fy + rz * s.fz < -r then continue end
+        c = inv_cos(rk.ang)
+        n = inv_sin(rk.ang)
+        base = rk.shape * INV_ROCK_VERTS * 3
+        for v in 0 .. INV_ROCK_VERTS do
+            px = inv_rock_v[base + v * 3] * r
+            py = inv_rock_v[base + v * 3 + 1] * r
+            pz = inv_rock_v[base + v * 3 + 2] * r
+            kd = rk.ax * px + rk.ay * py + rk.az * pz
+            qx = px * c + (rk.ay * pz - rk.az * py) * n + rk.ax * kd * (1.0 - c)
+            qy = py * c + (rk.az * px - rk.ax * pz) * n + rk.ay * kd * (1.0 - c)
+            qz = pz * c + (rk.ax * py - rk.ay * px) * n + rk.az * kd * (1.0 - c)
+            inv_view(rx + qx, ry + qy, rz + qz)
+            inv_tx[v] <- inv_vx
+            inv_ty[v] <- inv_vy
+            inv_tz[v] <- inv_vz
+        end
+        inv_view(rx, ry, rz)
+        inv_one_color[0] <- inv_rock_colors[rk.shape % 6]
+        inv_mesh_faces(&inv_rock_f[0], INV_ROCK_FACES, &inv_one_color[0], 1, inv_vx, inv_vy, inv_vz, d, 0.0)
+    end
+    for i in 0 .. INV_ALIENS do
+        al = &inv_aliens[i]
+        if not al.live then continue end
+        rx = inv_delta(al.x - s.x)
+        ry = inv_delta(al.y - s.y)
+        rz = inv_delta(al.z - s.z)
+        d = float.sqrt(rx * rx + ry * ry + rz * rz)
+        if d >= INV_FOG or rx * s.fx + ry * s.fy + rz * s.fz < -30.0 then continue end
+        c = inv_cos(al.ang)
+        n = inv_sin(al.ang)
+        for v in 0 .. INV_ALIEN_VERTS do
+            px = inv_alien_v[v * 3] * 14.0
+            py = inv_alien_v[v * 3 + 1] * 14.0
+            pz = inv_alien_v[v * 3 + 2] * 14.0
+            inv_view(rx + px * c - pz * n, ry + py, rz + px * n + pz * c)
+            inv_tx[v] <- inv_vx
+            inv_ty[v] <- inv_vy
+            inv_tz[v] <- inv_vz
+        end
+        inv_view(rx, ry + 2.0, rz)
+        inv_mesh_faces(&inv_alien_f[0], 24, &inv_alien_fc[0], 24, inv_vx, inv_vy, inv_vz, d, 0.3)
+    end
+    for i in 0 .. INV_SCRAPS do
+        sc = &inv_scraps[i]
+        if not sc.live then continue end
+        rx = inv_delta(sc.x - s.x)
+        ry = inv_delta(sc.y - s.y)
+        rz = inv_delta(sc.z - s.z)
+        d = float.sqrt(rx * rx + ry * ry + rz * rz)
+        if d >= INV_FOG or rx * s.fx + ry * s.fy + rz * s.fz < -10.0 then continue end
+        if sc.life < 5.0 and (inv_blink / 6) % 2 == 0 then continue end
+        c = inv_cos(sc.ang)
+        n = inv_sin(sc.ang)
+        for v in 0 .. 8 do
+            px = inv_cube_v[v * 3] * 5.0
+            py = inv_cube_v[v * 3 + 1] * 5.0
+            pz = inv_cube_v[v * 3 + 2] * 5.0
+            qx = px * c - pz * n
+            qz = px * n + pz * c
+            qy = py * c - qz * n
+            qz2 = py * n + qz * c
+            inv_view(rx + qx, ry + qy, rz + qz2)
+            inv_tx[v] <- inv_vx
+            inv_ty[v] <- inv_vy
+            inv_tz[v] <- inv_vz
+        end
+        inv_view(rx, ry, rz)
+        var color = INV_C_SCRAP
+        if sc.repair then color <- INV_C_REPAIR end
+        inv_one_color[0] <- color
+        inv_mesh_faces(&inv_cube_f[0], 12, &inv_one_color[0], 1, inv_vx, inv_vy, inv_vz, d, 0.3)
+    end
+end
+
+-- The low-poly world: the lights turned into the view, the stars and faces collected and sorted, the frame filled in stripes on every core (or here when no thread starts), then the glowing lines on top.
+proc inv_draw_lowpoly() in any
+    inv_sky_init()
+    inv_view(0.55, 0.62, -0.56)
+    inv_sun_x <- inv_vx
+    inv_sun_y <- inv_vy
+    inv_sun_z <- inv_vz
+    inv_view(-0.6, -0.35, 0.72)
+    inv_fill_x <- inv_vx
+    inv_fill_y <- inv_vy
+    inv_fill_z <- inv_vz
+    inv_tri_n <- 0
+    inv_lp_stars()
+    inv_lp_meshes()
+    inv_tri_sort()
+    j = &inv_job
+    j.px <- inv_fb
+    j.w <- inv_fw
+    j.h <- inv_fh
+    j.xy <- &inv_tri_xy[0]
+    j.color <- &inv_tri_c[0]
+    j.order <- &inv_tri_order[0]
+    j.n <- inv_tri_n
+    j.stars <- &inv_lp_star[0]
+    j.star_c <- &inv_lp_star_c[0]
+    j.star_a <- &inv_lp_star_a[0]
+    j.nstars <- inv_lp_nstars
+    j.rows <- INV_STRIP_ROWS
+    j.top <- INV_SKY_TOP
+    j.bot <- INV_SKY_BOT
+    locked inv_job_lock do
+        inv_job_at <- j
+    end
+    strips = (inv_fh + INV_STRIP_ROWS - 1) / INV_STRIP_ROWS
+    if not par_for(strips, inv_strip_worker) then inv_raster(j, 0, inv_fh) end
+    inv_draw_dust()
+    inv_draw_lines()
+end
