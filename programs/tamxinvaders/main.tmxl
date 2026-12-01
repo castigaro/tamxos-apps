@@ -230,6 +230,7 @@ proc inv_on_key(code: u64, down: bool) in any
     if not down then return end
     if code == INV_K_F11 then
         if sys_fullscreen_toggle() then sys_print("tamxinvaders: full screen on\n") else sys_print("tamxinvaders: full screen off\n") end
+        inv_sound_pump(sys_uptime_ms())
         return
     end
     st = inv_state
@@ -298,9 +299,12 @@ proc inv_resize(w: u64, h: u64) in any
     inv_w <- w
     inv_h <- h
     for i in 0 .. w * h do inv_px[i] <- 0 end
+    inv_sound_pump(sys_uptime_ms())
     inv_draw()
+    inv_sound_pump(sys_uptime_ms())
     sys_resize(w, h)
-    sys_flush(0, 0, w, h)
+    inv_sound_pump(sys_uptime_ms())
+    inv_flush_fed()
 end
 
 -- One event of the window; false when it was closed.
