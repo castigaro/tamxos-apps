@@ -15,7 +15,7 @@ seinem eigenen Repository. Englisch: [README.md](../../README.md).
 | --- | --- | --- | --- | --- |
 | [Chat](chat.md) | 1.0.0 | 1.1.0 | GPU | ein Chat mit einem Sprachmodell auf der Grafikkarte, und `llm.tmxl`, das einmal fragt und ins Log schreibt |
 | [GPU](gpu.md) | 1.0.0 | 1.1.0 | – | ein Gastset: Debians Linux mit NVIDIAs Treiber, Ollama mit seinem kleinsten Modell und ffmpeg, gebaut auf einem PC mit Docker |
-| [TamX Invaders](tamxinvaders.md) | 1.3.1 | 1.4.0 | – | ein 3D-Weltraumspiel in leuchtenden Vektorlinien oder beleuchteten Low-Poly-Flächen, jede mit eigener Musik: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
+| [TamX Invaders](tamxinvaders.md) | 1.4.2 | 1.4.0 | – | ein 3D-Weltraumspiel in leuchtenden Vektorlinien oder beleuchteten Low-Poly-Flächen, jede mit eigener Musik: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
 | [Video](video.md) | 1.0.0 | 1.1.0 | GPU | ein Videoplayer: Der Gast dekodiert auf der Grafikkarte, das Fenster zeigt die Bilder mit Ton |
 | [Videos](videos.md) | 1.0.0 | 1.1.0 | Video, GPU | die Liste der Videos auf der Platte des Gasts; eine Zeile spielt mit Video |
 
@@ -25,7 +25,10 @@ Jedes Paket wird für sich installiert, wie seine Seite es sagt: welches
 TamXOs es braucht, welche Pakete es benutzt, was es sonst braucht, und
 die Schritte. Installieren heißt immer einen Ordner kopieren: den eines
 Programms nach `/programs/<Name>/`, die Dateien eines Gastsets nach
-`/vm/<Name>/`.
+`/vm/<Name>/`. Ein Programm mit Download hat ein mitlaufendes Release
+`<Name>-latest`, dessen `<Name>.zip` immer die neueste Version enthält;
+`scripts/release-app.ps1 -Name <Name>` baut dieses ZIP und ersetzt es
+mit `-Publish`. TamX Invaders hat eines, `tamxinvaders-latest`.
 
 ## Testen und die Skripte
 

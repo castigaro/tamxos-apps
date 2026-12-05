@@ -11,15 +11,27 @@ allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 Das Spiel braucht TamXOs ab 1.4.0 (ab 1.3.0 für seine Version 1.1.1, ab 1.1.0 für 1.1.0); `version` in einer Shell nennt das
 laufende. Sonst braucht es nichts.
 
-1. Den Ordner `programs/tamxinvaders` dieses Repositorys nach
-   `/programs/` auf dem TamXOs kopieren, als Admin, da nur Admins dort
-   Einträge anlegen dürfen:
+1. Den Ordner `tamxinvaders` besorgen: aus `tamxinvaders.zip` des
+   Releases `tamxinvaders-latest` dieses Repositorys, das immer die
+   neueste Version führt, oder als `programs/tamxinvaders` eines
+   Checkouts.
+2. Ihn nach `/programs/` auf dem TamXOs kopieren, als Admin, da nur
+   Admins dort Einträge anlegen dürfen. Ohne Netz ihn auf einen USB-Stick
+   mit FAT32 oder exFAT entpacken, den Stick einstecken und einhängen
+   (`mount` listet die Partitionen und fragt nach einer), dann kopieren:
 
    ```
-   scp -O -r programs/tamxinvaders <Admin>@<Adresse>:/programs/
+   mount
+   cp -r /mnt/<Stick>/tamxinvaders /programs/
    ```
 
-2. Es startet mit `start /programs/tamxinvaders`. Um es mit seinem
+   Über das Netz, nach `access ssh on` und mit Passwort oder Schlüssel:
+
+   ```
+   scp -O -r tamxinvaders <Admin>@<Adresse>:/programs/
+   ```
+
+3. Es startet mit `start /programs/tamxinvaders`. Um es mit seinem
    eigenen Bild auf den Desktop zu legen, auf freier Fläche die rechte
    Maustaste drücken und `new shortcut...` wählen oder in einer Shell
    eingeben:
