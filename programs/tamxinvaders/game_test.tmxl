@@ -1,4 +1,4 @@
--- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth piece, 17 the fingers, 18 the layout on small windows.
+-- Host test of TamX Invaders' world (game.tmxl), drawing (render.tmxl, lowpoly.tmxl) and music (sound.tmxl): 1 the sine, 2 the splitting, 3 a volley that flies and hits, 4 damage, waiting and recovery, 5 the upgrades and the scrap, 6 the blaster, 7 the difficulty, 8 the best runs, 9 a whole run twice from one seed, 10 drawing, 11 to 15 the low-poly look, 16 the synth and the retro piece, 17 the fingers, 18 the layout on small windows, 19 the waves, armoured aliens, points by wave and the throttle.
 
 use "game.tmxl"
 use "render.tmxl"
@@ -112,7 +112,7 @@ proc t_inv() -> u64 in any
     if inv_ship.alive or inv_ship.energy != 0.0 then return 4 end
     inv_reset(6, false)
     t_rocks_clear()
-    inv_ship.scrap <- 80.0
+    inv_ship.scrap <- 75.0
     t_scrap_here(false)
     inv_step()
     if inv_ship.cannons != 3 or inv_ship.ups != 1 or inv_ship.scrap != 0.0 then return 5 end
@@ -139,11 +139,11 @@ proc t_inv() -> u64 in any
     inv_input.blast <- false
     if inv_ship.charge != 0.0 or inv_beam <= 0.0 or t_rocks(3) + t_rocks(2) + t_rocks(1) != 0 then return 6 end
     inv_wave <- 1
-    if inv_alien_max() != 0 or inv_rock_target() != 20 or not t_near(inv_alien_gap(), 4.75, 0.001) then return 7 end
+    if inv_alien_max() != 1 or inv_rock_target() != 27 or not t_near(inv_alien_gap(), 4.75, 0.001) then return 7 end
     inv_wave <- 10
-    if inv_alien_max() != 5 or inv_rock_target() != 56 or not t_near(inv_alien_gap(), 2.5, 0.001) then return 7 end
+    if inv_alien_max() != 7 or inv_rock_target() != 75 or not t_near(inv_alien_gap(), 2.5, 0.001) then return 7 end
     inv_wave <- 40
-    if inv_alien_max() != 8 or inv_rock_target() != 72 or not t_near(inv_alien_gap(), 1.6, 0.001) then return 7 end
+    if inv_alien_max() != 12 or inv_rock_target() != 96 or not t_near(inv_alien_gap(), 0.6, 0.001) then return 7 end
     inv_hs_n <- 0
     if inv_hs_rank(0) != INV_NONE or inv_hs_insert(500, &"ABC".bytes[0]) != 0 or inv_hs_insert(900, &"XYZ".bytes[0]) != 0 or inv_hs_insert(100, &"DEF".bytes[0]) != 2 then return 8 end
     var hs: [u8; 512]
@@ -183,7 +183,72 @@ proc t_inv() -> u64 in any
         if t_inv_px[i] != 0 then lit <- lit + 1 end
     end
     if lit < 300 then return 10 end
+    w = t_waves()
+    if w != 0 then return w end
     return t_lowpoly()
+end
+
+-- 19: the waves' rocks, aliens and difficulty; a cleared wave's banner and bonus, doubled without a hit, then the next wave; an armoured alien; points by wave; the throttle.
+proc t_waves() -> u64 in any
+    if inv_wave_rocks(1) != 8 or inv_wave_rocks(5) != 19 or inv_wave_rocks(10) != 32 or inv_wave_rocks(40) != 40 then return 19 end
+    if inv_wave_aliens(1) != 0 or inv_wave_aliens(2) != 1 or inv_wave_aliens(4) != 4 or inv_wave_aliens(5) != 7 or inv_wave_aliens(10) != 18 then return 19 end
+    inv_wave <- 1
+    if not t_near(inv_hard(), 1.0, 0.0001) or inv_alien_hp() != 1 then return 19 end
+    inv_wave <- 10
+    if not t_near(inv_hard(), 1.9, 0.0001) or inv_alien_hp() != 3 then return 19 end
+    inv_wave <- 12
+    if not t_near(inv_hard(), 1.9 * 1.3225, 0.0001) or inv_alien_hp() != 2 then return 19 end
+    inv_wave <- 60
+    if not t_near(inv_hard(), 8.0, 0.0001) then return 19 end
+    inv_reset(3, false)
+    t_rocks_clear()
+    inv_rocks_left <- 0
+    inv_aliens_left <- 0
+    sc = inv_ship.score
+    inv_step()
+    if inv_cleared <= 0.0 or inv_ship.score != sc + 1000 or inv_clear_bonus != 1000 then return 19 end
+    for k in 0 .. 100 do inv_step() end
+    if inv_wave != 2 or inv_rocks_left != 11 or inv_aliens_left != 1 or inv_banner <= 2.0 or inv_cleared > 0.0 then return 19 end
+    t_rocks_clear()
+    inv_rocks_left <- 0
+    inv_aliens_left <- 0
+    inv_ship.invuln <- 0.0
+    inv_damage(1.0)
+    sc2 = inv_ship.score
+    inv_step()
+    if inv_ship.score != sc2 + 1000 then return 19 end
+    inv_wave <- 3
+    k = inv_rock_add(1, 100.0, 100.0, 100.0, 0.0, 0.0, 0.0)
+    sc3 = inv_ship.score
+    inv_rock_hit(k, INV_SHOT_CANNON, 0.0, 0.0, 1.0)
+    if inv_ship.score != sc3 + 300 then return 19 end
+    inv_wave <- 10
+    t_rocks_clear()
+    for i in 0 .. INV_SHOTS do inv_shots[i].live <- false end
+    al = &inv_aliens[0]
+    al.live <- true
+    al.x <- 500.0
+    al.y <- 500.0
+    al.z <- 500.0
+    al.vx <- 0.0
+    al.vy <- 0.0
+    al.vz <- 0.0
+    al.hp <- 2
+    inv_shot_add(INV_SHOT_CANNON, 500.0, 500.0, 470.0, 0.0, 0.0, 1500.0, 1.0)
+    for k2 in 0 .. 4 do inv_shots_step(INV_DT) end
+    if not al.live or al.hp != 1 then return 19 end
+    sc4 = inv_ship.score
+    inv_shot_add(INV_SHOT_CANNON, 500.0, 500.0, 470.0, 0.0, 0.0, 1500.0, 1.0)
+    for k3 in 0 .. 4 do inv_shots_step(INV_DT) end
+    if al.live or inv_ship.score != sc4 + 2500 then return 19 end
+    inv_throttle <- 0.0
+    for k4 in 0 .. 60 do inv_throttle_step(true, false, INV_DT) end
+    if not t_near(inv_throttle, 0.8, 0.01) then return 19 end
+    for k5 in 0 .. 60 do inv_throttle_step(true, false, INV_DT) end
+    if not t_near(inv_throttle, 1.0, 0.0001) then return 19 end
+    for k6 in 0 .. 240 do inv_throttle_step(false, true, INV_DT) end
+    if not t_near(inv_throttle, INV_THROTTLE_MIN, 0.0001) then return 19 end
+    return 0
 end
 
 -- Whether a mesh of nf faces is closed: every edge belongs to exactly two faces.
@@ -305,6 +370,12 @@ proc t_lowpoly() -> u64 in any
     if inv_lead_note == 0 then return 16 end
     inv_music_track(INV_TRACK_RETRO, 0)
     if inv_lead_note != 0 or inv_pad_notes[0] != 0 or inv_bass_note != 0 or inv_arp_note[0] != 0 then return 16 end
+    for s2 in 0 .. 16 do inv_mus_tick() end
+    if inv_pad_notes[0] != 57 or inv_bass_note != 57 or inv_arp_note[0] != 0 or inv_lead_note != 0 then return 16 end
+    for s3 in 16 .. 33 do inv_mus_tick() end
+    if inv_arp_note[0] == 0 or inv_lead_note != 0 then return 16 end
+    for s4 in 33 .. 129 do inv_mus_tick() end
+    if inv_lead_note != 81 then return 16 end
     return t_touch()
 end
 

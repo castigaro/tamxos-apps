@@ -9,7 +9,7 @@ const INV_MODES: u64 = 2
 
 const INV_NEAR: f64 = 2.0
 const INV_STARS: u64 = 360
-const INV_DUST: u64 = 48
+const INV_DUST: u64 = 96
 const INV_DUST_TILE: f64 = 260.0
 const INV_GLOW: f64 = 0.32
 
@@ -35,9 +35,9 @@ static inv_star_x : [f64; 360]
 static inv_star_y : [f64; 360]
 static inv_star_z : [f64; 360]
 static inv_star_b : [u32; 360]
-static inv_dust_x : [f64; 48]
-static inv_dust_y : [f64; 48]
-static inv_dust_z : [f64; 48]
+static inv_dust_x : [f64; 96]
+static inv_dust_y : [f64; 96]
+static inv_dust_z : [f64; 96]
 static inv_sky_ready : bool
 -- The blink of HUD warnings, counted in frames.
 static inv_blink : u64
@@ -374,12 +374,12 @@ proc inv_draw_dust() in any
         rz = inv_tile(inv_dust_z[i] - s.z) - half
         d = float.sqrt(rx * rx + ry * ry + rz * rz)
         if d < half then
-            a = ((1.0 - d / half) * 110.0) as u32
+            a = ((1.0 - d / half) * 170.0) as u32
             inv_view(rx, ry, rz)
             ax = inv_vx
             ay = inv_vy
             az = inv_vz
-            inv_view(rx - s.vx * 0.05, ry - s.vy * 0.05, rz - s.vz * 0.05)
+            inv_view(rx - s.vx * 0.08, ry - s.vy * 0.08, rz - s.vz * 0.08)
             inv_edge3(ax, ay, az, inv_vx, inv_vy, inv_vz, 0x8090B0, a)
         end
     end
@@ -560,7 +560,60 @@ proc inv_next_name() -> str in any
     return "NEXT: 1000 POINTS"
 end
 
--- The HUD: the crosshair, score and wave, energy, scrap and blaster bars, the scanner, the wave's banner and the red flash of a hit.
+-- A line of text across the window's middle: word, the number v and tail, at scale sc.
+proc inv_banner_line(y: u64, word: str, v: u64, tail: str, sc: u64, color: u32) in any
+    var buf: [u8; 48]
+    var n: u64 = 0
+    for i in 0 .. word.len do
+        buf[n] <- word.bytes[i]
+        n <- n + 1
+    end
+    var digits: [u8; 20]
+    var k: u64 = 0
+    var left = v
+    loop
+        digits[k] <- '0' + (left % 10) as u8
+        k <- k + 1
+        left <- left / 10
+        if left == 0 or k >= 20 then break end
+    end
+    while k > 0 do
+        k <- k - 1
+        buf[n] <- digits[k]
+        n <- n + 1
+    end
+    for i in 0 .. tail.len do
+        if n < 48 then
+            buf[n] <- tail.bytes[i]
+            n <- n + 1
+        end
+    end
+    tw = n * 8 * sc
+    var tx: u64 = 0
+    if inv_fw > tw then tx <- (inv_fw - tw) / 2 end
+    inv_text(tx, y, &buf[0], n, sc, color)
+end
+
+-- The speed and the throttle's gauge, reverse to the left of its white mark, ahead to the right.
+proc inv_draw_speed(x: u64, y: u64, u: u64) in any
+    s = &inv_ship
+    spd = float.sqrt(s.vx * s.vx + s.vy * s.vy + s.vz * s.vz)
+    x1 = inv_str(x, y, "SPEED ", u, 0x9CC8FF)
+    x2 = inv_num(x1, y, spd as u64, 3, u, 0x9CC8FF)
+    gw = 70 * u
+    gx = x2 + 8 * u
+    inv_box(gx, y + 2 * u, gw, 4 * u, 0x405070, 160)
+    zero = gx + gw * 2 / 7
+    if inv_throttle >= 0.0 then
+        inv_box(zero, y + 2 * u, ((gw * 5 / 7) as f64 * inv_throttle) as u64, 4 * u, 0x4AFF7A, 230)
+    else
+        len = ((gw * 2 / 7) as f64 * inv_minf(1.0, -inv_throttle / 0.4)) as u64
+        inv_box(zero - len, y + 2 * u, len, 4 * u, 0xFFA43A, 230)
+    end
+    inv_box(zero, y, u, 8 * u, 0xFFFFFF, 200)
+end
+
+-- The HUD: the crosshair, score and wave, guns, speed and throttle, energy, scrap and blaster bars, the scanner, the wave's banners and the red flash of a hit.
 proc inv_draw_hud() in any
     s = &inv_ship
     u = inv_ui
@@ -585,6 +638,9 @@ proc inv_draw_hud() in any
     gx = inv_str(m, m + 12 * u, "GUNS ", u, 0x9CC8FF)
     gx2 = inv_num(gx, m + 12 * u, s.cannons, 1, u, 0x9CC8FF)
     if s.laser then inv_str(gx2, m + 12 * u, " + LASER", u, INV_C_LASER) end
+    var sy0 = m + 24 * u
+    if inv_touch_on then sy0 <- m + 36 * u end
+    inv_draw_speed(m, sy0, u)
     bw = 150 * u
     bh = 8 * u
     by = h - m - bh
@@ -609,29 +665,15 @@ proc inv_draw_hud() in any
     inv_draw_scanner()
     if inv_banner > 0.0 then
         a = (inv_minf(1.0, inv_banner) * 255.0) as u32
-        var buf: [u8; 16]
-        word = "WAVE "
-        for i in 0 .. word.len do buf[i] <- word.bytes[i] end
-        var n = word.len
-        var v = inv_wave
-        var digits: [u8; 8]
-        var k: u64 = 0
-        loop
-            digits[k] <- '0' + (v % 10) as u8
-            k <- k + 1
-            v <- v / 10
-            if v == 0 or k >= 8 then break end
-        end
-        while k > 0 do
-            k <- k - 1
-            buf[n] <- digits[k]
-            n <- n + 1
-        end
-        sc = 4 * u
-        tw = n * 8 * sc
-        var tx: u64 = 0
-        if w > tw then tx <- (w - tw) / 2 end
-        inv_text(tx, h / 4, &buf[0], n, sc, ((a * 0x9C / 256) << 16) | ((a * 0xC8 / 256) << 8) | a)
+        inv_banner_line(h / 4, "WAVE ", inv_wave, "", 4 * u, ((a * 0x9C / 256) << 16) | ((a * 0xC8 / 256) << 8) | a)
+    end
+    if inv_cleared > 0.0 then
+        a = (inv_minf(1.0, inv_cleared * 2.0) * 255.0) as u32
+        c = (a << 16) | ((a * 0xE2 / 256) << 8) | (a * 0x7A / 256)
+        var sc = 4 * u
+        if 15 * 8 * sc > w then sc <- 2 * u end
+        inv_banner_line(h / 4, "WAVE ", inv_wave, " CLEARED", sc, c)
+        inv_banner_line(h / 4 + 12 * sc, "+", inv_clear_bonus, " POINTS", 2 * u, c)
     end
     if s.flash > 0.0 then
         a = (s.flash / 0.35 * 140.0) as u32

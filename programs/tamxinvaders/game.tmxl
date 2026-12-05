@@ -34,10 +34,16 @@ const INV_FIRE_GAP: f64 = 0.15
 const INV_REGEN_WAIT: f64 = 4.0
 const INV_REGEN_RATE: f64 = 5.0
 const INV_BLAST_CHARGE: f64 = 60.0
-const INV_SCRAP_PIECE: f64 = 20.0
+const INV_SCRAP_PIECE: f64 = 25.0
 const INV_PICK_R: f64 = 34.0
 const INV_ALIEN_R: f64 = 18.0
 const INV_ALIEN_SHOT_SPEED: f64 = 430.0
+-- A cleared wave: the seconds of its banner and its bonus per wave number, doubled when the ship took no hit.
+const INV_CLEAR_SECS: f64 = 1.5
+const INV_CLEAR_BONUS: u64 = 500
+-- The throttle W raises and S lowers while held, per second, from a slow reverse to full ahead.
+const INV_THROTTLE_RATE: f64 = 0.8
+const INV_THROTTLE_MIN: f64 = -0.4
 
 -- The upgrades a full scrap bar gives, in this order.
 const INV_UP_CANNON3: u64 = 0
@@ -61,6 +67,8 @@ const INV_SND_ALIEN_SHOT: u64 = 11
 const INV_SND_ALIEN_BOOM: u64 = 12
 const INV_SND_WAVE: u64 = 13
 const INV_SND_OVER: u64 = 14
+const INV_SND_CLEAR: u64 = 15
+const INV_SND_ARMOR: u64 = 16
 const INV_SNDS: u64 = 32
 
 -- Colours of the things in space.
@@ -102,6 +110,8 @@ record InvAlien
     phase : f64
     pace  : f64
     ang   : f64
+    -- The hits it still takes: one, two from wave 10 on, one more in every fifth wave from then.
+    hp    : u64
 end
 
 record InvShot
@@ -194,6 +204,14 @@ static inv_sparks : [InvSpark; 400]
 static inv_rng : u64
 static inv_time : f64
 static inv_wave : u64
+-- The wave's big rocks and aliens still to come, the seconds its "cleared" banner still shows and the bonus it names, and whether the ship took a hit in it.
+static inv_rocks_left : u64
+static inv_aliens_left : u64
+static inv_cleared : f64
+static inv_clear_bonus : u64
+static inv_wave_hit : bool
+-- Where the throttle stands, from INV_THROTTLE_MIN to 1.
+static inv_throttle : f64
 -- Seconds the wave's banner still shows, and the next rock and alien may come.
 static inv_banner : f64
 static inv_rock_timer : f64
@@ -452,10 +470,16 @@ proc inv_reset(seed: u64, demo: bool) in any
     inv_banner <- 0.0
     if not demo then inv_banner <- 3.0 end
     inv_rock_timer <- 1.5
-    inv_alien_timer <- 20.0
+    inv_alien_timer <- 6.0
     inv_beam <- 0.0
     inv_demo <- demo
     inv_snd_n <- 0
+    inv_throttle <- 0.0
+    inv_cleared <- 0.0
+    inv_clear_bonus <- 0
+    inv_wave_hit <- false
+    inv_rocks_left <- inv_wave_rocks(1) - 5
+    inv_aliens_left <- inv_wave_aliens(1)
     for k in 0 .. 5 do inv_rock_far(420.0 + 60.0 * (k as f64)) end
 end
 
@@ -532,11 +556,13 @@ proc inv_step() in any
     dt = INV_DT
     inv_time <- inv_time + dt
     s = &inv_ship
-    w = 1 + (inv_time / 40.0) as u64
-    if w > inv_wave and not inv_demo then
-        inv_wave <- w
-        inv_banner <- 3.0
-        inv_snd(INV_SND_WAVE, s.x, s.y, s.z)
+    if not inv_demo and s.alive then
+        if inv_cleared > 0.0 then
+            inv_cleared <- inv_cleared - dt
+            if inv_cleared <= 0.0 then inv_wave_start(inv_wave + 1) end
+        elif inv_rocks_left == 0 and inv_aliens_left == 0 and inv_rock_mass() == 0 and inv_alien_count() == 0 then
+            inv_wave_clear()
+        end
     end
     if inv_banner > 0.0 then inv_banner <- inv_banner - dt end
     if inv_beam > 0.0 then inv_beam <- inv_beam - dt end
@@ -547,6 +573,37 @@ proc inv_step() in any
     inv_scraps_step(dt)
     inv_sparks_step(dt)
     inv_spawn(dt)
+end
+
+-- Every rock and alien of the wave is gone: the banner, the jingle and the bonus, doubled without a hit.
+proc inv_wave_clear() in any
+    s = &inv_ship
+    var bonus = INV_CLEAR_BONUS * inv_wave
+    if not inv_wave_hit then bonus <- bonus * 2 end
+    s.score <- s.score + bonus
+    inv_clear_bonus <- bonus
+    inv_cleared <- INV_CLEAR_SECS
+    inv_snd(INV_SND_CLEAR, s.x, s.y, s.z)
+end
+
+-- Wave n begins: the rocks and aliens it brings, its banner and its sound.
+proc inv_wave_start(n: u64) in any
+    s = &inv_ship
+    inv_wave <- n
+    inv_rocks_left <- inv_wave_rocks(n)
+    inv_aliens_left <- inv_wave_aliens(n)
+    inv_wave_hit <- false
+    inv_cleared <- 0.0
+    inv_banner <- 3.0
+    inv_rock_timer <- 0.5
+    inv_alien_timer <- 4.0
+    inv_snd(INV_SND_WAVE, s.x, s.y, s.z)
+end
+
+-- The throttle stays where W and S left it.
+proc inv_throttle_step(up: bool, down: bool, dt: f64) in any
+    if up then inv_throttle <- inv_minf(1.0, inv_throttle + INV_THROTTLE_RATE * dt) end
+    if down then inv_throttle <- inv_maxf(INV_THROTTLE_MIN, inv_throttle - INV_THROTTLE_RATE * dt) end
 end
 
 proc inv_ship_step(dt: f64) in any
@@ -696,7 +753,15 @@ proc inv_shots_step(dt: f64) in any
                         al = &inv_aliens[k]
                         if sh.live and al.live and inv_seg_hits(sh.x, sh.y, sh.z, dx, dy, dz, al.x, al.y, al.z, INV_ALIEN_R) then
                             sh.live <- false
-                            inv_alien_kill(k, 250)
+                            var harm: u64 = 1
+                            if sh.kind == INV_SHOT_LASER then harm <- 2 end
+                            if al.hp > harm then
+                                al.hp <- al.hp - harm
+                                inv_burst(al.x, al.y, al.z, al.vx, al.vy, al.vz, 10, 60.0, INV_C_ALIEN, 0.5)
+                                inv_snd(INV_SND_ARMOR, al.x, al.y, al.z)
+                            else
+                                inv_alien_kill(k, 250)
+                            end
                         end
                     end
                 end
@@ -747,9 +812,7 @@ proc inv_rock_far(dist: f64) in any
     y = s.y + inv_uy * d
     z = s.z + inv_uz * d
     inv_rand_dir()
-    var w = inv_wave
-    if w > 20 then w <- 20 end
-    sp = (14.0 + 34.0 * inv_randf()) * (1.0 + 0.04 * w as f64)
+    sp = (14.0 + 34.0 * inv_randf()) * inv_minf(2.0, 0.7 + 0.3 * inv_hard())
     inv_rock_add(3, x, y, z, inv_ux * sp, inv_uy * sp, inv_uz * sp)
 end
 
@@ -768,7 +831,7 @@ proc inv_rock_hit(k: u64, kind: u64, dx: f64, dy: f64, dz: f64) in any
     if size == 2 then pts <- 50 end
     if size == 1 then pts <- 100 end
     if kind == INV_SHOT_BLAST then pts <- 100 end
-    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts end
+    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts * inv_wave end
     if size >= 3 then
         inv_snd(INV_SND_BOOM_L, x, y, z)
     elif size == 2 then
@@ -800,19 +863,19 @@ proc inv_rock_hit(k: u64, kind: u64, dx: f64, dy: f64, dz: f64) in any
         inv_rock_add(smaller, x + px * r, y + py * r, z + pz * r, vx + px * sp + dx * 12.0, vy + py * sp + dy * 12.0, vz + pz * sp + dz * 12.0)
         inv_rock_add(smaller, x - px * r, y - py * r, z - pz * r, vx - px * sp + dx * 12.0, vy - py * sp + dy * 12.0, vz - pz * sp + dz * 12.0)
     end
-    var chance = 0.14
-    if size == 2 then chance <- 0.10 end
-    if size >= 3 then chance <- 0.08 end
+    var chance = 0.28
+    if size == 2 then chance <- 0.20 end
+    if size >= 3 then chance <- 0.16 end
     inv_drop(x, y, z, vx, vy, vz, chance)
 end
 
 proc inv_alien_kill(k: u64, pts: u64) in any
     al = &inv_aliens[k]
     al.live <- false
-    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts end
+    if inv_ship.alive then inv_ship.score <- inv_ship.score + pts * inv_wave end
     inv_snd(INV_SND_ALIEN_BOOM, al.x, al.y, al.z)
     inv_burst(al.x, al.y, al.z, al.vx, al.vy, al.vz, 28, 90.0, INV_C_ALIEN, 1.1)
-    inv_drop(al.x, al.y, al.z, al.vx, al.vy, al.vz, 0.5)
+    inv_drop(al.x, al.y, al.z, al.vx, al.vy, al.vz, 0.8)
 end
 
 -- Sometimes a piece of scrap stays behind; it is green repair scrap more often while the energy is low.
@@ -866,6 +929,7 @@ end
 proc inv_damage(amount: f64) in any
     s = &inv_ship
     if not s.alive or s.invuln > 0.0 then return end
+    inv_wave_hit <- true
     s.energy <- s.energy - amount
     s.regen <- INV_REGEN_WAIT
     s.flash <- 0.35
@@ -926,23 +990,52 @@ proc inv_alien_count() -> u64 in any
     return n
 end
 
--- How many aliens may fly at once: none in the first wave, then one more every second wave, up to eight.
+-- The wave's difficulty: 1 in the first wave and a tenth more each wave up to 1.9 in the tenth, then 15 % more each wave, at most 8.
+proc inv_hard() -> f64 in any
+    if inv_wave <= 10 then return 1.0 + 0.1 * (inv_wave - 1) as f64 end
+    var d = 1.9
+    for k in 10 .. inv_wave do d <- d * 1.15 end
+    return inv_minf(8.0, d)
+end
+
+-- The big rocks wave n brings: a third more than four and two per wave, at most 40.
+proc inv_wave_rocks(n: u64) -> u64 in any
+    r = (16 + 8 * n + 1) / 3
+    if r > 40 then return 40 end
+    return r
+end
+
+-- The aliens wave n brings: none in the first, four for every three waves after it, half as many again in every fifth.
+proc inv_wave_aliens(n: u64) -> u64 in any
+    var a = (4 * (n - 1) + 1) / 3
+    if n % 5 == 0 then a <- a + a / 2 end
+    return a
+end
+
+-- The hits an alien of the current wave takes: one, two from wave 10 on, one more in every fifth wave from then.
+proc inv_alien_hp() -> u64 in any
+    if inv_wave < 10 then return 1 end
+    if inv_wave % 5 == 0 then return 3 end
+    return 2
+end
+
+-- How many aliens may fly at once: two for every three waves, at most twelve.
 proc inv_alien_max() -> u64 in any
-    var m = inv_wave / 2
-    if m > 8 then m <- 8 end
+    m = (2 * inv_wave + 1) / 3
+    if m > INV_ALIENS then return INV_ALIENS end
     return m
 end
 
--- Seconds between an alien's shots: 5 in the first wave, down to 1.6.
+-- Seconds between an alien's shots: 4.75 in the first wave, shorter with the difficulty, at least 0.6.
 proc inv_alien_gap() -> f64 in any
-    return inv_maxf(1.6, 5.0 - 0.25 * inv_wave as f64)
+    return inv_maxf(0.6, 4.75 / inv_hard())
 end
 
--- The rock mass the space keeps, a big rock 4, a middle one 2, a small one 1: five big rocks in the first wave, one more per wave up to eighteen.
+-- The rock mass the space keeps at once, a big rock 4, a middle one 2, a small one 1: a third more than four big rocks and one per wave, up to 96.
 proc inv_rock_target() -> u64 in any
     var w = inv_wave
     if w > 14 then w <- 14 end
-    return 4 * (4 + w)
+    return (16 * (4 + w) + 1) / 3
 end
 
 proc inv_rock_mass() -> u64 in any
@@ -979,6 +1072,7 @@ proc inv_alien_far() in any
             al.phase <- inv_randf() * INV_TAU
             al.pace <- 0.7 + 0.7 * inv_randf()
             al.ang <- 0.0
+            al.hp <- inv_alien_hp()
             return
         end
     end
@@ -987,8 +1081,8 @@ end
 -- The aliens come close and dance in front of the ship to keep it from its work, and now and then they shoot at it.
 proc inv_aliens_step(dt: f64) in any
     s = &inv_ship
-    var top = 240.0 + 6.0 * inv_wave as f64
-    if top > 360.0 then top <- 360.0 end
+    top = inv_minf(480.0, 240.0 * inv_hard())
+    aim = 0.06 / inv_hard()
     for i in 0 .. INV_ALIENS do
         al = &inv_aliens[i]
         if al.live then
@@ -1028,9 +1122,9 @@ proc inv_aliens_step(dt: f64) in any
                     if al.cool <= 0.0 and d < 900.0 then
                         al.cool <- inv_alien_gap() * (0.7 + 0.6 * inv_randf())
                         t = d / INV_ALIEN_SHOT_SPEED
-                        var ax = dx + s.vx * t + inv_rands() * d * 0.06
-                        var ay = dy + s.vy * t + inv_rands() * d * 0.06
-                        var az = dz + s.vz * t + inv_rands() * d * 0.06
+                        var ax = dx + s.vx * t + inv_rands() * d * aim
+                        var ay = dy + s.vy * t + inv_rands() * d * aim
+                        var az = dz + s.vz * t + inv_rands() * d * aim
                         al_len = float.sqrt(ax * ax + ay * ay + az * az)
                         ax <- ax / al_len * INV_ALIEN_SHOT_SPEED
                         ay <- ay / al_len * INV_ALIEN_SHOT_SPEED
@@ -1190,17 +1284,24 @@ proc inv_aim(x: f64, y: f64, z: f64) -> f64 in any
     return (dx * s.fx + dy * s.fy + dz * s.fz) / d
 end
 
+-- The wave's rocks and aliens come in groups, as long as the space holds fewer than its target; the title screen's demo keeps its rocks coming.
 proc inv_spawn(dt: f64) in any
     inv_rock_timer <- inv_rock_timer - dt
     if inv_rock_timer <= 0.0 then
         inv_rock_timer <- 1.5
-        if inv_rock_mass() < inv_rock_target() then inv_rock_far(800.0) end
+        if (inv_demo or inv_rocks_left > 0) and inv_rock_mass() < inv_rock_target() then
+            inv_rock_far(800.0)
+            if not inv_demo then inv_rocks_left <- inv_rocks_left - 1 end
+        end
     end
-    if not inv_demo and inv_ship.alive then
+    if not inv_demo and inv_ship.alive and inv_cleared <= 0.0 then
         inv_alien_timer <- inv_alien_timer - dt
         if inv_alien_timer <= 0.0 then
-            inv_alien_timer <- inv_maxf(6.0, 20.0 - inv_wave as f64)
-            if inv_alien_count() < inv_alien_max() then inv_alien_far() end
+            inv_alien_timer <- inv_maxf(3.0, 12.0 / inv_hard())
+            if inv_aliens_left > 0 and inv_alien_count() < inv_alien_max() then
+                inv_alien_far()
+                inv_aliens_left <- inv_aliens_left - 1
+            end
         end
     end
 end

@@ -6,7 +6,9 @@ use "/lib/audio/opl.tmxl"
 const INV_RATE: u64 = 22050
 const INV_MUSIC_GAIN: i32 = 300
 -- An eighth at 80 beats a minute; a chord lasts a bar of eight.
-const INV_STEP_MS: u64 = 375
+const INV_STEP_MS: u64 = 107
+-- The retro piece's cycle: 24 bars of 16 sixteenths, the chords of 8 bars three times, the lead in the last 16.
+const INV_RETRO_CYCLE: u64 = 384
 -- A sixteenth at 128 beats a minute; a chord lasts a bar of sixteen, and the piece builds up again every 16 bars.
 const INV_SYN_STEP_MS: u64 = 117
 const INV_SYN_CYCLE: u64 = 256
@@ -53,11 +55,15 @@ static inv_bass_note : u64
 static inv_pad_notes : [u64; 3]
 static inv_arp_note : [u64; 2]
 static inv_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
-static inv_chord_bass : [u64; 4] = [45, 41, 48, 43]
-static inv_chord_pad : [u64; 12] = [57, 60, 64, 57, 60, 65, 55, 60, 64, 55, 59, 62]
-static inv_chord_arp : [u64; 16] = [69, 72, 76, 79, 69, 72, 77, 81, 67, 72, 76, 79, 67, 71, 74, 79]
+-- The retro piece's eight chords, A minor, F, C, G, A minor, F, G, E: the bass's root, the pad's three notes and the arpeggio's four.
+static inv_chord_bass : [u64; 8] = [45, 41, 48, 43, 45, 41, 43, 40]
+static inv_chord_pad : [u64; 24] = [57, 60, 64, 53, 57, 60, 55, 60, 64, 55, 59, 62, 57, 60, 64, 53, 57, 60, 55, 59, 62, 56, 59, 64]
+static inv_chord_arp : [u64; 32] = [69, 72, 76, 81, 65, 69, 72, 77, 72, 76, 79, 84, 67, 71, 74, 79, 69, 72, 76, 81, 65, 69, 72, 77, 67, 71, 74, 79, 64, 68, 71, 76]
+-- Which of the four arpeggio notes each sixteenth of a bar plays, up and down.
+static inv_retro_arp_steps : [u64; 16] = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3]
+-- The retro lead, eighths over 16 bars: a note, 0 to hold, 1 to let go.
+static inv_retro_lead : [u64; 128] = [81, 0, 84, 83, 81, 0, 76, 0, 77, 0, 0, 79, 81, 0, 84, 0, 79, 0, 76, 79, 84, 0, 0, 0, 83, 0, 81, 79, 74, 0, 79, 0, 81, 1, 81, 84, 88, 0, 84, 81, 77, 0, 81, 84, 86, 0, 84, 81, 79, 0, 83, 86, 83, 0, 79, 0, 80, 0, 83, 88, 83, 80, 76, 1, 88, 0, 86, 84, 83, 0, 81, 0, 84, 0, 81, 0, 77, 0, 81, 84, 84, 0, 79, 0, 76, 79, 84, 88, 86, 0, 83, 0, 79, 0, 74, 0, 76, 81, 84, 81, 76, 81, 84, 88, 89, 0, 88, 0, 84, 0, 81, 0, 86, 0, 83, 0, 86, 88, 91, 0, 88, 0, 0, 0, 1, 0, 0, 0]
 -- Which of a chord's four bell notes each eighth plays, 9 for a rest.
-static inv_arp_steps : [u64; 8] = [0, 9, 1, 2, 9, 3, 2, 9]
 
 -- The synth piece: bass roots, pad chords and arpeggio notes of D minor, B flat, F and C, the arpeggio's order over a bar of sixteenths, and a lead of four bars in eighths (0 holds, 1 lets go).
 static inv_lead_note : u64
@@ -286,7 +292,7 @@ proc inv_sound_init(now: u64) -> bool in any
     return inv_sound_on
 end
 
--- The instruments of the current piece: soft pads, bass and bells for the retro one; slow pads, a punchy bass, a bright arpeggio and a lead with vibrato for the synth one.
+-- The instruments of the current piece: quiet pads, a punchy bass, a plucked arpeggio and a singing lead for the retro one; slow pads, a punchy bass, a bright arpeggio and a lead with vibrato for the synth one.
 proc inv_patches() in any
     if inv_track == INV_TRACK_SYNTH then
         for c in 0 .. 3 do inv_patch(c, 0x22, 0x2A, 0x62, 0x14, 0x21, 0x0E, 0x53, 0x15, 0x06) end
@@ -296,10 +302,11 @@ proc inv_patches() in any
         inv_patch(6, 0x61, 0x1C, 0xD3, 0x25, 0x61, 0x08, 0xD4, 0x26, 0x08)
         return
     end
-    for c in 0 .. 3 do inv_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x0C, 0x42, 0x15, 0x02) end
-    inv_patch(3, 0x21, 0x1A, 0xA5, 0x26, 0x21, 0x06, 0xA4, 0x27, 0x08)
-    inv_patch(4, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
-    inv_patch(5, 0x05, 0x22, 0xF4, 0x46, 0x01, 0x0A, 0xF3, 0x35, 0x00)
+    for c in 0 .. 3 do inv_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x14, 0x42, 0x15, 0x02) end
+    inv_patch(3, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A)
+    inv_patch(4, 0x21, 0x1A, 0xF5, 0x46, 0x21, 0x0E, 0xF5, 0x47, 0x0C)
+    inv_patch(5, 0x21, 0x1A, 0xF5, 0x46, 0x21, 0x0E, 0xF5, 0x47, 0x0C)
+    inv_patch(6, 0x61, 0x1A, 0xC3, 0x25, 0x61, 0x06, 0xC4, 0x26, 0x0A)
 end
 
 -- Switches to piece t (one for each graphics mode): the old notes let go, the instruments change and the new piece starts from its first step.
@@ -359,34 +366,33 @@ proc inv_note(c: u64, note: u64, on: bool) in any
     opl_write(&inv_opl, 0xB0 + c, b)
 end
 
--- One eighth of the piece: a new chord on the bar's first, the bass on the first and fifth, the bells where the pattern says.
+-- One sixteenth of the retro piece at 140 beats a minute, in the manner of the old home computers' title tunes: a bass bouncing between the root and its octave, drums from the first bar, pads, a fast arpeggio from the third bar and the lead in bars 9 to 24.
 proc inv_mus_tick() in any
-    step = inv_mus_step % 8
-    chord = (inv_mus_step / 8) % 4
+    step = inv_mus_step % 16
+    bar = (inv_mus_step / 16) % 24
+    chord = bar % 8
     if step == 0 then
-        for c in 0 .. 3 do
-            if inv_pad_notes[c] != 0 then inv_note(c, inv_pad_notes[c], false) end
-            n = inv_chord_pad[chord * 3 + c]
-            inv_note(c, n, true)
-            inv_pad_notes[c] <- n
+        for c in 0 .. 3 do inv_play(c, &inv_pad_notes[c], inv_chord_pad[chord * 3 + c]) end
+    end
+    var n = inv_chord_bass[chord]
+    if step % 2 == 1 then n <- n + 12 end
+    inv_play(3, &inv_bass_note, n)
+    if bar >= 2 then
+        c = 4 + inv_mus_step % 2
+        inv_play(c, &inv_arp_note[c - 4], inv_chord_arp[chord * 4 + inv_retro_arp_steps[step]])
+    end
+    if bar >= 8 and step % 2 == 0 then
+        lead = inv_retro_lead[(bar - 8) * 8 + step / 2]
+        if lead == 1 then
+            inv_play(6, &inv_lead_note, 0)
+        elif lead != 0 then
+            inv_play(6, &inv_lead_note, lead)
         end
     end
-    if step == 0 or step == 4 then
-        if inv_bass_note != 0 then inv_note(3, inv_bass_note, false) end
-        var n = inv_chord_bass[chord]
-        if step == 4 and (inv_mus_step / 32) % 2 == 1 then n <- n + 12 end
-        inv_note(3, n, true)
-        inv_bass_note <- n
-    end
-    pick = inv_arp_steps[step]
-    if pick != 9 then
-        c = 4 + inv_mus_step % 2
-        if inv_arp_note[c - 4] != 0 then inv_note(c, inv_arp_note[c - 4], false) end
-        n = inv_chord_arp[chord * 4 + pick]
-        inv_note(c, n, true)
-        inv_arp_note[c - 4] <- n
-    end
-    inv_mus_step <- inv_mus_step + 1
+    if step % 4 == 0 then inv_fx_play(INV_FX_KICK, INV_RATE, 210, 128) end
+    if step == 4 or step == 12 then inv_fx_play(INV_FX_SNARE, INV_RATE, 140, 140) end
+    if step % 2 == 1 then inv_fx_play(INV_FX_HAT, INV_RATE + 3000, 60, 116) end
+    inv_mus_step <- (inv_mus_step + 1) % INV_RETRO_CYCLE
 end
 
 -- Plays or lets go of note n on channel c, remembering it in held, so that the next note on c first lets the old one go.
@@ -528,6 +534,12 @@ proc inv_sound_events() in any
             inv_fx_play(INV_FX_UP, INV_RATE * 2 / 3, 150, 128)
         elif kind == INV_SND_OVER then
             inv_fx_play(INV_FX_BOOM_L, INV_RATE * 3 / 4, 256, 128)
+        elif kind == INV_SND_CLEAR then
+            inv_fx_play(INV_FX_UP, INV_RATE, 200, 128)
+            inv_fx_play(INV_FX_UP, INV_RATE * 3 / 2, 170, 100)
+            inv_fx_play(INV_FX_UP, INV_RATE * 2, 150, 156)
+        elif kind == INV_SND_ARMOR then
+            inv_fx_play(INV_FX_HIT, INV_RATE * 2, vol / 2, pan)
         end
     end
     inv_snd_n <- 0

@@ -1,4 +1,4 @@
--- TamX Invaders: fly through space, shoot the rocks that split and the aliens that keep you from your work, collect scrap for upgrades and chase the best ten runs; start /programs/tamxinvaders from a desktop session or its icon. The mouse aims, W and S thrust, A and D slide, Q and E roll, the left button fires, the right one the blaster, Esc pauses.
+-- TamX Invaders: fly through space, shoot the rocks that split and the aliens that keep you from your work, collect scrap for upgrades and chase the best ten runs; start /programs/tamxinvaders from a desktop session or its icon. The mouse aims, W and S raise and lower the throttle, A and D slide, Q and E roll, the left button fires, the right one the blaster, Esc pauses.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -405,7 +405,8 @@ proc inv_tick() in any
     if st == INV_ST_PAUSE then return end
     i = &inv_input
     if st == INV_ST_PLAY then
-        i.thrust <- inv_key(INV_K_W) - inv_key(INV_K_S)
+        inv_throttle_step(inv_keys[INV_K_W], inv_keys[INV_K_S], INV_DT)
+        i.thrust <- inv_throttle
         i.strafe <- inv_key(INV_K_D) - inv_key(INV_K_A)
         i.yaw <- (inv_mdx as f64) * INV_MOUSE_TURN + (inv_key(INV_K_RIGHT) - inv_key(INV_K_LEFT)) * INV_KEY_TURN * INV_DT
         i.pitch <- -(inv_mdy as f64) * INV_MOUSE_TURN + (inv_key(INV_K_UP) - inv_key(INV_K_DOWN)) * INV_KEY_TURN * INV_DT
