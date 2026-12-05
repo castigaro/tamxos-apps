@@ -553,11 +553,21 @@ end
 -- The next upgrade's name for the scrap bar.
 proc inv_next_name() -> str in any
     u = inv_ship.ups
-    if u == INV_UP_CANNON3 then return "NEXT: 3RD CANNON" end
-    if u == INV_UP_CANNON4 then return "NEXT: 4TH CANNON" end
-    if u == INV_UP_LASER then return "NEXT: LASER" end
-    if u == INV_UP_BLASTER then return "NEXT: BLASTER" end
-    return "NEXT: 1000 POINTS"
+    if u == INV_UP_CANNON3 then return "UPGRADE: 3RD CANNON" end
+    if u == INV_UP_CANNON4 then return "UPGRADE: 4TH CANNON" end
+    if u == INV_UP_LASER then return "UPGRADE: LASER" end
+    if u == INV_UP_BLASTER then return "UPGRADE: BLASTER" end
+    return "UPGRADE: 1000 POINTS"
+end
+
+-- What the last upgrade brought and how to use it, for its banner.
+proc inv_up_text() -> str in any
+    k = inv_up_kind
+    if k == INV_UP_CANNON3 then return "3RD CANNON: IT FIRES WITH THE OTHERS" end
+    if k == INV_UP_CANNON4 then return "4TH CANNON: IT FIRES WITH THE OTHERS" end
+    if k == INV_UP_LASER then return "LASER: A RED SHOT WITH EVERY VOLLEY" end
+    if k == INV_UP_BLASTER then return "BLASTER: SCRAP CHARGES IT, RIGHT BUTTON FIRES" end
+    return "+1000 POINTS"
 end
 
 -- A line of text across the window's middle: word, the number v and tail, at scale sc.
@@ -652,20 +662,28 @@ proc inv_draw_hud() in any
     sat = inv_hud_scrap_at(w, h, u, inv_touch_on)
     sx = sat >> 32
     sy = sat & 0xFFFFFFFF
-    inv_bar(sx, sy, bw, bh, s.scrap / 100.0, INV_C_SCRAP, inv_next_name())
     if s.blaster then
         var bc: u32 = 0xFF8A6A
-        var label = "BLASTER"
+        var label = "BLASTER: SCRAP CHARGES IT"
         if s.charge >= INV_BLAST_CHARGE then
-            label <- "BLASTER READY"
+            label <- "BLASTER READY: RIGHT BUTTON"
             if (inv_blink / 8) % 2 == 0 then bc <- 0xFFFFFF end
         end
-        inv_bar(sx, sy - 24 * u, bw, bh / 2 + 1, s.charge / INV_BLAST_CHARGE, bc, label)
+        inv_bar(sx, sy, bw, bh, s.charge / INV_BLAST_CHARGE, bc, label)
+    else
+        inv_bar(sx, sy, bw, bh, s.scrap / 100.0, INV_C_SCRAP, inv_next_name())
     end
     inv_draw_scanner()
     if inv_banner > 0.0 then
         a = (inv_minf(1.0, inv_banner) * 255.0) as u32
         inv_banner_line(h / 4, "WAVE ", inv_wave, "", 4 * u, ((a * 0x9C / 256) << 16) | ((a * 0xC8 / 256) << 8) | a)
+    end
+    if inv_up_banner > 0.0 then
+        a = (inv_minf(1.0, inv_up_banner) * 255.0) as u32
+        text = inv_up_text()
+        var sc = 2 * u
+        if text.len * 8 * sc > w then sc <- u end
+        inv_str_mid(h * 2 / 3, text, sc, (a << 16) | ((a * 0xA4 / 256) << 8) | (a * 0x3A / 256))
     end
     if inv_cleared > 0.0 then
         a = (inv_minf(1.0, inv_cleared * 2.0) * 255.0) as u32

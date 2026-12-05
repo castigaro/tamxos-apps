@@ -211,6 +211,10 @@ static inv_clear_bonus : u64
 static inv_wave_hit : bool
 -- Where the throttle stands, from INV_THROTTLE_MIN to 1.
 static inv_throttle : f64
+-- The seconds the last upgrade's banner still shows and which upgrade it was; whether the blaster's button was down in the tick before.
+static inv_up_banner : f64
+static inv_up_kind : u64
+static inv_blast_was : bool
 -- Seconds the wave's banner still shows, and the next rock and alien may come.
 static inv_banner : f64
 static inv_rock_timer : f64
@@ -474,6 +478,9 @@ proc inv_reset(seed: u64, demo: bool) in any
     inv_demo <- demo
     inv_snd_n <- 0
     inv_throttle <- 0.0
+    inv_up_banner <- 0.0
+    inv_up_kind <- 0
+    inv_blast_was <- false
     inv_cleared <- 0.0
     inv_clear_bonus <- 0
     inv_wave_hit <- false
@@ -563,6 +570,7 @@ proc inv_step() in any
         end
     end
     if inv_banner > 0.0 then inv_banner <- inv_banner - dt end
+    if inv_up_banner > 0.0 then inv_up_banner <- inv_up_banner - dt end
     if inv_beam > 0.0 then inv_beam <- inv_beam - dt end
     if s.alive then inv_ship_step(dt) end
     inv_shots_step(dt)
@@ -640,9 +648,10 @@ proc inv_ship_step(dt: f64) in any
         s.cool <- INV_FIRE_GAP
     end
     if s.blaster and s.charge < INV_BLAST_CHARGE then s.charge <- inv_minf(INV_BLAST_CHARGE, s.charge + dt) end
-    if i.blast and s.blaster and s.charge >= INV_BLAST_CHARGE then
+    if i.blast and not inv_blast_was and s.blaster and s.charge >= INV_BLAST_CHARGE then
         if inv_blast() then s.charge <- 0.0 end
     end
+    inv_blast_was <- i.blast
 end
 
 -- A volley: every cannon fires a shot that meets the others at the crosshair 600 ahead, the laser one beside them.
@@ -1149,6 +1158,14 @@ proc inv_scraps_step(dt: f64) in any
                         s.energy <- 100.0
                         s.regen <- 0.0
                         inv_snd(INV_SND_REPAIR, s.x, s.y, s.z)
+                    elif s.blaster then
+                        -- With the blaster aboard, scrap charges it a quarter at a time; the full charge waits for the right button.
+                        if s.charge >= INV_BLAST_CHARGE then
+                            s.score <- s.score + 100 * inv_wave
+                        else
+                            s.charge <- inv_minf(INV_BLAST_CHARGE, s.charge + INV_BLAST_CHARGE / 4.0)
+                        end
+                        inv_snd(INV_SND_PICK, s.x, s.y, s.z)
                     else
                         s.scrap <- s.scrap + INV_SCRAP_PIECE
                         if s.scrap >= 100.0 then
@@ -1177,9 +1194,11 @@ proc inv_scraps_step(dt: f64) in any
     end
 end
 
--- The next upgrade in the fixed order: a third cannon, a fourth, the laser, the blaster, then 1000 points for every further bar.
+-- The next upgrade in the fixed order: a third cannon, a fourth, the laser, the blaster, then 1000 points for every further bar; its banner names it.
 proc inv_upgrade() in any
     s = &inv_ship
+    inv_up_kind <- s.ups
+    inv_up_banner <- 3.0
     if s.ups == INV_UP_CANNON3 then
         s.cannons <- 3
     elif s.ups == INV_UP_CANNON4 then

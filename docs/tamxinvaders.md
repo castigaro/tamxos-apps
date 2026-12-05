@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.4.1. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.4.2. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -78,14 +78,19 @@ takes two lines when one is too wide.
 - **Scrap**: a rock or an alien sometimes leaves a tumbling piece
   behind; near the ship it is drawn in. Orange scrap fills the bar at
   the bottom right, four pieces an upgrade, in this order: a third
-  cannon, a fourth, the laser and the blaster; after that a full bar
-  is worth 1000 points. Since 1.4.0 scrap falls twice as often. Green scrap fills the energy at once and comes
+  cannon, a fourth, the laser and the blaster, each named by a banner
+  that says how it fires (1.4.2). Once the blaster is aboard, the same
+  bar is the blaster's charge: every piece adds a quarter, and a piece
+  beyond the full charge is worth 100 points times the wave. Since 1.4.0
+  scrap falls twice as often. Green scrap fills the energy at once and comes
   more often while it is low.
 - **The laser** fires a red shot beside the cannons' that splits a rock
   two sizes at once: a big one straight into two small ones, a middle
   one to nothing.
-- **The blaster** charges for 60 seconds; then the right button takes
-  the rock or alien nearest the crosshair, whole.
+- **The blaster** charges in 60 seconds, or sooner with scrap; the full
+  bar, `BLASTER READY: RIGHT BUTTON`, waits until a fresh press of the
+  right button or `F` takes the rock or alien nearest the crosshair,
+  whole. Holding the button does not fire it again (1.4.2).
 - **Points**: 20 for a big rock, 50 for a middle one, 100 for a small
   one, 250 for an alien.
 - **The scanner** at the bottom shows the space around the ship from
