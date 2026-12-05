@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.3.1. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.4.0. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -37,14 +37,18 @@ side comes back on the other – and shoot the rocks that drift through
 it. A hit splits a rock into two smaller ones, from big to middle to
 small; a small one is gone. Little alien saucers come close and dance
 in front of you to keep you from your work, and now and then they
-shoot. The game has no end: every 40 seconds a new wave brings more
-rocks and, from the second wave on, aliens, up to a limit, so that a
-good pilot can fly for a long time.
+shoot. A wave brings a fixed number of big rocks and, from the second
+wave on, aliens, a few at a time; when the last of them is gone, `WAVE
+n CLEARED` shows for a moment with a bonus of 500 points times the
+wave, doubled when the ship took no hit, and the next wave starts at
+once. Every wave is harder than the one before, and from wave 10 on
+sharply so, so a run usually ends somewhere around there; only a very
+good pilot gets much further.
 
 | Key or button | Does |
 | --- | --- |
 | mouse, arrow keys | turn the ship left, right, up and down; the crosshair is in the middle |
-| `W`, `S` | thrust forward and back |
+| `W`, `S` | raise and lower the throttle, which stays where it was left; the HUD shows the speed and the throttle's gauge |
 | `A`, `D` | slide left and right |
 | `Q`, `E` | roll |
 | left button, Space | fire the cannons |
@@ -72,9 +76,9 @@ takes two lines when one is too wide.
   apart.
 - **Scrap**: a rock or an alien sometimes leaves a tumbling piece
   behind; near the ship it is drawn in. Orange scrap fills the bar at
-  the bottom right, five pieces an upgrade, in this order: a third
+  the bottom right, four pieces an upgrade, in this order: a third
   cannon, a fourth, the laser and the blaster; after that a full bar
-  is worth 1000 points. Green scrap fills the energy at once and comes
+  is worth 1000 points. Since 1.4.0 scrap falls twice as often. Green scrap fills the energy at once and comes
   more often while it is low.
 - **The laser** fires a red shot beside the cannons' that splits a rock
   two sizes at once: a big one straight into two small ones, a middle
@@ -131,13 +135,23 @@ the screen, and the longest gap in feeding the sound.
   icosahedron with its corners pushed in or out at random
   (`inv_shapes_init`). A cannon's hit splits one into two of the next
   size across the shot (`inv_rock_hit`), the laser's two sizes, the
-  blaster's none. The space keeps a rock mass (big 4, middle 2, small 1)
-  of `4 * (4 + wave)` up to wave 14 by adding big rocks 800 to 1040
-  away (`inv_rock_target`, `inv_rock_far`).
+  blaster's none. Wave n brings `(16 + 8n + 1) / 3` big rocks, a third
+  more than four and two per wave, at most 40 (`inv_wave_rocks`), and
+  `(4(n - 1) + 1) / 3` aliens, half as many again in every fifth wave
+  (`inv_wave_aliens`). They come in groups: a big rock every 1.5
+  seconds 800 to 1040 away while the rock mass (big 4, middle 2, small
+  1) is below `(16 (4 + wave) + 1) / 3`, wave capped at 14
+  (`inv_rock_target`, `inv_rock_far`).
+- The difficulty `inv_hard` is `1 + (wave - 1) / 10` up to 1.9 in wave
+  10 and then grows by 15 % a wave, at most 8. It shortens the aliens'
+  shots' gap, speeds them up to at most 480, narrows their aim and
+  drives the rocks faster, up to twice. From wave 10 an alien takes two
+  hits, in every fifth wave three; the laser counts twice. Every hit
+  is worth its points times the wave.
 - Aliens (`inv_aliens_step`) steer to a point 230 ahead of the ship that
   swings across the view and shoot at the ship with a lead and a spread
-  every `max(1.6, 5 - wave / 4)` seconds; `wave / 2` of them, at most
-  eight, fly at once.
+  every `max(0.6, 4.75 / difficulty)` seconds; `(2 wave + 1) / 3` of
+  them, at most twelve, fly at once.
 - A shot is a segment per tick tested against spheres (`inv_seg_hits`),
   so a fast shot does not pass through a small rock.
 - `inv_rand` is xorshift64* over one seed: a run from the same seed and
@@ -167,7 +181,7 @@ the screen, and the longest gap in feeding the sound.
   scrap tumbles; everything fades with the square of its distance into
   the fog.
 - The stars are 360 directions that only turn with the ship; the dust is
-  48 points in a tile of 260 around it that streak with its speed.
+  96 points in a tile of 260 around it that streak with its speed.
 - The HUD and the scanner are lines and the kernel's 8 × 8 font
   (`sys_font`), scaled; from 900 × 560 pixels on everything is twice as
   big (`inv_ui`).
@@ -200,9 +214,14 @@ the screen, and the longest gap in feeding the sound.
   1.3.0): in the browser or viewer while they hold the desktop, as on a
   phone, else on the machine's speakers. Once a second the game asks
   again and moves the sound when it changed (`inv_sound_follow`).
-- The retro piece runs on six FM channels, three pads, a bass and two
-  bell channels, over A minor, F, C and G at 80 beats a minute
-  (`inv_mus_tick`, eighths of 375 ms).
+- The retro piece, in the manner of the title tunes of old home
+  computers' games, runs at 140 beats a minute (`inv_mus_tick`,
+  sixteenths of 107 ms) on seven FM channels: three quiet pads, a
+  punchy bass bouncing between the root and its octave every sixteenth,
+  two channels of a fast arpeggio up and down from the third bar and a
+  singing lead from the ninth, over A minor, F, C, G, A minor, F, G and
+  E, 24 bars to the cycle, with kick, snare and hi-hats from the
+  start. It is the game's own tune.
 - The low-poly piece runs on seven: three slow pads, a punchy octave
   bass, two channels of a bright sixteenth arpeggio and a lead with
   vibrato, over D minor, B flat, F and C at 128 beats a minute
@@ -271,7 +290,9 @@ to 9 ms instead of 19, and full screen at 1280 × 800 in 9 ms.
   with the points; a volley that flies and hits; damage, the wait and
   the recovery; the upgrades in order and the scrap, orange and green;
   the blaster's charge and target; the difficulty at waves 1, 10 and
-  40; the best runs in, out, as text and back; a whole minute twice
+  40; the waves' rocks, aliens and difficulty, a cleared wave's banner
+  and bonus with and without a hit, the next wave, an armoured alien,
+  points by wave and the throttle; the best runs in, out, as text and back; a whole minute twice
   from one seed; a line's pixels and a whole frame; the closed meshes
   of the saucer, the cube and the rocks, the near plane, the order far
   to near, a filled triangle and a low-poly frame; the synth piece's

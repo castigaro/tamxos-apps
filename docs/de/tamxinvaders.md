@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.3.1. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.4.0. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -39,15 +39,18 @@ verlässt, kommt auf der anderen wieder herein – und schießen die
 Brocken ab, die darin treiben. Ein Treffer teilt einen Brocken in zwei
 kleinere, von groß über mittel zu klein; ein kleiner ist weg. Kleine
 Alien-Untertassen kommen heran und tanzen vor Ihnen, um Sie von der
-Arbeit abzuhalten, und schießen ab und zu. Das Spiel hat kein Ende:
-Alle 40 Sekunden bringt eine neue Welle mehr Brocken und ab der zweiten
-Welle Aliens, bis zu einer Grenze, sodass ein guter Pilot lange fliegen
-kann.
+Arbeit abzuhalten, und schießen ab und zu. Eine Welle bringt eine feste
+Zahl großer Brocken und ab der zweiten Welle Aliens, ein paar auf
+einmal; ist der letzte weg, zeigt sich kurz `WAVE n CLEARED` mit einem
+Bonus von 500 Punkten mal der Welle, doppelt, wenn das Schiff keinen
+Treffer nahm, und die nächste Welle beginnt sofort. Jede Welle ist
+schwerer als die davor, ab Welle 10 deutlich, sodass ein Lauf meist
+dort endet; nur ein sehr guter Pilot kommt viel weiter.
 
 | Taste oder Knopf | Tut |
 | --- | --- |
 | Maus, Pfeiltasten | drehen das Schiff nach links, rechts, oben und unten; das Fadenkreuz ist in der Mitte |
-| `W`, `S` | Schub vor und zurück |
+| `W`, `S` | den Schub heben und senken; er bleibt, wo er losgelassen wurde, und das HUD zeigt die Geschwindigkeit und die Anzeige des Schubs |
 | `A`, `D` | seitwärts gleiten |
 | `Q`, `E` | rollen |
 | linke Taste, Leertaste | feuern die Kanonen |
@@ -77,9 +80,10 @@ Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
   zurück. Bei 0 bricht das Schiff auseinander.
 - **Schrott**: Ein Brocken oder ein Alien lässt manchmal ein
   taumelndes Stück zurück; nahe am Schiff wird es angezogen. Oranger
-  Schrott füllt die Leiste unten rechts, fünf Stück ein Upgrade, in
+  Schrott füllt die Leiste unten rechts, vier Stück ein Upgrade, in
   dieser Folge: eine dritte Kanone, eine vierte, der Laser und der
-  Blaster; danach bringt eine volle Leiste 1000 Punkte. Grüner Schrott
+  Blaster; danach bringt eine volle Leiste 1000 Punkte. Seit 1.4.0 fällt
+  Schrott doppelt so oft. Grüner Schrott
   füllt die Energie sofort und kommt öfter, solange sie niedrig ist.
 - **Der Laser** feuert neben den Kanonen einen roten Schuss, der einen
   Brocken um zwei Größen teilt: einen großen gleich in zwei kleine,
@@ -140,14 +144,26 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   ein Ikosaeder mit zufällig hinein- oder herausgeschobenen Ecken
   (`inv_shapes_init`). Ein Kanonentreffer teilt einen in zwei der
   nächsten Größe quer zum Schuss (`inv_rock_hit`), der des Lasers um
-  zwei Größen, der des Blasters gar nicht. Der Raum hält eine
-  Brockenmasse (groß 4, mittel 2, klein 1) von `4 * (4 + Welle)` bis
-  Welle 14, indem er große Brocken 800 bis 1040 entfernt hinzufügt
+  zwei Größen, der des Blasters gar nicht. Welle n bringt
+  `(16 + 8n + 1) / 3` große Brocken, ein Drittel mehr als vier und zwei
+  je Welle, höchstens 40 (`inv_wave_rocks`), und `(4(n - 1) + 1) / 3`
+  Aliens, in jeder fünften Welle die Hälfte mehr (`inv_wave_aliens`).
+  Sie kommen in Gruppen: ein großer Brocken alle 1,5 Sekunden 800 bis
+  1040 entfernt, solange die Brockenmasse (groß 4, mittel 2, klein 1)
+  unter `(16 (4 + Welle) + 1) / 3` liegt, die Welle bis 14 gezählt
   (`inv_rock_target`, `inv_rock_far`).
+- Die Schwierigkeit `inv_hard` ist `1 + (Welle - 1) / 10` bis 1,9 in
+  Welle 10 und wächst dann um 15 % je Welle, höchstens 8. Sie verkürzt
+  den Abstand der Schüsse der Aliens, macht sie bis 480 schneller,
+  zielt genauer und treibt die Brocken schneller, bis aufs Doppelte. Ab
+  Welle 10 braucht ein Alien zwei Treffer, in jeder fünften Welle drei;
+  der Laser zählt doppelt. Jeder Treffer bringt seine Punkte mal der
+  Welle.
 - Aliens (`inv_aliens_step`) steuern auf einen Punkt 230 vor dem Schiff
   zu, der durch die Sicht schwingt, und schießen mit Vorhalt und
-  Streuung alle `max(1,6, 5 - Welle / 4)` Sekunden auf das Schiff;
-  `Welle / 2` von ihnen, höchstens acht, fliegen zugleich.
+  Streuung alle `max(0,6, 4,75 / Schwierigkeit)` Sekunden auf das
+  Schiff; `(2 Welle + 1) / 3` von ihnen, höchstens zwölf, fliegen
+  zugleich.
 - Ein Schuss ist je Takt eine Strecke, die gegen Kugeln geprüft wird
   (`inv_seg_hits`), sodass ein schneller Schuss nicht durch einen
   kleinen Brocken hindurchgeht.
@@ -180,7 +196,7 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Untertassen kreiseln, Schrott taumelt; alles verblasst mit dem Quadrat
   seiner Entfernung im Nebel.
 - Die Sterne sind 360 Richtungen, die sich nur mit dem Schiff drehen;
-  der Staub sind 48 Punkte in einer Kachel von 260 um es herum, die mit
+  der Staub sind 96 Punkte in einer Kachel von 260 um es herum, die mit
   seiner Geschwindigkeit Striche ziehen.
 - HUD und Scanner sind Linien und die 8 × 8-Schrift des Kernels
   (`sys_font`), vergrößert; ab 900 × 560 Pixeln ist alles doppelt so
@@ -219,9 +235,14 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   einem Handy, sonst auf den Lautsprechern der Maschine. Einmal in der
   Sekunde fragt das Spiel neu und verlegt den Ton, wenn es sich geändert
   hat (`inv_sound_follow`).
-- Das Retro-Stück läuft auf sechs FM-Kanälen, drei Flächen, einem Bass
-  und zwei Glockenkanälen, über a-Moll, F, C und G mit 80 Schlägen in
-  der Minute (`inv_mus_tick`, Achtel von 375 ms).
+- Das Retro-Stück, in der Art der Titelmelodien alter Heimcomputer-
+  Spiele, läuft mit 140 Schlägen in der Minute (`inv_mus_tick`,
+  Sechzehntel von 107 ms) auf sieben FM-Kanälen: drei leise Flächen, ein
+  kräftiger Bass, der jede Sechzehntel zwischen Grundton und Oktave
+  springt, zwei Kanäle eines schnellen Arpeggios auf und ab ab dem
+  dritten Takt und eine singende Melodie ab dem neunten, über a-Moll, F,
+  C, G, a-Moll, F, G und E, 24 Takte je Durchlauf, mit Kick, Snare und
+  Hi-Hats von Anfang an. Es ist die eigene Melodie des Spiels.
 - Das Low-Poly-Stück läuft auf sieben: drei langsame Flächen, ein
   kräftiger Oktavbass, zwei Kanäle eines hellen Sechzehntel-Arpeggios
   und ein Lead mit Vibrato, über d-Moll, B, F und C mit 128 Schlägen in
@@ -293,7 +314,10 @@ statt 19, das Vollbild mit 1280 × 800 in 9 ms.
   Blaster mit den Punkten; eine Salve, die fliegt und trifft; Schaden,
   das Warten und die Erholung; die Upgrades in ihrer Folge und der
   Schrott, orange und grün; Ladung und Ziel des Blasters; die
-  Schwierigkeit in den Wellen 1, 10 und 40; die besten Läufe hinein,
+  Schwierigkeit in den Wellen 1, 10 und 40; Brocken, Aliens und
+  Schwierigkeit der Wellen, Banner und Bonus einer geschafften Welle mit
+  und ohne Treffer, die nächste Welle, ein gepanzertes Alien, Punkte je
+  Welle und der Schub; die besten Läufe hinein,
   heraus, als Text und zurück; eine ganze Minute zweimal vom selben
   Startwert; die Pixel einer Linie und ein ganzes Bild; die
   geschlossenen Netze von Untertasse, Würfel und Brocken, die nahe
