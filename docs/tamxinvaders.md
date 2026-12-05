@@ -10,15 +10,27 @@ German: [de/tamxinvaders.md](de/tamxinvaders.md).
 The game needs TamXOs 1.4.0 or later (1.3.0 for its version 1.1.1, 1.1.0 for 1.1.0); `version` in a shell names the
 running one. It needs nothing else.
 
-1. Copy the folder `programs/tamxinvaders` of this repository to
-   `/programs/` on the TamXOs, as an admin, since only admins may
-   create entries there:
+1. Get the folder `tamxinvaders`: from `tamxinvaders.zip` of the
+   release `tamxinvaders-latest` of this repository, which always
+   carries the newest version, or as `programs/tamxinvaders` of a
+   checkout.
+2. Copy it to `/programs/` on the TamXOs, as an admin, since only admins
+   may create entries there. Without a network, unzip it onto a FAT32 or
+   exFAT USB stick, plug the stick in and mount it (`mount` lists the
+   partitions and asks which one), then copy it:
 
    ```
-   scp -O -r programs/tamxinvaders <admin>@<address>:/programs/
+   mount
+   cp -r /mnt/<stick>/tamxinvaders /programs/
    ```
 
-2. It starts with `start /programs/tamxinvaders`. To put it on the
+   Over the network, after `access ssh on` and with a password or key:
+
+   ```
+   scp -O -r tamxinvaders <admin>@<address>:/programs/
+   ```
+
+3. It starts with `start /programs/tamxinvaders`. To put it on the
    desktop with its own picture, press the right button on free space
    and choose `new shortcut...`, or type in a shell:
 
