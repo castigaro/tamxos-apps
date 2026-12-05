@@ -139,7 +139,7 @@ proc t_inv() -> u64 in any
     inv_input.blast <- false
     if inv_ship.charge != 0.0 or inv_beam <= 0.0 or t_rocks(3) + t_rocks(2) + t_rocks(1) != 0 then return 6 end
     inv_wave <- 1
-    if inv_alien_max() != 1 or inv_rock_target() != 27 or not t_near(inv_alien_gap(), 4.75, 0.001) then return 7 end
+    if inv_alien_max() != 2 or inv_rock_target() != 27 or not t_near(inv_alien_gap(), 4.75, 0.001) then return 7 end
     inv_wave <- 10
     if inv_alien_max() != 7 or inv_rock_target() != 75 or not t_near(inv_alien_gap(), 2.5, 0.001) then return 7 end
     inv_wave <- 40
@@ -190,8 +190,7 @@ end
 
 -- 19: the waves' rocks, aliens and difficulty; a cleared wave's banner and bonus, doubled without a hit, then the next wave; an armoured alien; points by wave; the throttle.
 proc t_waves() -> u64 in any
-    if inv_wave_rocks(1) != 8 or inv_wave_rocks(5) != 19 or inv_wave_rocks(10) != 32 or inv_wave_rocks(40) != 40 then return 19 end
-    if inv_wave_aliens(1) != 0 or inv_wave_aliens(2) != 1 or inv_wave_aliens(4) != 4 or inv_wave_aliens(5) != 7 or inv_wave_aliens(10) != 18 then return 19 end
+    if inv_wave_aliens(1) != 2 or inv_wave_aliens(2) != 3 or inv_wave_aliens(4) != 6 or inv_wave_aliens(5) != 10 or inv_wave_aliens(10) != 21 then return 19 end
     inv_wave <- 1
     if not t_near(inv_hard(), 1.0, 0.0001) or inv_alien_hp() != 1 then return 19 end
     inv_wave <- 10
@@ -201,16 +200,14 @@ proc t_waves() -> u64 in any
     inv_wave <- 60
     if not t_near(inv_hard(), 8.0, 0.0001) then return 19 end
     inv_reset(3, false)
-    t_rocks_clear()
-    inv_rocks_left <- 0
+    if inv_aliens_left != 2 or inv_rock_mass() == 0 then return 19 end
     inv_aliens_left <- 0
     sc = inv_ship.score
     inv_step()
     if inv_cleared <= 0.0 or inv_ship.score != sc + 1000 or inv_clear_bonus != 1000 then return 19 end
     for k in 0 .. 100 do inv_step() end
-    if inv_wave != 2 or inv_rocks_left != 11 or inv_aliens_left != 1 or inv_banner <= 2.0 or inv_cleared > 0.0 then return 19 end
+    if inv_wave != 2 or inv_aliens_left != 3 or inv_banner <= 2.0 or inv_cleared > 0.0 then return 19 end
     t_rocks_clear()
-    inv_rocks_left <- 0
     inv_aliens_left <- 0
     inv_ship.invuln <- 0.0
     inv_damage(1.0)

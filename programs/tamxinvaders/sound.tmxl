@@ -5,12 +5,12 @@ use "/lib/audio/opl.tmxl"
 
 const INV_RATE: u64 = 22050
 const INV_MUSIC_GAIN: i32 = 300
--- An eighth at 80 beats a minute; a chord lasts a bar of eight.
-const INV_STEP_MS: u64 = 107
+-- A sixteenth of the retro piece at 140 beats a minute in the mixer's frames at 48 kHz.
+const INV_STEP_FRAMES: u64 = 5143
 -- The retro piece's cycle: 24 bars of 16 sixteenths, the chords of 8 bars three times, the lead in the last 16.
 const INV_RETRO_CYCLE: u64 = 384
--- A sixteenth at 128 beats a minute; a chord lasts a bar of sixteen, and the piece builds up again every 16 bars.
-const INV_SYN_STEP_MS: u64 = 117
+-- A sixteenth of the synth piece at 128 beats a minute in frames; a chord lasts a bar of sixteen, and the piece builds up again every 16 bars.
+const INV_SYN_STEP_FRAMES: u64 = 5625
 const INV_SYN_CYCLE: u64 = 256
 
 -- The two pieces, one for each graphics mode.
@@ -50,7 +50,8 @@ static inv_fx_len : [u64; 12]
 static inv_fx_end : u64
 static inv_noise : u64
 static inv_mus_step : u64
-static inv_mus_next : u64
+-- The mixer's frames until the piece's next sixteenth: the music runs by the sound it made, not by the clock or the frames drawn.
+static inv_mus_left : u64
 static inv_bass_note : u64
 static inv_pad_notes : [u64; 3]
 static inv_arp_note : [u64; 2]
@@ -288,7 +289,7 @@ proc inv_sound_init(now: u64) -> bool in any
     inv_track <- INV_TRACK_RETRO
     inv_patches()
     inv_mus_step <- 0
-    inv_mus_next <- now + 500
+    inv_mus_left <- 24000
     return inv_sound_on
 end
 
@@ -316,7 +317,7 @@ proc inv_music_track(t: u64, now: u64) in any
     inv_track <- t
     inv_patches()
     inv_mus_step <- 0
-    inv_mus_next <- now + 200
+    inv_mus_left <- 9600
 end
 
 -- Starts the mixer where the session is shown: the viewers' browser or viewer when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
@@ -366,7 +367,7 @@ proc inv_note(c: u64, note: u64, on: bool) in any
     opl_write(&inv_opl, 0xB0 + c, b)
 end
 
--- One sixteenth of the retro piece at 140 beats a minute, in the manner of the old home computers' title tunes: a bass bouncing between the root and its octave, drums from the first bar, pads, a fast arpeggio from the third bar and the lead in bars 9 to 24.
+-- One sixteenth of the retro piece at 140 beats a minute, in the manner of the old home computers' title tunes: a bass bouncing between the root and its octave, a light snare and hi-hats without a kick, pads, a fast arpeggio from the third bar and the lead in bars 9 to 24.
 proc inv_mus_tick() in any
     step = inv_mus_step % 16
     bar = (inv_mus_step / 16) % 24
@@ -389,9 +390,8 @@ proc inv_mus_tick() in any
             inv_play(6, &inv_lead_note, lead)
         end
     end
-    if step % 4 == 0 then inv_fx_play(INV_FX_KICK, INV_RATE, 210, 128) end
-    if step == 4 or step == 12 then inv_fx_play(INV_FX_SNARE, INV_RATE, 140, 140) end
-    if step % 2 == 1 then inv_fx_play(INV_FX_HAT, INV_RATE + 3000, 60, 116) end
+    if step == 4 or step == 12 then inv_fx_play(INV_FX_SNARE, INV_RATE, 100, 140) end
+    if step % 2 == 1 then inv_fx_play(INV_FX_HAT, INV_RATE + 3000, 45, 116) end
     inv_mus_step <- (inv_mus_step + 1) % INV_RETRO_CYCLE
 end
 
@@ -452,32 +452,35 @@ proc inv_mus_quiet() in any
     inv_lead_note <- 0
 end
 
--- Keeps the sound fed: the piece's eighths that are due, then the mixer's samples with the synthesizer added.
+-- Keeps the sound fed: the mixer's frames with the synthesizer added, each sixteenth of the piece played at its frame, so the tempo holds however the frames come.
 proc inv_sound_pump(now: u64) in any
     inv_sound_follow(now)
     if not inv_sound_on then return end
     if inv_pump_last != 0 and now - inv_pump_last > inv_pump_gap then inv_pump_gap <- now - inv_pump_last end
     inv_pump_last <- now
-    if inv_music then
-        if now >= inv_mus_next + 2000 then inv_mus_next <- now end
-        while now >= inv_mus_next do
-            if inv_track == INV_TRACK_SYNTH then
-                inv_syn_tick()
-                inv_mus_next <- inv_mus_next + INV_SYN_STEP_MS
-            else
-                inv_mus_tick()
-                inv_mus_next <- inv_mus_next + INV_STEP_MS
-            end
-        end
-    else
-        inv_mus_next <- now
-    end
     n = am_due(&inv_mix)
-    if n > 0 then
-        am_mix(&inv_mix, n)
-        opl_render(&inv_opl, &inv_mix.acc[0], n, INV_MUSIC_GAIN)
-        am_send(&inv_mix, n)
+    if n == 0 then return end
+    am_mix(&inv_mix, n)
+    var done: u64 = 0
+    while done < n do
+        var k = n - done
+        if inv_music then
+            if inv_mus_left == 0 then
+                if inv_track == INV_TRACK_SYNTH then
+                    inv_syn_tick()
+                    inv_mus_left <- INV_SYN_STEP_FRAMES
+                else
+                    inv_mus_tick()
+                    inv_mus_left <- INV_STEP_FRAMES
+                end
+            end
+            if k > inv_mus_left then k <- inv_mus_left end
+            inv_mus_left <- inv_mus_left - k
+        end
+        opl_render(&inv_opl, &inv_mix.acc[done * 2], k, INV_MUSIC_GAIN)
+        done <- done + k
     end
+    am_send(&inv_mix, n)
 end
 
 proc inv_music_set(on: bool) in any

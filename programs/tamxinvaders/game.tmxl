@@ -204,8 +204,7 @@ static inv_sparks : [InvSpark; 400]
 static inv_rng : u64
 static inv_time : f64
 static inv_wave : u64
--- The wave's big rocks and aliens still to come, the seconds its "cleared" banner still shows and the bonus it names, and whether the ship took a hit in it.
-static inv_rocks_left : u64
+-- The wave's aliens still to come, the seconds its "cleared" banner still shows and the bonus it names, and whether the ship took a hit in it.
 static inv_aliens_left : u64
 static inv_cleared : f64
 static inv_clear_bonus : u64
@@ -470,7 +469,7 @@ proc inv_reset(seed: u64, demo: bool) in any
     inv_banner <- 0.0
     if not demo then inv_banner <- 3.0 end
     inv_rock_timer <- 1.5
-    inv_alien_timer <- 6.0
+    inv_alien_timer <- 4.0
     inv_beam <- 0.0
     inv_demo <- demo
     inv_snd_n <- 0
@@ -478,7 +477,6 @@ proc inv_reset(seed: u64, demo: bool) in any
     inv_cleared <- 0.0
     inv_clear_bonus <- 0
     inv_wave_hit <- false
-    inv_rocks_left <- inv_wave_rocks(1) - 5
     inv_aliens_left <- inv_wave_aliens(1)
     for k in 0 .. 5 do inv_rock_far(420.0 + 60.0 * (k as f64)) end
 end
@@ -560,7 +558,7 @@ proc inv_step() in any
         if inv_cleared > 0.0 then
             inv_cleared <- inv_cleared - dt
             if inv_cleared <= 0.0 then inv_wave_start(inv_wave + 1) end
-        elif inv_rocks_left == 0 and inv_aliens_left == 0 and inv_rock_mass() == 0 and inv_alien_count() == 0 then
+        elif inv_aliens_left == 0 and inv_alien_count() == 0 then
             inv_wave_clear()
         end
     end
@@ -575,7 +573,7 @@ proc inv_step() in any
     inv_spawn(dt)
 end
 
--- Every rock and alien of the wave is gone: the banner, the jingle and the bonus, doubled without a hit.
+-- Every alien of the wave is gone, the rocks being only in the way: the banner, the jingle and the bonus, doubled without a hit.
 proc inv_wave_clear() in any
     s = &inv_ship
     var bonus = INV_CLEAR_BONUS * inv_wave
@@ -586,11 +584,10 @@ proc inv_wave_clear() in any
     inv_snd(INV_SND_CLEAR, s.x, s.y, s.z)
 end
 
--- Wave n begins: the rocks and aliens it brings, its banner and its sound.
+-- Wave n begins: the aliens it brings, its banner and its sound.
 proc inv_wave_start(n: u64) in any
     s = &inv_ship
     inv_wave <- n
-    inv_rocks_left <- inv_wave_rocks(n)
     inv_aliens_left <- inv_wave_aliens(n)
     inv_wave_hit <- false
     inv_cleared <- 0.0
@@ -998,16 +995,9 @@ proc inv_hard() -> f64 in any
     return inv_minf(8.0, d)
 end
 
--- The big rocks wave n brings: a third more than four and two per wave, at most 40.
-proc inv_wave_rocks(n: u64) -> u64 in any
-    r = (16 + 8 * n + 1) / 3
-    if r > 40 then return 40 end
-    return r
-end
-
--- The aliens wave n brings: none in the first, four for every three waves after it, half as many again in every fifth.
+-- The aliens wave n brings, its goal: two in the first, four more for every three waves after it, half as many again in every fifth.
 proc inv_wave_aliens(n: u64) -> u64 in any
-    var a = (4 * (n - 1) + 1) / 3
+    var a = 2 + (4 * (n - 1) + 1) / 3
     if n % 5 == 0 then a <- a + a / 2 end
     return a
 end
@@ -1019,9 +1009,10 @@ proc inv_alien_hp() -> u64 in any
     return 2
 end
 
--- How many aliens may fly at once: two for every three waves, at most twelve.
+-- How many aliens may fly at once: two for every three waves, at least two, at most twelve.
 proc inv_alien_max() -> u64 in any
     m = (2 * inv_wave + 1) / 3
+    if m < 2 then return 2 end
     if m > INV_ALIENS then return INV_ALIENS end
     return m
 end
@@ -1284,15 +1275,12 @@ proc inv_aim(x: f64, y: f64, z: f64) -> f64 in any
     return (dx * s.fx + dy * s.fy + dz * s.fz) / d
 end
 
--- The wave's rocks and aliens come in groups, as long as the space holds fewer than its target; the title screen's demo keeps its rocks coming.
+-- Rocks keep coming while the space holds less than its target; the wave's aliens come a few at a time.
 proc inv_spawn(dt: f64) in any
     inv_rock_timer <- inv_rock_timer - dt
     if inv_rock_timer <= 0.0 then
         inv_rock_timer <- 1.5
-        if (inv_demo or inv_rocks_left > 0) and inv_rock_mass() < inv_rock_target() then
-            inv_rock_far(800.0)
-            if not inv_demo then inv_rocks_left <- inv_rocks_left - 1 end
-        end
+        if inv_rock_mass() < inv_rock_target() then inv_rock_far(800.0) end
     end
     if not inv_demo and inv_ship.alive and inv_cleared <= 0.0 then
         inv_alien_timer <- inv_alien_timer - dt
