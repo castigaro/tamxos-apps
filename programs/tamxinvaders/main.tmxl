@@ -638,7 +638,7 @@ proc kmain(u: u64) -> u64 in boot
         now = sys_uptime_ms()
         acc <- acc + (now - last) as f64
         last <- now
-        if acc > 100.0 then acc <- 100.0 end
+        if acc > 250.0 then acc <- 250.0 end
         while acc >= INV_TICK_MS do
             inv_tick()
             acc <- acc - INV_TICK_MS

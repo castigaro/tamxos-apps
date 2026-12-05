@@ -1,5 +1,5 @@
 name TamX Invaders
-version 1.4.0
+version 1.4.1
 needs 1.4.0
 kind game
 icon icon.ppm

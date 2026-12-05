@@ -1,6 +1,6 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.4.0. It shows
+A game in space for TamXOs 1.4.0 and later, version 1.4.1. It shows
 what the system can do: floating point, raw keys and mouse, threads on
 every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
@@ -37,11 +37,12 @@ side comes back on the other – and shoot the rocks that drift through
 it. A hit splits a rock into two smaller ones, from big to middle to
 small; a small one is gone. Little alien saucers come close and dance
 in front of you to keep you from your work, and now and then they
-shoot. A wave brings a fixed number of big rocks and, from the second
-wave on, aliens, a few at a time; when the last of them is gone, `WAVE
-n CLEARED` shows for a moment with a bonus of 500 points times the
-wave, doubled when the ship took no hit, and the next wave starts at
-once. Every wave is harder than the one before, and from wave 10 on
+shoot. A wave's goal is its aliens: two in the first wave, more in
+every wave after it, a few at a time. Rocks keep drifting in as
+obstacles and for points but do not count. When the wave's last alien
+is gone, `WAVE n CLEARED` shows for a moment with a bonus of 500 points
+times the wave, doubled when the ship took no hit, and the next wave
+starts at once. Every wave is harder than the one before, and from wave 10 on
 sharply so, so a run usually ends somewhere around there; only a very
 good pilot gets much further.
 
@@ -135,13 +136,12 @@ the screen, and the longest gap in feeding the sound.
   icosahedron with its corners pushed in or out at random
   (`inv_shapes_init`). A cannon's hit splits one into two of the next
   size across the shot (`inv_rock_hit`), the laser's two sizes, the
-  blaster's none. Wave n brings `(16 + 8n + 1) / 3` big rocks, a third
-  more than four and two per wave, at most 40 (`inv_wave_rocks`), and
-  `(4(n - 1) + 1) / 3` aliens, half as many again in every fifth wave
-  (`inv_wave_aliens`). They come in groups: a big rock every 1.5
-  seconds 800 to 1040 away while the rock mass (big 4, middle 2, small
-  1) is below `(16 (4 + wave) + 1) / 3`, wave capped at 14
-  (`inv_rock_target`, `inv_rock_far`).
+  blaster's none. Wave n's goal is `2 + (4(n - 1) + 1) / 3` aliens,
+  half as many again in every fifth wave (`inv_wave_aliens`, 1.4.1);
+  rocks do not count. The space keeps a rock mass (big 4, middle 2,
+  small 1) of `(16 (4 + wave) + 1) / 3`, wave capped at 14, a third more
+  than before 1.4.0, by adding a big rock 800 to 1040 away every 1.5
+  seconds while it is below (`inv_rock_target`, `inv_rock_far`).
 - The difficulty `inv_hard` is `1 + (wave - 1) / 10` up to 1.9 in wave
   10 and then grows by 15 % a wave, at most 8. It shortens the aliens'
   shots' gap, speeds them up to at most 480, narrows their aim and
@@ -151,7 +151,7 @@ the screen, and the longest gap in feeding the sound.
 - Aliens (`inv_aliens_step`) steer to a point 230 ahead of the ship that
   swings across the view and shoot at the ship with a lead and a spread
   every `max(0.6, 4.75 / difficulty)` seconds; `(2 wave + 1) / 3` of
-  them, at most twelve, fly at once.
+  them, at least two and at most twelve, fly at once.
 - A shot is a segment per tick tested against spheres (`inv_seg_hits`),
   so a fast shot does not pass through a small rock.
 - `inv_rand` is xorshift64* over one seed: a run from the same seed and
@@ -220,8 +220,16 @@ the screen, and the longest gap in feeding the sound.
   punchy bass bouncing between the root and its octave every sixteenth,
   two channels of a fast arpeggio up and down from the third bar and a
   singing lead from the ninth, over A minor, F, C, G, A minor, F, G and
-  E, 24 bars to the cycle, with kick, snare and hi-hats from the
-  start. It is the game's own tune.
+  E, 24 bars to the cycle, with a light snare and hi-hats but no kick
+  (1.4.1). It is the game's own tune.
+- The pieces run by the sound they made, not by the clock: each
+  sixteenth plays at its frame of the mixer (5143 frames at 48 kHz for
+  the retro piece, 5625 for the synth piece), in the middle of the
+  frames a call renders (`inv_sound_pump`), so the tempo holds however
+  slowly the pictures come (1.4.1).
+- The world ticks 60 times a second of the uptime; a slow picture is
+  caught up by up to 250 ms of ticks, so the game keeps its pace down
+  to four pictures a second (1.4.1; 100 ms before).
 - The low-poly piece runs on seven: three slow pads, a punchy octave
   bass, two channels of a bright sixteenth arpeggio and a lead with
   vibrato, over D minor, B flat, F and C at 128 beats a minute
@@ -290,9 +298,9 @@ to 9 ms instead of 19, and full screen at 1280 × 800 in 9 ms.
   with the points; a volley that flies and hits; damage, the wait and
   the recovery; the upgrades in order and the scrap, orange and green;
   the blaster's charge and target; the difficulty at waves 1, 10 and
-  40; the waves' rocks, aliens and difficulty, a cleared wave's banner
-  and bonus with and without a hit, the next wave, an armoured alien,
-  points by wave and the throttle; the best runs in, out, as text and back; a whole minute twice
+  40; the waves' aliens and difficulty, a cleared wave's banner and
+  bonus with and without a hit while rocks still drift, the next wave,
+  an armoured alien, points by wave and the throttle; the best runs in, out, as text and back; a whole minute twice
   from one seed; a line's pixels and a whole frame; the closed meshes
   of the saucer, the cube and the rocks, the near plane, the order far
   to near, a filled triangle and a low-poly frame; the synth piece's
