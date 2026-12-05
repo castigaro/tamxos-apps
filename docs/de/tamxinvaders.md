@@ -1,6 +1,6 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.4.1. Es zeigt, was
+Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.4.2. Es zeigt, was
 das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
@@ -84,14 +84,19 @@ Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
   taumelndes Stück zurück; nahe am Schiff wird es angezogen. Oranger
   Schrott füllt die Leiste unten rechts, vier Stück ein Upgrade, in
   dieser Folge: eine dritte Kanone, eine vierte, der Laser und der
-  Blaster; danach bringt eine volle Leiste 1000 Punkte. Seit 1.4.0 fällt
-  Schrott doppelt so oft. Grüner Schrott
+  Blaster, jedes mit einem Banner, das sagt, wie es feuert (1.4.2). Ist
+  der Blaster an Bord, ist dieselbe Leiste seine Ladung: Jedes Stück
+  bringt ein Viertel, und ein Stück über die volle Ladung hinaus 100
+  Punkte mal der Welle. Seit 1.4.0 fällt Schrott doppelt so oft. Grüner Schrott
   füllt die Energie sofort und kommt öfter, solange sie niedrig ist.
 - **Der Laser** feuert neben den Kanonen einen roten Schuss, der einen
   Brocken um zwei Größen teilt: einen großen gleich in zwei kleine,
   einen mittleren zu nichts.
-- **Der Blaster** lädt 60 Sekunden; dann nimmt die rechte Taste den
-  Brocken oder das Alien, das dem Fadenkreuz am nächsten ist, ganz.
+- **Der Blaster** lädt in 60 Sekunden, mit Schrott schneller; die volle
+  Leiste, `BLASTER READY: RIGHT BUTTON`, wartet, bis ein neuer Druck auf
+  die rechte Taste oder `F` den Brocken oder das Alien, das dem
+  Fadenkreuz am nächsten ist, ganz nimmt. Gehaltene Taste feuert nicht
+  erneut (1.4.2).
 - **Punkte**: 20 für einen großen Brocken, 50 für einen mittleren, 100
   für einen kleinen, 250 für ein Alien.
 - **Der Scanner** unten zeigt den Raum um das Schiff von oben, vorne

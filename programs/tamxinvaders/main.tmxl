@@ -417,11 +417,18 @@ proc inv_tick() in any
         inv_mdx <- 0
         inv_mdy <- 0
         was = inv_wave
+        ups = inv_ship.ups
+        charged = inv_ship.blaster and inv_ship.charge >= INV_BLAST_CHARGE
         inv_step()
         if inv_wave != was then
             inv_log_num("tamxinvaders: wave ", inv_wave)
             sys_print("\n")
         end
+        if inv_up_banner > 2.9 then
+            inv_log_num("tamxinvaders: upgrade ", inv_up_kind)
+            sys_print("\n")
+        end
+        if charged and inv_ship.charge == 0.0 then sys_print("tamxinvaders: blaster fired\n") end
         if not inv_ship.alive then inv_game_over() end
     else
         i.fire <- false
