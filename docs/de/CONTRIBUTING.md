@@ -88,6 +88,12 @@ Der Ordner eines Gastsets enthält:
   Zahl steigt mit einer Änderung, die etwas hinzufügt, die letzte mit
   einer, die nur behebt. Ein neues Paket oder eine neue Version ändert
   die Tabelle in `README.md` in beiden Sprachen.
+- **Versionsnummern in Texten werden weniger:** Im Idealfall steht die
+  Version eines Programms an einer Stelle, seiner `app.txt`. Doku,
+  Kommentare und Tests nennen eine Version nur, wo wirklich etwas davon
+  abhängt, etwa `needs` oder „braucht TamXOs ab 1.4.0“. Eine Änderung
+  fügt keine weiteren hinzu und streicht die in dem Text, den sie neu
+  schreibt.
 - **Doku:** Jedes Paket hat seine Seite, `docs/<Name>.md` und
   `docs/de/<Name>.md`: was es braucht und wie man es installiert, wie man
   es benutzt, dann, wie es gebaut ist.
