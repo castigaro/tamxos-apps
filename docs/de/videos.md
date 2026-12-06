@@ -1,6 +1,6 @@
 # Videos
 
-Die Videoliste für TamXOs ab 1.1.0, Version 1.0.0: die Videos auf der
+Die Videoliste für TamXOs ab 1.1.0, Version 1.1.0: die Videos auf der
 Platte des Gastsets [GPU](gpu.md), eine Zeile je Video; eine Zeile
 spielt mit [Video](video.md). Englisch: [../videos.md](../videos.md).
 
@@ -41,7 +41,7 @@ das sich darüber öffnet; wenn es endet, ist die Liste wieder da.
 | Hoch, Runter, Bild hoch, Bild runter, Pos1, Ende | bewegen in der Liste |
 | Enter | spielt das Video der Zeile |
 | F5, `r` | fragt den Gast erneut nach der Liste |
-| `s`, ein Tippen auf den Titel | wohin der Ton geht: browser, pc, both, off |
+| `s`, ein Tippen auf den Titel | wohin der Ton geht: browser, pc, both, off; es beginnt mit `pc` am eigenen Bildschirm des Rechners und mit `browser` im Web-Desktop oder einem Viewer (1.1.0) |
 | F10, Esc, `q` | beenden |
 
 Mausrad oder Wischen blättert. Dateien auf `.mp4`, `.mkv`, `.webm`,

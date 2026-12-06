@@ -17,7 +17,7 @@ seinem eigenen Repository. Englisch: [README.md](../../README.md).
 | [GPU](gpu.md) | 1.0.0 | 1.1.0 | – | ein Gastset: Debians Linux mit NVIDIAs Treiber, Ollama mit seinem kleinsten Modell und ffmpeg, gebaut auf einem PC mit Docker |
 | [TamX Invaders](tamxinvaders.md) | 1.4.2 | 1.4.0 | – | ein 3D-Weltraumspiel in leuchtenden Vektorlinien oder beleuchteten Low-Poly-Flächen, jede mit eigener Musik: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
 | [Video](video.md) | 1.0.0 | 1.1.0 | GPU | ein Videoplayer: Der Gast dekodiert auf der Grafikkarte, das Fenster zeigt die Bilder mit Ton |
-| [Videos](videos.md) | 1.0.0 | 1.1.0 | Video, GPU | die Liste der Videos auf der Platte des Gasts; eine Zeile spielt mit Video |
+| [Videos](videos.md) | 1.1.0 | 1.1.0 | Video, GPU | die Liste der Videos auf der Platte des Gasts; eine Zeile spielt mit Video |
 
 ## Installieren
 

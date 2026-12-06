@@ -1,5 +1,7 @@
 -- The video list's parts without a window: the names out of the guest's directory listing and the label each row shows.
 
+use "/lib/sys.tmxl"
+
 const VL_NAMES_CAP: u64 = 16384
 const VL_MAX: u64 = 128
 
@@ -59,6 +61,12 @@ end
 
 -- Where the sound goes (0.60.0), in the order a tap steps through: the browser, this PC's speakers, both, none.
 const VL_SOUNDS: u64 = 4
+
+-- The first sound choice for where the session is shown (sys_place, 1.1.0): this PC's speakers on its own screen, else the browser.
+proc vl_first_sound(place: u64) -> u64 in any
+    if place & SYS_PLACE_VIEWERS == 0 and place & SYS_PLACE_LOCAL != 0 then return 1 end
+    return 0
+end
 
 -- The word of sound choice k as the player takes it after sound=.
 proc vl_sound_name(k: u64) -> str in any
