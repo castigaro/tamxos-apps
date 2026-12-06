@@ -1,4 +1,4 @@
--- Host test of the video list (list.tmxl): the lines of a listing become the video files, their labels, and the sound choices.
+-- Host test of the video list (list.tmxl): the lines of a listing become the video files, their labels, the sound choices, and the first choice for where the session is shown.
 
 use "list.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -19,5 +19,7 @@ proc kmain(u: u64) -> u64 in boot
     if not vl_is_video(&"a.M4V".bytes[0], 5) or vl_is_video(&"mp4".bytes[0], 3) then return 1 end
     -- 2: the sound choices (0.60.0): the browser, this PC's speakers, both, none, and round again.
     if not ui_bytes_equal(&vl_sound_name(0).bytes[0], 7, &"browser".bytes[0], 7) or vl_sound_name(1).len != 2 or vl_sound_name(3).len != 3 or vl_sound_name(4).len != 7 then return 2 end
+    -- 3: the first sound choice (1.1.0): pc on the machine's own screen, browser for viewers, a phone or no session.
+    if vl_first_sound(SYS_PLACE_LOCAL) != 1 or vl_first_sound(SYS_PLACE_VIEWERS) != 0 or vl_first_sound(SYS_PLACE_VIEWERS | SYS_PLACE_PHONE) != 0 or vl_first_sound(0) != 0 then return 3 end
     return 0
 end

@@ -1,6 +1,6 @@
 # Videos
 
-The video list for TamXOs 1.1.0 and later, version 1.0.0: the videos on
+The video list for TamXOs 1.1.0 and later, version 1.1.0: the videos on
 the disk of the guest set [GPU](gpu.md), one row each; a row plays with
 [Video](video.md). German: [de/videos.md](de/videos.md).
 
@@ -40,7 +40,7 @@ top; when it ends the list is there again.
 | Up, Down, PageUp, PageDown, Home, End | move in the list |
 | Enter | plays the video of the row |
 | F5, `r` | asks the guest for the list again |
-| `s`, a tap on the title | where the sound goes: browser, pc, both, off |
+| `s`, a tap on the title | where the sound goes: browser, pc, both, off; it starts at `pc` on the machine's own screen and at `browser` in the web desktop or a viewer (1.1.0) |
 | F10, Esc, `q` | quit |
 
 The wheel or a swipe scrolls. Files ending in `.mp4`, `.mkv`, `.webm`,
