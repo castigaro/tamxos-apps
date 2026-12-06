@@ -85,6 +85,11 @@ A guest set's folder holds:
   goes up with a change that adds something, the last with one that
   only fixes. A new package or a new version changes the table in
   `README.md` in both languages.
+- **Version numbers in texts get fewer:** ideally a program's version
+  stands in one place, its `app.txt`. Docs, comments and tests name a
+  version only where something really depends on it, such as `needs` or
+  "needs TamXOs 1.4.0 or later". A change adds no others and drops the
+  ones in the text it rewrites.
 - **Docs:** each package has its page, `docs/<name>.md` and
   `docs/de/<name>.md`: what it needs and how to install it, how to use
   it, then how it is built.
