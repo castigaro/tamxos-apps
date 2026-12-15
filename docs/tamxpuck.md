@@ -2,7 +2,7 @@
 
 Air hockey for TamXOs 1.4.0 and later, in a floating arena of its own
 sci-fi world: a table that hovers in space and six opponents from
-other worlds, each with its own sky, music and way of playing.
+other worlds, each with its own sky, music, table and special move.
 Decision: [ADR 0004](decisions/0004-tamx-puck.md). German:
 [de/tamxpuck.md](de/tamxpuck.md).
 
@@ -52,14 +52,14 @@ still in its half and the paddles go home.
 Three opponents are free from the start. Beat all three and the other
 three arrive. Beat all six and you are the champion of the arena.
 
-| Opponent | From | Plays |
-| --- | --- | --- |
-| Glimm | a jelly of light from a gas giant | slowly, with soft shots |
-| Brakk | a stone miner from the belt | hard and straight, but late |
-| Vessa | a pilot from a desert moon | fast, off the rails |
-| Ix & Ox | two small ones with one paddle | either way, by chance |
-| Ombra | a shadow of a dark nebula | quick, with a feint first |
-| Solenne | the master of the arena | strong in everything |
+| Opponent | From | Plays | Table in the arena | Special move |
+| --- | --- | --- | --- | --- |
+| Glimm | a jelly of light from a gas giant | slowly, with soft shots | plain | DECOY: a second puck mirrors the real one for 3 s |
+| Brakk | a stone miner from the belt | hard and straight, but late | two stones on the middle line | ROCK: a rock lies in your half for 6 s |
+| Vessa | a pilot from a desert moon | fast, off the rails | lively rails that lose no speed | TURBO SHOT: for 3 s she strikes twice as hard and the puck may run faster |
+| Ix & Ox | two small ones with one paddle | either way, by chance | a post in the middle | TWO PADDLES: a second paddle keeps their goal for 6 s |
+| Ombra | a shadow of a dark nebula | quick, with a feint first | a narrow middle | INTO THE DARK: the puck is unseen in the middle third for 4 s |
+| Solenne | the master of the arena | strong in everything | a bumper that wanders across the middle | SHRINK: your paddle is smaller for 6 s; next time GRAVITY: a well before your goal pulls the puck for 5 s |
 
 | Key or button | Does |
 | --- | --- |
@@ -70,6 +70,25 @@ three arrive. Beat all six and you are the champion of the arena.
 | `M` | music on and off in the menus |
 | F11 | full screen on and off |
 
+### Arena and classic
+
+The title's MODE chooses between the arena, the default, and the
+classic game of paddles, puck and goals alone; the choice is kept with
+the progress. In the arena each opponent plays on its own table and
+saves up for its special move: the thin bar under the score fills in 14
+seconds, faster when you score, blinks for a moment and the opponent's
+banner names the move before it comes. Things also appear on the table,
+one at a time for eight seconds, a coloured token with its sign. A puck
+that runs into one gives it to the side whose paddle touched it last:
+
+| Thing | Sign | Gives |
+| --- | --- | --- |
+| BIG PADDLE | B | a paddle 40 % larger for 8 s |
+| EXTRA PUCK | + | a second puck off the token; its goal counts, the play goes on |
+| GRAVITY WELL | G | a well in the other half that pulls the pucks for 6 s |
+| PORTAL | P | for 8 s a puck entering the token's place comes out in the other half |
+| GOAL BAR | # | a bar that closes your own goal for 6 s |
+
 On a phone, in the web desktop, a finger plays. The first tap puts the
 game on the whole screen and does nothing else. During a match the
 paddle follows the finger to the point of the table under it, kept in
@@ -78,7 +97,7 @@ chooses. On a tall screen the camera looks down more steeply, so the
 table fills it.
 
 The title shows two opponents playing each other behind the menu:
-PLAY, MUSIC and QUIT. PLAY opens the list of opponents; the arrows or
+PLAY, MODE, MUSIC and QUIT. PLAY opens the list of opponents; the arrows or
 `W` and `S`, Enter or a click choose, Esc goes back. Beaten opponents
 are marked; the progress is kept in `tamxpuck.save` in the working
 directory, your home when the icon starts the game. In the pause, GIVE
@@ -95,8 +114,9 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 
 | File | Holds |
 | --- | --- |
-| `table.tmxl` | the table: puck, paddles, rails, goals, score, serves, the 120 Hz tick; no services |
-| `ai.tmxl` | the opponents at play: looking, guessing, defending, striking; no services |
+| `table.tmxl` | the table: pucks, paddles, rails, goals, bumpers, portals, the well, bars, score, serves, the 120 Hz tick; no services |
+| `ai.tmxl` | the opponents at play: choosing a puck, looking, guessing, defending, striking, keeping the goal; no services |
+| `arena.tmxl` | the arena: the opponents' tables, their special moves, the things on the table, a match in the arena; no services |
 | `cast.tmxl` | the six opponents: names, colours, play, skies, figures, which are free, the progress as text, a match of two opponents |
 | `raster.tmxl` | the triangles: cut, projected, keyed by layer and depth, sorted and filled in stripes on every core |
 | `render.tmxl` | the camera and its reverse, the lights, boxes, spheres and tubes, the sky, the table, the figures, glowing lines, glow and texts |
@@ -121,6 +141,13 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
   moves into the puck sends it off up to twice as fast. The air takes
   12 % of the speed a second. A puck that hardly moves for six seconds
   goes back to a serve.
+- In the arena up to two extra pucks play beside the first; a goal of an
+  extra puck counts but only takes it off the table. Bumpers and rocks
+  are circles the puck bounces off with 95 % of its speed and the
+  paddles slide around. A portal moves a puck from its mouth A to just
+  beyond B, moving on as before, and then leaves it alone for 0.4 s. A
+  well pulls every puck with a force falling off with the square of
+  the distance. A bar turns its goal into rail.
 - `pk_rand` is xorshift64* over one seed, so a match from the same seed
   and input runs the same way; `pk_sim_match` plays two opponents
   against each other, as the game does without a window.
@@ -135,6 +162,9 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
   its strike speed. It aims straight at the goal or at the goal's
   mirror beyond a rail, so that the shot banks in; Ombra first feints to
   the side.
+- With more than one puck an opponent watches the one coming at its
+  goal that is nearest to it. Ix & Ox's second paddle only slides
+  across the goal's mouth with that puck (`pk_ai_keeper`).
 - Speed, strike speed, the time between looks, the error, how far
   forward it meets the puck and how often a look goes badly wrong rise
   from Glimm to Solenne. In matches of the game against itself each
@@ -183,8 +213,11 @@ out and Brakk strikes a still puck, the freeing of opponents and the
 progress text, a whole match twice from one seed, the screen and the
 table back and forth on seven windows, a finger on the paddle and the
 pause button, every arena drawn on a wide and a tall window, the seven
-pieces, and the places on phones' and PCs' windows.
+pieces, the places on phones' and PCs' windows, the opponents' own
+tables, every thing on the table, every special move and a whole match
+in the arena twice from one seed.
 `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
-the full screen, plays on, pauses, gives up and quits, reads the log,
+the full screen, plays on until the arena's first thing appears,
+pauses, gives up and quits, reads the log,
 and starts it once more from SSH, where it plays its blind match.

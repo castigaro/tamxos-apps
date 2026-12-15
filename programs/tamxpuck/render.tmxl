@@ -1,7 +1,7 @@
 -- TamX Puck's picture: the camera over the player's end, steeper on a tall window, and its reverse from the screen onto the table for fingers; lit low-poly boxes, spheres and cylinders for the table, the puck, the paddles and the opponent's figure in its pose; the opponent's sky; glowing lines, the puck's glow and trail and the texts on top. It draws only into the pixels it is given, so puck_test.tmxl can try it on the host.
 
 use "raster.tmxl"
-use "cast.tmxl"
+use "arena.tmxl"
 
 const PK_POSE_IDLE: u64 = 0
 const PK_POSE_CHEER: u64 = 1
@@ -525,7 +525,7 @@ proc pk_draw_table(k: u64) in any
     pk_fixed <- 0
 end
 
--- The near rail, which stands in front of everything on the table.
+-- The near rail, which stands in front of everything on the table, and the bar before the player's goal while it closes it.
 proc pk_draw_front() in any
     pk_layer <- PK_L_FRONT
     pk_fixed <- 0
@@ -534,6 +534,29 @@ proc pk_draw_front() in any
         pk_box3(xs * 36.0, 1.5, -102.0, 18.0, 1.5, 2.0, PK_C_RAIL, 0.1)
         pk_box3(xs * 36.0, 3.1, -102.0, 18.0, 0.1, 0.5, PK_PLAYER_COLOR, 0.9)
     end
+    if pk_bar_t[PK_NEAR] > 0.0 then pk_box3(0.0, 1.6, -101.0, PK_GOAL_HALF, 1.6, 1.0, 0xFFD040, 0.8) end
+end
+
+-- The arena's marks on the table: the portal's two mouths, the well, and the bar before the opponent's goal.
+proc pk_draw_arena_table(accent: u32) in any
+    pk_layer <- PK_L_TABLE
+    pk_fixed <- 225
+    if pk_portal_t > 0.0 then
+        pk_arc(pk_portal_ax, pk_portal_az, PK_PORTAL_R, 1.6, 0.0, PK_TAU, 0x58D8FF, 0.8)
+        pk_arc(pk_portal_bx, pk_portal_bz, PK_PORTAL_R, 1.6, 0.0, PK_TAU, 0xFFA43A, 0.8)
+    end
+    if pk_well_t > 0.0 then
+        for i in 0 .. 3 do
+            r = 6.0 + (i as f64) * 5.0
+            a0 = pk_time * (3.0 - (i as f64)) + (i as f64)
+            pk_arc(pk_well_x, pk_well_z, r, 1.0, a0, a0 + PK_PI * 1.2, 0xB070FF, 0.7)
+        end
+    end
+    if pk_bar_t[PK_FAR] > 0.0 then
+        pk_fixed <- 85
+        pk_box3(0.0, 1.6, 101.0, PK_GOAL_HALF, 1.6, 1.0, 0xFFD040, 0.8)
+    end
+    pk_fixed <- 0
 end
 
 -- A flat band on the table along a circle around (cx, cz) of radius r and width wd from angle a0 to a1.
@@ -559,13 +582,35 @@ proc pk_draw_paddle(x: f64, z: f64, r: f64, color: u32) in any
     pk_ball(x, 7.9, z, r * 0.46, r * 0.22, r * 0.46, pk_mix_c(color, 0xFFFFFF, 90), 0.4, 10, 4)
 end
 
--- The puck and both paddles.
+-- Whether the first puck is hidden now: in the middle of the table while Ombra darkens it.
+proc pk_puck_hidden() -> bool in any
+    return pk_hide_t > 0.0 and pk_absf(pk_puck.z) < 30.0
+end
+
+-- The pucks, the decoy, the paddles, the bumpers and the rock, and the thing on the table.
 proc pk_draw_things(foe_color: u32) in any
     pk_layer <- PK_L_THINGS
     pk_fixed <- 0
-    pk_tube(pk_puck.x, 0.9, pk_puck.z, PK_PUCK_R, 0.9, PK_PUCK_R, 1.0, PK_C_PUCK, 0.55, 14)
+    if not pk_puck_hidden() then pk_tube(pk_puck.x, 0.9, pk_puck.z, PK_PUCK_R, 0.9, PK_PUCK_R, 1.0, PK_C_PUCK, 0.55, 14) end
+    if pk_ghost_t > 0.0 then pk_tube(-pk_puck.x, 0.9, pk_puck.z, PK_PUCK_R, 0.9, PK_PUCK_R, 1.0, PK_C_PUCK, 0.55, 14) end
+    for e in 0 .. PK_EXTRAS do
+        x = &pk_extra[e]
+        if x.live then pk_tube(x.x, 0.9, x.z, PK_PUCK_R, 0.9, PK_PUCK_R, 1.0, PK_C_PUCK, 0.55, 14) end
+    end
     pk_draw_paddle(pk_pads[PK_NEAR].x, pk_pads[PK_NEAR].z, pk_pads[PK_NEAR].r, PK_PLAYER_COLOR)
     pk_draw_paddle(pk_pads[PK_FAR].x, pk_pads[PK_FAR].z, pk_pads[PK_FAR].r, foe_color)
+    if pk_pad2_on then pk_draw_paddle(pk_pads[2].x, pk_pads[2].z, pk_pads[2].r, pk_mix_c(foe_color, 0x58E070, 128)) end
+    for k in 0 .. pk_obs_n do
+        if pk_rock_t > 0.0 and k + 1 == pk_obs_n then
+            pk_ball(pk_obs_x[k], 3.0, pk_obs_z[k], pk_obs_r[k], 3.5, pk_obs_r[k], 0x8A8070, 0.0, 8, 4)
+        else
+            pk_tube(pk_obs_x[k], 2.2, pk_obs_z[k], pk_obs_r[k], 2.2, pk_obs_r[k], 0.9, pk_mix_c(foe_color, 0x404858, 140), 0.3, 12)
+        end
+    end
+    if pk_item_on then
+        bob = 1.6 + pk_sin(pk_time * 4.0) * 0.5
+        pk_tube(pk_item_x, bob, pk_item_z, PK_ITEM_R, 0.7, PK_ITEM_R, 1.0, pk_item_color(pk_item_kind), 0.7, 12)
+    end
 end
 
 -- Opponent k's figure behind the far end, built of its parts, swaying, following the puck a little and moved by its pose.
@@ -644,6 +689,7 @@ proc pk_draw_scene(k: u64, things: bool) in any
     pk_draw_sky(k)
     pk_draw_figure(k)
     pk_draw_table(k)
+    if things then pk_draw_arena_table(pk_foe_colors[k]) end
     if things then pk_draw_things(pk_foe_colors[k]) end
     pk_draw_front()
     pk_raster_all(pk_sky_top[k], pk_sky_bot[k])
@@ -663,8 +709,25 @@ proc pk_trail_push(x: f64, z: f64) in any
     if pk_trail_n < PK_TRAIL then pk_trail_n <- pk_trail_n + 1 end
 end
 
--- The puck's trail as fading glowing lines and a soft glow around it.
+-- The glow of a puck at (x, z).
+proc pk_puck_glow(x: f64, z: f64) in any
+    if pk_project(x, 1.0, z) then
+        r = PK_PUCK_R * 2.6 * pk_focal / pk_vz
+        pk_glow(pk_sx, pk_sy, r, PK_C_PUCK, 70)
+    end
+end
+
+-- The puck's trail as fading glowing lines and a soft glow around every puck, the decoy too, and the letter of the thing on the table.
 proc pk_draw_glow() in any
+    for e in 0 .. PK_EXTRAS do
+        if pk_extra[e].live then pk_puck_glow(pk_extra[e].x, pk_extra[e].z) end
+    end
+    if pk_ghost_t > 0.0 then pk_puck_glow(-pk_puck.x, pk_puck.z) end
+    if pk_item_on and pk_project(pk_item_x, 3.0, pk_item_z) then
+        pk_glow(pk_sx, pk_sy, PK_ITEM_R * 2.2 * pk_focal / pk_vz, pk_item_color(pk_item_kind), 60)
+        if pk_sx > 4.0 and pk_sy > 12.0 then pk_str(pk_sx as u64 - 4, pk_sy as u64 - 12, pk_item_sign(pk_item_kind), 1, 0xFFFFFF) end
+    end
+    if pk_puck_hidden() then return end
     if pk_trail_n > 1 then
         for i in 0 .. pk_trail_n - 1 do
             a = (pk_trail_at + PK_TRAIL - i) % PK_TRAIL
@@ -677,10 +740,7 @@ proc pk_draw_glow() in any
             pk_line(ax, ay, pk_sx, pk_sy, PK_C_PUCK, alpha)
         end
     end
-    if pk_project(pk_puck.x, 1.0, pk_puck.z) then
-        r = PK_PUCK_R * 2.6 * pk_focal / pk_vz
-        pk_glow(pk_sx, pk_sy, r, PK_C_PUCK, 70)
-    end
+    pk_puck_glow(pk_puck.x, pk_puck.z)
 end
 
 -- Adds a of 256 parts of a colour to a pixel of the frame.

@@ -1,4 +1,4 @@
--- TamX Puck's table: the puck, the two paddles, the rails and the goals on a 120 Hz tick with substeps so that nothing passes through a rail or a paddle; it uses no services, so puck_test.tmxl runs it on the host.
+-- TamX Puck's table: the puck and up to two more, the two paddles and a second one for the opponent, the rails, the goals, bumpers, portals, a well of gravity and a bar before a goal, on a 120 Hz tick with substeps so that nothing passes through a rail, a paddle or a bumper; it uses no services, so puck_test.tmxl runs it on the host.
 
 const PK_PI: f64 = 3.141592653589793
 const PK_TAU: f64 = 6.283185307179586
@@ -31,13 +31,25 @@ const PK_FAR: u64 = 1
 const PK_EV_HIT: u64 = 1
 const PK_EV_RAIL: u64 = 2
 const PK_EV_GOAL: u64 = 3
+const PK_EV_BUMP: u64 = 4
+const PK_EV_PORTAL: u64 = 5
 const PK_EVS: u64 = 16
+-- The pucks beyond the first, the bumpers and rocks at most, the radius of a portal, the pull of the well and the seconds a portal waits before it takes a puck again.
+const PK_EXTRAS: u64 = 2
+const PK_OBSTACLES: u64 = 4
+const PK_BUMP_E: f64 = 0.95
+const PK_PORTAL_R: f64 = 6.0
+const PK_WELL_PULL: f64 = 90000.0
+const PK_PORTAL_WAIT: f64 = 0.4
 
+-- A puck: where it is, its speed, the time until a portal takes it again, and whether it is on the table.
 record PkPuck
-    x  : f64
-    z  : f64
-    vx : f64
-    vz : f64
+    x    : f64
+    z    : f64
+    vx   : f64
+    vz   : f64
+    cool : f64
+    live : bool
 end
 
 -- A paddle: where it is, its speed in the last tick, where it wants to go, its radius and its top speed.
@@ -54,7 +66,28 @@ end
 
 static pk_rng : u64
 static pk_puck : PkPuck
-static pk_pads : [PkPaddle; 2]
+static pk_extra : [PkPuck; 2]
+-- The player's paddle, the opponent's and the opponent's second, which plays only while pk_pad2_on.
+static pk_pads : [PkPaddle; 3]
+static pk_pad2_on : bool
+-- The match's rails' give and the puck's top speed, which an opponent's move may raise for a while.
+static pk_rail_e : f64
+static pk_cap : f64
+-- Round bumpers and rocks on the table: where they are and their radius.
+static pk_obs_n : u64
+static pk_obs_x : [f64; 4]
+static pk_obs_z : [f64; 4]
+static pk_obs_r : [f64; 4]
+-- A bar closes a side's goal while its time runs; a portal sends a puck from A to B; a well pulls the pucks.
+static pk_bar_t : [f64; 2]
+static pk_portal_t : f64
+static pk_portal_ax : f64
+static pk_portal_az : f64
+static pk_portal_bx : f64
+static pk_portal_bz : f64
+static pk_well_t : f64
+static pk_well_x : f64
+static pk_well_z : f64
 static pk_score : [u64; 2]
 static pk_time : f64
 -- The side whose paddle touched the puck last, the side that scored last, and whether the match ended.
@@ -161,12 +194,25 @@ proc pk_table_event(kind: u64, x: f64, v: f64) in any
     pk_ev_n <- n + 1
 end
 
--- Puts both paddles at home and the puck still at the serve of a side.
+-- The side a paddle plays for: the opponent's second paddle plays for the opponent.
+proc pk_pad_side(i: u64) -> u64 in any
+    if i == PK_NEAR then return PK_NEAR end
+    return PK_FAR
+end
+
+-- Puck i: the first puck, then the extra ones.
+proc pk_puck_at(i: u64) -> @PkPuck in any
+    if i == 0 then return &pk_puck end
+    return &pk_extra[i - 1]
+end
+
+-- Puts the paddles at home, the puck still at the serve of a side and the extra pucks away.
 proc pk_serve(side: u64) in any
-    for s in 0 .. 2 do
+    for s in 0 .. 3 do
         p = &pk_pads[s]
         p.x <- 0.0
-        p.z <- pk_home_z(s)
+        if s == 2 then p.x <- 22.0 end
+        p.z <- pk_home_z(pk_pad_side(s))
         p.vx <- 0.0
         p.vz <- 0.0
         p.tx <- p.x
@@ -176,19 +222,31 @@ proc pk_serve(side: u64) in any
     pk_puck.z <- pk_serve_z(side)
     pk_puck.vx <- 0.0
     pk_puck.vz <- 0.0
+    pk_puck.cool <- 0.0
+    pk_puck.live <- true
+    for e in 0 .. PK_EXTRAS do pk_extra[e].live <- false end
     pk_still <- 0.0
 end
 
--- A new match from a seed: no goals, both paddles of the usual size, the player serves.
+-- A new match from a seed: no goals, paddles of the usual size, no bumpers or effects, the player serves.
 proc pk_table_reset(seed: u64) in any
     var s = seed
     if s == 0 then s <- 1 end
     pk_rng <- s * 0x9E3779B97F4A7C15 + 0x632BE59BD9B4E019
-    for k in 0 .. 2 do
-        pk_score[k] <- 0
+    for k in 0 .. 3 do
         pk_pads[k].r <- PK_PADDLE_R
         pk_pads[k].speed <- PK_PLAYER_SPEED
     end
+    for k in 0 .. 2 do
+        pk_score[k] <- 0
+        pk_bar_t[k] <- 0.0
+    end
+    pk_pad2_on <- false
+    pk_rail_e <- PK_RAIL_E
+    pk_cap <- PK_PUCK_MAX
+    pk_obs_n <- 0
+    pk_portal_t <- 0.0
+    pk_well_t <- 0.0
     pk_time <- 0.0
     pk_last_hit <- PK_NONE
     pk_scored <- PK_NONE
@@ -208,77 +266,82 @@ proc pk_pad_limit(side: u64, p: @PkPaddle) in any
     end
 end
 
--- The puck's speed held to its top.
-proc pk_puck_cap() in any
-    pc = &pk_puck
+-- A puck's speed held to the match's top speed.
+proc pk_puck_cap(pc: @PkPuck) in any
     v2 = pc.vx * pc.vx + pc.vz * pc.vz
-    if v2 > PK_PUCK_MAX * PK_PUCK_MAX then
-        k = PK_PUCK_MAX / float.sqrt(v2)
+    if v2 > pk_cap * pk_cap then
+        k = pk_cap / float.sqrt(v2)
         pc.vx <- pc.vx * k
         pc.vz <- pc.vz * k
     end
 end
 
--- The rails and the goals for the puck's place now; a goal counts for the side that scored.
-proc pk_rails() in any
-    pc = &pk_puck
+-- The rails and the goals for puck i's place now; a goal counts for the side that scored, unless a bar closes it.
+proc pk_rails(i: u64) in any
+    pc = pk_puck_at(i)
     edge = PK_HALF_W - PK_PUCK_R
     if pc.x < -edge then
         pc.x <- -edge
         if pc.vx < 0.0 then
             pk_table_event(PK_EV_RAIL, pc.x, -pc.vx)
-            pc.vx <- -pc.vx * PK_RAIL_E
+            pc.vx <- -pc.vx * pk_rail_e
         end
     elif pc.x > edge then
         pc.x <- edge
         if pc.vx > 0.0 then
             pk_table_event(PK_EV_RAIL, pc.x, pc.vx)
-            pc.vx <- -pc.vx * PK_RAIL_E
+            pc.vx <- -pc.vx * pk_rail_e
         end
     end
-    mouth = pk_absf(pc.x) < PK_GOAL_HALF
-    if pc.z < -PK_HALF_L and mouth then
-        pk_goal(PK_FAR)
+    width = pk_absf(pc.x) < PK_GOAL_HALF
+    near_open = width and pk_bar_t[PK_NEAR] <= 0.0
+    far_open = width and pk_bar_t[PK_FAR] <= 0.0
+    if pc.z < -PK_HALF_L and near_open then
+        pk_goal(PK_FAR, i)
         return
     end
-    if pc.z > PK_HALF_L and mouth then
-        pk_goal(PK_NEAR)
+    if pc.z > PK_HALF_L and far_open then
+        pk_goal(PK_NEAR, i)
         return
     end
     end_z = PK_HALF_L - PK_PUCK_R
-    if not mouth then
-        if pc.z < -end_z then
-            pc.z <- -end_z
-            if pc.vz < 0.0 then
-                pk_table_event(PK_EV_RAIL, pc.x, -pc.vz)
-                pc.vz <- -pc.vz * PK_RAIL_E
-            end
-        elif pc.z > end_z then
-            pc.z <- end_z
-            if pc.vz > 0.0 then
-                pk_table_event(PK_EV_RAIL, pc.x, pc.vz)
-                pc.vz <- -pc.vz * PK_RAIL_E
-            end
+    if pc.z < -end_z and not near_open then
+        pc.z <- -end_z
+        if pc.vz < 0.0 then
+            pk_table_event(PK_EV_RAIL, pc.x, -pc.vz)
+            pc.vz <- -pc.vz * pk_rail_e
+        end
+    elif pc.z > end_z and not far_open then
+        pc.z <- end_z
+        if pc.vz > 0.0 then
+            pk_table_event(PK_EV_RAIL, pc.x, pc.vz)
+            pc.vz <- -pc.vz * pk_rail_e
         end
     end
 end
 
--- A goal for side: the score, the end of the match at PK_GOALS, else a serve for the side that conceded.
-proc pk_goal(side: u64) in any
+-- A goal for side by puck i: the score, the end of the match at PK_GOALS; the first puck brings a serve for the side that conceded, an extra one only leaves the table.
+proc pk_goal(side: u64, i: u64) in any
+    pc = pk_puck_at(i)
     pk_score[side] <- pk_score[side] + 1
     pk_scored <- side
-    pk_table_event(PK_EV_GOAL, pk_puck.x, side as f64)
+    pk_table_event(PK_EV_GOAL, pc.x, side as f64)
     if pk_score[side] >= PK_GOALS then
         pk_over <- true
         pk_winner <- side
     end
-    pk_serve(1 - side)
+    if i == 0 then
+        pk_serve(1 - side)
+    else
+        pc.live <- false
+    end
 end
 
--- The puck against a paddle: pushed out of it and, when they close in, bounced off the paddle's own motion.
-proc pk_paddle_hit(side: u64) in any
-    pc = &pk_puck
-    p = &pk_pads[side]
+-- Puck i against paddle j: pushed out of it and, when they close in, bounced off the paddle's own motion.
+proc pk_paddle_hit(j: u64, i: u64) in any
+    pc = pk_puck_at(i)
+    p = &pk_pads[j]
+    side = pk_pad_side(j)
     dx = pc.x - p.x
     dz = pc.z - p.z
     rr = PK_PUCK_R + p.r
@@ -301,24 +364,105 @@ proc pk_paddle_hit(side: u64) in any
     if vn < 0.0 then
         pc.vx <- pc.vx - (1.0 + PK_PADDLE_E) * vn * nx
         pc.vz <- pc.vz - (1.0 + PK_PADDLE_E) * vn * nz
-        pk_puck_cap()
+        pk_puck_cap(pc)
         pk_last_hit <- side
         pk_table_event(PK_EV_HIT, pc.x, -vn)
     end
 end
 
--- One tick: each paddle moves towards its target at its top speed, then the puck moves in substeps short enough that it never jumps a rail or a paddle.
+-- Puck i against the bumpers and rocks: pushed out and bounced back.
+proc pk_bumpers(i: u64) in any
+    pc = pk_puck_at(i)
+    for k in 0 .. pk_obs_n do
+        dx = pc.x - pk_obs_x[k]
+        dz = pc.z - pk_obs_z[k]
+        rr = PK_PUCK_R + pk_obs_r[k]
+        d2 = dx * dx + dz * dz
+        if d2 >= rr * rr or d2 < 0.000001 then continue end
+        d = float.sqrt(d2)
+        nx = dx / d
+        nz = dz / d
+        pc.x <- pk_obs_x[k] + nx * rr
+        pc.z <- pk_obs_z[k] + nz * rr
+        vn = pc.vx * nx + pc.vz * nz
+        if vn < 0.0 then
+            pc.vx <- pc.vx - (1.0 + PK_BUMP_E) * vn * nx
+            pc.vz <- pc.vz - (1.0 + PK_BUMP_E) * vn * nz
+            pk_table_event(PK_EV_BUMP, pc.x, -vn)
+        end
+    end
+end
+
+-- Puck i into the portal's mouth A comes out at B, moving on as before, just beyond B's edge.
+proc pk_portal(i: u64) in any
+    if pk_portal_t <= 0.0 then return end
+    pc = pk_puck_at(i)
+    if pc.cool > 0.0 then return end
+    dx = pc.x - pk_portal_ax
+    dz = pc.z - pk_portal_az
+    if dx * dx + dz * dz > PK_PORTAL_R * PK_PORTAL_R then return end
+    v = float.sqrt(pc.vx * pc.vx + pc.vz * pc.vz)
+    var ux = 0.0
+    var uz = 0.0
+    if v > 0.001 then
+        ux <- pc.vx / v
+        uz <- pc.vz / v
+    end
+    edge = PK_HALF_W - PK_PUCK_R
+    pc.x <- pk_clampf(pk_portal_bx + ux * (PK_PORTAL_R + 1.0), -edge, edge)
+    pc.z <- pk_portal_bz + uz * (PK_PORTAL_R + 1.0)
+    pc.cool <- PK_PORTAL_WAIT
+    pk_table_event(PK_EV_PORTAL, pc.x, v)
+end
+
+-- Moves a paddle's next place out of the bumpers and rocks.
+proc pk_pad_clear(x: @f64, z: @f64, r: f64) in any
+    for k in 0 .. pk_obs_n do
+        dx = x[0] - pk_obs_x[k]
+        dz = z[0] - pk_obs_z[k]
+        rr = r + pk_obs_r[k]
+        d2 = dx * dx + dz * dz
+        if d2 >= rr * rr or d2 < 0.000001 then continue end
+        d = float.sqrt(d2)
+        x[0] <- pk_obs_x[k] + dx / d * rr
+        z[0] <- pk_obs_z[k] + dz / d * rr
+    end
+end
+
+-- One tick: the effects' clocks, the well's pull, each paddle towards its target at its top speed, then every puck in substeps short enough that it never jumps a rail, a paddle or a bumper.
 proc pk_table_step() in any
     if pk_over then return end
     pk_time <- pk_time + PK_DT
-    var ox: [f64; 2]
-    var oz: [f64; 2]
-    var nx: [f64; 2]
-    var nz: [f64; 2]
+    for k in 0 .. 2 do
+        if pk_bar_t[k] > 0.0 then pk_bar_t[k] <- pk_bar_t[k] - PK_DT end
+    end
+    if pk_portal_t > 0.0 then pk_portal_t <- pk_portal_t - PK_DT end
+    for i in 0 .. PK_EXTRAS + 1 do
+        pc = pk_puck_at(i)
+        if not pc.live then continue end
+        if pc.cool > 0.0 then pc.cool <- pc.cool - PK_DT end
+        if pk_well_t > 0.0 then
+            dx = pk_well_x - pc.x
+            dz = pk_well_z - pc.z
+            d2 = dx * dx + dz * dz + 100.0
+            d = float.sqrt(d2)
+            a = PK_WELL_PULL / d2 * PK_DT
+            pc.vx <- pc.vx + dx / d * a
+            pc.vz <- pc.vz + dz / d * a
+            pk_puck_cap(pc)
+        end
+    end
+    if pk_well_t > 0.0 then pk_well_t <- pk_well_t - PK_DT end
+    var ox: [f64; 3]
+    var oz: [f64; 3]
+    var nx: [f64; 3]
+    var nz: [f64; 3]
     var most = 0.0
-    for s in 0 .. 2 do
+    var pads: u64 = 2
+    if pk_pad2_on then pads <- 3 end
+    for s in 0 .. pads do
         p = &pk_pads[s]
-        pk_pad_limit(s, p)
+        pk_pad_limit(pk_pad_side(s), p)
         ox[s] <- p.x
         oz[s] <- p.z
         dx = p.tx - p.x
@@ -332,43 +476,81 @@ proc pk_table_step() in any
             nx[s] <- p.x + dx * step / d
             nz[s] <- p.z + dz * step / d
         end
+        if pk_obs_n > 0 then pk_pad_clear(&nx[s], &nz[s], p.r) end
         p.vx <- (nx[s] - p.x) / PK_DT
         p.vz <- (nz[s] - p.z) / PK_DT
         moved = pk_minf(d, step)
         if moved > most then most <- moved end
     end
-    pc = &pk_puck
-    speed = float.sqrt(pc.vx * pc.vx + pc.vz * pc.vz)
-    travel = pk_maxf(speed * PK_DT, most)
+    pc0 = &pk_puck
+    speed = float.sqrt(pc0.vx * pc0.vx + pc0.vz * pc0.vz)
+    var fastest = speed
+    for e in 0 .. PK_EXTRAS do
+        x = &pk_extra[e]
+        if x.live then
+            v = float.sqrt(x.vx * x.vx + x.vz * x.vz)
+            if v > fastest then fastest <- v end
+        end
+    end
+    travel = pk_maxf(fastest * PK_DT, most)
     var n = (travel / (PK_PUCK_R * 0.5)) as u64 + 1
     if n > 12 then n <- 12 end
     fn = n as f64
     for k in 0 .. n do
         f = ((k + 1) as f64) / fn
-        for s in 0 .. 2 do
+        for s in 0 .. pads do
             p = &pk_pads[s]
             p.x <- ox[s] + (nx[s] - ox[s]) * f
             p.z <- oz[s] + (nz[s] - oz[s]) * f
         end
-        pc.x <- pc.x + pc.vx * PK_DT / fn
-        pc.z <- pc.z + pc.vz * PK_DT / fn
-        goals = pk_score[0] + pk_score[1]
-        pk_rails()
-        if pk_score[0] + pk_score[1] != goals then return end
-        pk_paddle_hit(PK_NEAR)
-        pk_paddle_hit(PK_FAR)
+        for i in 0 .. PK_EXTRAS + 1 do
+            pc = pk_puck_at(i)
+            if not pc.live then continue end
+            pc.x <- pc.x + pc.vx * PK_DT / fn
+            pc.z <- pc.z + pc.vz * PK_DT / fn
+            goals = pk_score[0] + pk_score[1]
+            pk_rails(i)
+            if pk_score[0] + pk_score[1] != goals then
+                if i == 0 or pk_over then return end
+                continue
+            end
+            for s in 0 .. pads do pk_paddle_hit(s, i) end
+            if pk_obs_n > 0 then pk_bumpers(i) end
+            pk_portal(i)
+        end
     end
     k = 1.0 - PK_FRICTION * PK_DT
-    pc.vx <- pc.vx * k
-    pc.vz <- pc.vz * k
+    for i in 0 .. PK_EXTRAS + 1 do
+        pc = pk_puck_at(i)
+        if not pc.live then continue end
+        pc.vx <- pc.vx * k
+        pc.vz <- pc.vz * k
+    end
     if speed < PK_STILL_SPEED then
         pk_still <- pk_still + PK_DT
         if pk_still > PK_STILL_SECS then
-            if pc.z < 0.0 then pk_serve(PK_NEAR) else pk_serve(PK_FAR) end
+            if pc0.z < 0.0 then pk_serve(PK_NEAR) else pk_serve(PK_FAR) end
         end
     else
         pk_still <- 0.0
     end
+end
+
+-- Puts an extra puck on the table at (x, z) moving at (vx, vz); false when both are already playing.
+proc pk_extra_add(x: f64, z: f64, vx: f64, vz: f64) -> bool in any
+    for e in 0 .. PK_EXTRAS do
+        pc = &pk_extra[e]
+        if not pc.live then
+            pc.x <- x
+            pc.z <- z
+            pc.vx <- vx
+            pc.vz <- vz
+            pc.cool <- 0.0
+            pc.live <- true
+            return true
+        end
+    end
+    return false
 end
 
 -- Moves a side's paddle target by a step, as the mouse and the keys do, kept in its half.

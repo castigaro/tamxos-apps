@@ -53,6 +53,8 @@ static pk_part_glow : [f64; 60] = [0.5, 0.8, 0.6, 0.6, 0.0, 0.0, 0.5, 0.5, 0.5, 
 -- Which opponents were beaten, and whether all six were.
 static pk_beaten : [bool; 6]
 static pk_champion : bool
+-- Whether matches are played in the arena with its moves and things, or classic.
+static pk_arena_pref : bool = true
 static pk_foe_ai : PkAi
 static pk_sim_ai : [PkAi; 2]
 
@@ -142,7 +144,7 @@ proc pk_put_str(out: @u8, at: u64, s: str) -> u64 in any
     return at + s.len
 end
 
--- The progress as text: a line "beaten" with a 0 or 1 for each opponent and a line "champion" with 0 or 1; the bytes written.
+-- The progress as text: a line "beaten" with a 0 or 1 for each opponent, a line "champion" and a line "arena", each with 0 or 1; the bytes written.
 proc pk_save_text(out: @u8) -> u64 in any
     var n = pk_put_str(out, 0, "beaten ")
     for i in 0 .. PK_FOES do
@@ -152,6 +154,9 @@ proc pk_save_text(out: @u8) -> u64 in any
     out[n] <- 10
     n <- pk_put_str(out, n + 1, "champion ")
     if pk_champion then out[n] <- '1' else out[n] <- '0' end
+    out[n + 1] <- 10
+    n <- pk_put_str(out, n + 2, "arena ")
+    if pk_arena_pref then out[n] <- '1' else out[n] <- '0' end
     out[n + 1] <- 10
     return n + 2
 end
@@ -165,10 +170,11 @@ proc pk_line_is(p: @u8, at: u64, e: u64, word: str) -> bool in any
     return p[at + word.len] == ' '
 end
 
--- Reads the progress as pk_save_text writes it; what does not fit the form counts as not beaten.
+-- Reads the progress as pk_save_text writes it; what does not fit the form counts as not beaten, and the arena is on unless the file says 0.
 proc pk_save_parse(p: @u8, n: u64) in any
     for i in 0 .. PK_FOES do pk_beaten[i] <- false end
     pk_champion <- false
+    pk_arena_pref <- true
     var at: u64 = 0
     while at < n do
         var e = at
@@ -181,6 +187,9 @@ proc pk_save_parse(p: @u8, n: u64) in any
         elif pk_line_is(p, at, e, "champion") then
             k = at + 9
             if k < e and p[k] == '1' then pk_champion <- true end
+        elif pk_line_is(p, at, e, "arena") then
+            k = at + 6
+            if k < e and p[k] == '0' then pk_arena_pref <- false end
         end
         at <- e + 1
     end

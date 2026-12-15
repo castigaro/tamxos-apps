@@ -275,7 +275,7 @@ try {
         Check ($icon -match "icon /programs/tamxpuck/icon\.ppm") "tam gave $puck its picture" $icon
     }
 
-    # 5: TamX Puck starts from the shell, Enter on PLAY opens the list, Enter takes Glimm, the first free one; after the introduction the mouse pushes the paddle forward into the serve, F11 goes full screen and back, the mouse plays on, Esc pauses, GIVE UP goes back to the list, Esc to the title and QUIT ends the game.
+    # 5: TamX Puck starts from the shell, Enter on PLAY opens the list, Enter takes Glimm, the first free one; after the introduction the mouse pushes the paddle forward into the serve, F11 goes full screen and back, the mouse plays on until the arena puts its first thing on the table, Esc pauses, GIVE UP goes back to the list, Esc to the title and QUIT ends the game.
     $start = Invoke-Qmp ((Type-Steps "start /programs/tamxpuck" $true) + (Pause 8))
     Check $start.Ok "QMP typed start /programs/tamxpuck" $start.Output
     $pidP = Find-Process "tamxpuck"
@@ -286,6 +286,7 @@ try {
     Check $p.Ok "QMP chose Glimm, hit the serve with the mouse, went full screen and back, played, paused, gave up and went out" $p.Output
     $log = Remote "log $pidP"
     Check (In-Order $log @("tamxpuck: ready", "tamxpuck: select", "tamxpuck: match GLIMM", "tamxpuck: first hit", "tamxpuck: full screen on", "tamxpuck: full screen off", "tamxpuck: fps", "tamxpuck: pause", "tamxpuck: select", "tamxpuck: bye")) "tamxpuck logged ready, the list, the match against Glimm, the first hit, full screen on and off, its frame rate, pause, the list and bye in order" $log
+    Check ($log -match "tamxpuck: item ") "tamxpuck's arena put a thing on the table" $log
     foreach ($m in [regex]::Matches($log, "tamxpuck: fps [^\r\n]*")) { Write-Output $m.Value }
     $gaps = @([regex]::Matches($log, "sound gap (\d+)") | ForEach-Object { [int]$_.Groups[1].Value })
     Check ($gaps.Count -gt 0 -and ($gaps | Measure-Object -Maximum).Maximum -lt 60) "TamX Puck fed the sound at least every 60 ms (largest gap $(($gaps | Measure-Object -Maximum).Maximum) ms)" $log

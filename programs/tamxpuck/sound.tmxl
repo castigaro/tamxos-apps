@@ -21,8 +21,12 @@ const PK_FX_SPARK: u64 = 7
 const PK_FX_KICK: u64 = 8
 const PK_FX_SNARE: u64 = 9
 const PK_FX_HAT: u64 = 10
-const PK_FXS: u64 = 11
-const PK_FX_BYTES: u64 = 262144
+const PK_FX_ITEM: u64 = 11
+const PK_FX_TAKE: u64 = 12
+const PK_FX_WARN: u64 = 13
+const PK_FX_PORTAL: u64 = 14
+const PK_FXS: u64 = 15
+const PK_FX_BYTES: u64 = 524288
 
 static pk_mix : AudioMix
 static pk_opl : Opl
@@ -35,9 +39,9 @@ static pk_place_at : u64
 -- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
 static pk_pump_last : u64
 static pk_pump_gap : u64
-static pk_fx : [u8; 262144]
-static pk_fx_at : [u64; 11]
-static pk_fx_len : [u64; 11]
+static pk_fx : [u8; 524288]
+static pk_fx_at : [u64; 15]
+static pk_fx_len : [u64; 15]
 static pk_fx_end : u64
 static pk_noise : u64
 static pk_mus_step : u64
@@ -114,7 +118,7 @@ proc pk_fx_bells(k: u64, secs: f64, f: @f64, n: u64, last_long: bool) in any
     pk_fx_done(k)
 end
 
--- Builds every effect: the knock of a paddle, the click of a rail, the chimes of goals and ends, a blip, a sparkle and the drums.
+-- Builds every effect: the knock of a paddle, the click of a rail, the chimes of goals and ends, a blip, a sparkle, the drums and the arena's sounds.
 proc pk_fx_make() in any
     pk_noise <- 0x9E3779B97F4A7C15
     rate = PK_RATE as f64
@@ -227,6 +231,39 @@ proc pk_fx_make() in any
         pk_fx_put(PK_FX_HAT, i, (w - y) * e * 0.6)
     end
     pk_fx_done(PK_FX_HAT)
+    -- A thing appears: two soft bells a fifth apart.
+    notes[0] <- 1175.0
+    notes[1] <- 1760.0
+    pk_fx_bells(PK_FX_ITEM, 0.4, &notes[0], 2, true)
+    -- A thing taken: a quick run up of four bells.
+    notes[0] <- 784.0
+    notes[1] <- 988.0
+    notes[2] <- 1175.0
+    notes[3] <- 1568.0
+    pk_fx_bells(PK_FX_TAKE, 0.45, &notes[0], 4, true)
+    -- A special move's warning: a square wave sweeping up and down twice.
+    n <- pk_fx_begin(PK_FX_WARN, 0.7)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 500.0 + 400.0 * pk_absf(pk_sin(t * PK_TAU))
+        ph <- ph + PK_TAU * f / rate
+        var sq = 0.3
+        if pk_sin(ph) < 0.0 then sq <- -0.3 end
+        e = pk_minf(1.0, t * 20.0) * (1.0 - t * 0.5)
+        pk_fx_put(PK_FX_WARN, i, (sq + pk_sin(ph) * 0.2) * e)
+    end
+    pk_fx_done(PK_FX_WARN)
+    -- A portal: filtered noise sweeping up.
+    n <- pk_fx_begin(PK_FX_PORTAL, 0.35)
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        y <- y + (0.05 + t * 0.5) * (pk_noise_next() - y)
+        e = pk_sin(t * PK_PI)
+        pk_fx_put(PK_FX_PORTAL, i, y * e * 1.2)
+    end
+    pk_fx_done(PK_FX_PORTAL)
 end
 
 -- Opens the sound: the effects, the mixer for the speakers or the viewers, the synthesizer with the menus' piece; false when nothing plays.
@@ -445,6 +482,10 @@ proc pk_sound_table() in any
             pk_fx_play(PK_FX_HIT, PK_RATE * 4 / 5 + (v * 9000.0) as u64, 90 + (v * 166.0) as u64, pan)
         elif kind == PK_EV_RAIL then
             pk_fx_play(PK_FX_RAIL, PK_RATE + (v * 4000.0) as u64, 40 + (v * 120.0) as u64, pan)
+        elif kind == PK_EV_BUMP then
+            pk_fx_play(PK_FX_HIT, PK_RATE / 2 + (v * 5000.0) as u64, 60 + (v * 140.0) as u64, pan)
+        elif kind == PK_EV_PORTAL then
+            pk_fx_play(PK_FX_PORTAL, PK_RATE, 160, pan)
         end
     end
 end

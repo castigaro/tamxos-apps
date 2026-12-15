@@ -1,4 +1,4 @@
--- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows.
+-- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows, 16 the opponents' own tables, 17 the things on the table, 18 the special moves, 19 a whole match in the arena twice from one seed.
 
 use "touch.tmxl"
 use "sound.tmxl"
@@ -45,6 +45,7 @@ proc t_puck_at(x: f64, z: f64, vx: f64, vz: f64) in any
     pk_puck.z <- z
     pk_puck.vx <- vx
     pk_puck.vz <- vz
+    pk_puck.cool <- 0.0
 end
 
 static t_save : [u8; 64]
@@ -165,7 +166,7 @@ proc t_places() -> u64 in any
         h = t_hs[i]
         var u: u64 = 1
         if w >= 900 and h >= 560 then u <- 2 end
-        if pk_menu_top(h, u, 3) + 3 * pk_menu_row(u) > h - 20 * u then return 15 end
+        if pk_menu_top(h, u, 4) + 4 * pk_menu_row(u) > h - 20 * u then return 15 end
         top = pk_list_top(h, u)
         row = pk_list_row(h, u)
         if top + 6 * row > h - 14 * u then return 15 end
@@ -305,7 +306,7 @@ proc t_puck() -> u64 in any
     if pk_beat(2) != 1 or not pk_unlocked(3) or not pk_unlocked(5) then return 9 end
     if pk_beat(3) != 0 or pk_beat(5) != 0 or pk_beat(5) != 0 or pk_champion then return 9 end
     n = pk_save_text(&t_save[0])
-    if n != 7 + 6 + 1 + 9 + 1 + 1 or t_save[7] != '1' or t_save[11] != '0' or t_save[12] != '1' then return 9 end
+    if n != 7 + 6 + 1 + 9 + 1 + 1 + 6 + 1 + 1 or t_save[7] != '1' or t_save[11] != '0' or t_save[12] != '1' or t_save[n - 2] != '1' then return 9 end
     if pk_beat(4) != 2 or not pk_champion then return 9 end
     n2 = pk_save_text(&t_save[0])
     for i in 0 .. PK_FOES do pk_beaten[i] <- false end
@@ -313,11 +314,12 @@ proc t_puck() -> u64 in any
     pk_save_parse(&t_save[0], n2)
     if not pk_all_beaten() or not pk_champion then return 9 end
     t_save[8] <- '0'
-    t_save[n2 - 2] <- 'x'
+    t_save[n2 - 10] <- 'x'
+    t_save[n2 - 2] <- '0'
     pk_save_parse(&t_save[0], n2)
-    if pk_beaten[1] or not pk_beaten[0] or pk_champion or pk_unlocked(3) then return 9 end
+    if pk_beaten[1] or not pk_beaten[0] or pk_champion or pk_unlocked(3) or pk_arena_pref then return 9 end
     pk_save_parse(&t_save[0], 3)
-    if pk_beaten[0] then return 9 end
+    if pk_beaten[0] or not pk_arena_pref then return 9 end
     -- 10: a match of two opponents runs to seven the same way twice.
     ticks = pk_sim_match(1, 4, 42, 120 * 900)
     a0 = pk_score[0]
@@ -333,5 +335,179 @@ proc t_puck() -> u64 in any
     if r13 != 0 then return r13 end
     r14 = t_music()
     if r14 != 0 then return r14 end
-    return t_places()
+    r15 = t_places()
+    if r15 != 0 then return r15 end
+    r16 = t_tables()
+    if r16 != 0 then return r16 end
+    r17 = t_things()
+    if r17 != 0 then return r17 end
+    r18 = t_moves()
+    if r18 != 0 then return r18 end
+    return t_arena_match()
+end
+
+-- 16: the classic game has no bumpers; Brakk's table has two stones, Ix & Ox's a post, Ombra's a narrow middle, Solenne's a bumper that wanders, Vessa's lively rails; a puck at top speed bounces off a stone and never passes it.
+proc t_tables() -> u64 in any
+    var counts: [u64; 6]
+    for k in 0 .. PK_FOES do
+        pk_table_reset(16)
+        pk_arena_start(k, false)
+        if pk_obs_n != 0 or pk_rail_e != PK_RAIL_E then return 16 end
+        pk_arena_start(k, true)
+        counts[k] <- pk_obs_n
+    end
+    if counts[0] != 0 or counts[1] != 2 or counts[2] != 0 or counts[3] != 1 or counts[4] != 2 or counts[5] != 1 then return 16 end
+    pk_table_reset(16)
+    pk_arena_start(2, true)
+    if pk_rail_e != 1.0 then return 16 end
+    pk_table_reset(16)
+    pk_arena_start(5, true)
+    pk_time <- 1.0
+    pk_arena_obstacles()
+    x1 = pk_obs_x[0]
+    pk_time <- 2.0
+    pk_arena_obstacles()
+    if t_near(pk_obs_x[0], x1, 1.0) then return 16 end
+    pk_table_reset(16)
+    pk_arena_start(1, true)
+    t_park()
+    t_puck_at(28.0, -40.0, 0.0, PK_PUCK_MAX)
+    var bumped = false
+    for i in 0 .. 40 do
+        if t_step_event(PK_EV_BUMP) then bumped <- true end
+        if pk_puck.z > -4.5 - PK_PUCK_R + 0.01 and pk_absf(pk_puck.x - 28.0) < 1.0 then return 16 end
+    end
+    if not bumped or pk_puck.vz >= 0.0 then return 16 end
+    return 0
+end
+
+-- Puts thing k at (x, z) of the table with the arena on.
+proc t_item(k: u64, x: f64, z: f64) in any
+    pk_item_on <- true
+    pk_item_kind <- k
+    pk_item_x <- x
+    pk_item_z <- z
+    pk_item_t <- PK_ITEM_LIFE
+end
+
+-- 17: the side whose paddle touched the puck last takes a thing it runs into: a big paddle, an extra puck whose goal counts without a serve, a bar that closes the own goal, a portal that sends the puck on, a well that pulls it; with no touch yet nothing is taken.
+proc t_things() -> u64 in any
+    pk_table_reset(17)
+    pk_arena_start(0, true)
+    t_park()
+    t_item(PK_ITEM_BIG, 0.0, 0.0)
+    t_puck_at(0.0, 0.0, 0.0, 0.0)
+    pk_arena_after()
+    if not pk_item_on then return 17 end
+    pk_last_hit <- PK_NEAR
+    pk_arena_after()
+    if pk_item_on or pk_big_t[PK_NEAR] <= 0.0 or pk_ae_n != 1 or pk_ae_kind[0] != PK_AE_TAKEN then return 17 end
+    pk_arena_step()
+    if not t_near(pk_pads[PK_NEAR].r, PK_PADDLE_R * 1.4, 0.001) or not t_near(pk_pads[PK_FAR].r, PK_PADDLE_R, 0.001) then return 17 end
+    pk_table_reset(17)
+    pk_arena_start(0, true)
+    t_park()
+    pk_last_hit <- PK_NEAR
+    t_item(PK_ITEM_MULTI, 0.0, 60.0)
+    t_puck_at(0.0, 60.0, 70.0, 100.0)
+    pk_arena_after()
+    if not pk_extra[0].live or pk_extra[0].vz <= 0.0 then return 17 end
+    t_puck_at(0.0, -20.0, 0.0, 0.0)
+    for i in 0 .. 120 do t_step_event(PK_EV_GOAL) end
+    if pk_score[PK_NEAR] != 1 or pk_extra[0].live or not t_near(pk_puck.z, -20.0, 0.5) then return 17 end
+    pk_table_reset(17)
+    pk_arena_start(0, true)
+    t_park()
+    pk_last_hit <- PK_NEAR
+    t_item(PK_ITEM_BAR, 0.0, 0.0)
+    t_puck_at(0.0, 0.0, 0.0, 0.0)
+    pk_arena_after()
+    t_puck_at(0.0, -80.0, 0.0, -200.0)
+    for i in 0 .. 40 do t_step_event(PK_EV_GOAL) end
+    if pk_score[PK_FAR] != 0 or pk_puck.vz <= 0.0 then return 17 end
+    pk_table_reset(17)
+    pk_arena_start(0, true)
+    t_park()
+    pk_last_hit <- PK_NEAR
+    t_item(PK_ITEM_PORTAL, 10.0, -10.0)
+    t_puck_at(10.0, -10.0, 0.0, 0.0)
+    pk_arena_after()
+    if pk_portal_t <= 0.0 or not t_near(pk_portal_bz, 70.0, 0.001) then return 17 end
+    t_puck_at(10.0, -30.0, 0.0, 100.0)
+    var ported = false
+    for i in 0 .. 60 do
+        if not ported and t_step_event(PK_EV_PORTAL) then
+            ported <- true
+            if pk_puck.z < 70.0 or pk_puck.vz <= 0.0 then return 17 end
+        end
+    end
+    if not ported then return 17 end
+    pk_table_reset(17)
+    pk_arena_start(0, true)
+    t_park()
+    pk_last_hit <- PK_FAR
+    t_item(PK_ITEM_WELL, 0.0, 0.0)
+    t_puck_at(0.0, 0.0, 0.0, 0.0)
+    pk_arena_after()
+    if pk_well_t <= 0.0 or not t_near(pk_well_z, -55.0, 0.001) then return 17 end
+    t_puck_at(20.0, -40.0, 0.0, 0.0)
+    t_steps(10)
+    if pk_puck.vx >= 0.0 or pk_puck.vz >= 0.0 then return 17 end
+    return 0
+end
+
+-- 18: each opponent warns once its charge is full and then makes its move: a decoy, a rock in the player's half, a turbo shot with a higher top speed and twice the strike, a second paddle that keeps the goal, the puck in the dark, a shrunk paddle and a well by turns; a goal of the player's charges the move.
+proc t_moves() -> u64 in any
+    for k in 0 .. PK_FOES do
+        pk_table_reset(18)
+        pk_arena_start(k, true)
+        t_park()
+        pk_item_next <- 1000.0
+        pk_sp_charge <- PK_SP_CHARGE - PK_DT * 0.5
+        pk_arena_step()
+        if pk_sp_warn <= 0.0 or pk_ae_n != 1 or pk_ae_kind[0] != PK_AE_WARN then return 18 end
+        for i in 0 .. 200 do pk_arena_step() end
+        if pk_ae_n != 2 or pk_ae_kind[1] != PK_AE_MOVE or pk_sp_count != 1 then return 18 end
+        if k == 0 and pk_ghost_t <= 0.0 then return 18 end
+        if k == 1 and (pk_rock_t <= 0.0 or pk_obs_n != 3 or pk_obs_z[2] > -25.0) then return 18 end
+        if k == 2 then
+            if pk_turbo_t <= 0.0 or not t_near(pk_cap, PK_PUCK_MAX * 1.45, 0.001) then return 18 end
+            pk_foe_set(2, &t_ai)
+            pk_arena_play(&t_ai)
+            if not t_near(t_ai.power, pk_foe_power[2] * 2.0, 0.001) then return 18 end
+        end
+        if k == 3 then
+            if not pk_pad2_on then return 18 end
+            t_puck_at(-12.0, 40.0, 0.0, 200.0)
+            for i in 0 .. 60 do
+                pk_ai_keeper(&t_ai)
+                pk_table_step()
+                pk_ev_n <- 0
+            end
+            if pk_score[PK_NEAR] != 0 then return 18 end
+        end
+        if k == 4 and pk_hide_t <= 0.0 then return 18 end
+        if k == 5 then
+            if pk_shrink_t <= 0.0 or not t_near(pk_pads[PK_NEAR].r, PK_PADDLE_R * 0.6, 0.001) then return 18 end
+            for i in 0 .. 3000 do pk_arena_step() end
+            if pk_sp_count != 2 or pk_well_t <= 0.0 then return 18 end
+        end
+    end
+    pk_table_reset(18)
+    pk_arena_start(0, true)
+    pk_ev_n <- 0
+    pk_table_event(PK_EV_GOAL, 0.0, PK_NEAR as f64)
+    pk_arena_after()
+    if not t_near(pk_sp_charge, PK_SP_GOAL, 0.001) then return 18 end
+    return 0
+end
+
+-- 19: a match of Brakk against Ombra in Ombra's arena runs to seven the same way twice.
+proc t_arena_match() -> u64 in any
+    ticks = pk_sim_arena(1, 4, 7, 120 * 900)
+    a0 = pk_score[0]
+    a1 = pk_score[1]
+    if not pk_over or (a0 != PK_GOALS and a1 != PK_GOALS) then return 19 end
+    if pk_sim_arena(1, 4, 7, 120 * 900) != ticks or pk_score[0] != a0 or pk_score[1] != a1 then return 19 end
+    return 0
 end
