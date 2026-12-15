@@ -1,0 +1,201 @@
+# TamX Puck
+
+Air-Hockey für TamXOs ab 1.4.0, in einer schwebenden Arena seiner
+eigenen Sci-Fi-Welt: ein Tisch, der im All schwebt, und sechs Gegner
+von anderen Welten, jeder mit eigenem Himmel, eigener Musik und eigener
+Spielweise. Entscheidung: [ADR 0004](../decisions/0004-tamx-puck.md).
+Englisch: [tamxpuck.md](../tamxpuck.md).
+
+## Installieren
+
+Das Spiel braucht TamXOs ab 1.4.0; `version` in einer Shell nennt das
+laufende. Sonst braucht es nichts.
+
+1. Den Ordner `tamxpuck` als `programs/tamxpuck` eines Checkouts holen.
+2. Ihn nach `/programs/` auf dem TamXOs kopieren, als Admin, denn nur
+   Admins dürfen dort Einträge anlegen. Ohne Netz kommt er auf einen
+   USB-Stick mit FAT32 oder exFAT; den Stick einstecken und einhängen
+   (`mount` zeigt die Partitionen und fragt, welche), dann kopieren:
+
+   ```
+   mount
+   cp -r /mnt/<stick>/tamxpuck /programs/
+   ```
+
+   Über das Netz, nach `access ssh on` und mit Passwort oder Schlüssel:
+
+   ```
+   scp -O -r tamxpuck <admin>@<adresse>:/programs/
+   ```
+
+3. Es startet mit `start /programs/tamxpuck`. Für eine Verknüpfung mit
+   eigenem Bild auf dem Desktop die rechte Taste auf freier Fläche
+   drücken und `new shortcut...` wählen, oder in einer Shell:
+
+   ```
+   shortcut add "TamX Puck" start /programs/tamxpuck
+   shortcut icon "TamX Puck" /programs/tamxpuck/icon.ppm
+   ```
+
+Eine neuere Version wird genauso über die alte installiert; der
+Fortschritt bleibt im Home.
+
+## Spielen
+
+Der Tisch steht zwischen dir und deinem Gegner; du schaust über dein
+eigenes Ende zu seinem, hinter dessen Bande er schwebt. Jede Seite
+hütet ein Tor in ihrer Endbande und darf ihren Schläger nur in der
+eigenen Hälfte bewegen. Ein Puck, der in ein Tor gleitet, zählt; wer
+zuerst 7 Tore hat, gewinnt das Match. Nach einem Tor hat die Seite
+Anstoß, die es bekommen hat: Der Puck liegt still in ihrer Hälfte, und
+die Schläger gehen nach Hause.
+
+Drei Gegner sind von Anfang an frei. Wer alle drei besiegt, holt die
+anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
+
+| Gegner | Herkunft | Spielt |
+| --- | --- | --- |
+| Glimm | eine Qualle aus Licht von einem Gasriesen | langsam, mit weichen Schüssen |
+| Brakk | ein Bergmann mit Steinhaut aus dem Gürtel | hart und gerade, aber spät |
+| Vessa | eine Pilotin von einem Wüstenmond | schnell, über die Bande |
+| Ix & Ox | zwei Kleine mit einem Schläger | mal so, mal so |
+| Ombra | ein Schatten aus einem dunklen Nebel | flink, erst mit einer Finte |
+| Solenne | die Meisterin der Arena | stark in allem |
+
+| Taste | Tut |
+| --- | --- |
+| Maus | bewegt deinen Schläger; eine schnelle Bewegung schlägt den Puck hart |
+| Pfeiltasten, `W` `A` `S` `D` | bewegen den Schläger auch |
+| Klick | nimmt die Maus nach einer Pause wieder |
+| Esc | Pause mit Menü; die Maus ist wieder frei |
+| `M` | Musik an und aus in den Menüs |
+| F11 | Vollbild an und aus |
+
+Auf dem Handy, im Web-Desktop, spielt ein Finger. Das erste Tippen legt
+das Spiel über den ganzen Bildschirm und tut sonst nichts. Im Match
+folgt der Schläger dem Finger zu der Stelle des Tisches darunter, in
+deiner Hälfte gehalten; II oben rechts pausiert. In den Menüs und der
+Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
+steiler hinab, damit der Tisch ihn füllt.
+
+Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
+PLAY, MUSIC und QUIT. PLAY öffnet die Liste der Gegner; die Pfeile oder
+`W` und `S`, Enter oder ein Klick wählen, Esc geht zurück. Besiegte
+Gegner sind markiert; der Fortschritt steht in `tamxpuck.save` im
+Arbeitsverzeichnis, deinem Home, wenn das Symbol das Spiel startet. In
+der Pause verlässt GIVE UP das Match ohne Ergebnis. Alle fünf Sekunden
+schreibt das Spiel seine Bildrate ins Log, `tamxpuck: fps …` in
+`log <id>`, mit den Millisekunden, die ein Bild in den Takten, im
+Zeichnen und im Flush verbringt, und der längsten Lücke beim Füttern
+des Tons. `start /programs/tamxpuck blind` öffnet kein Fenster und lässt
+Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
+(`tamxpuck: headless …`), wie dort, wo es kein Fenster bekommt.
+
+## Wie es gebaut ist
+
+### Dateien
+
+| Datei | Enthält |
+| --- | --- |
+| `table.tmxl` | den Tisch: Puck, Schläger, Banden, Tore, Stand, Anstöße, den Takt mit 120 Hz; ohne Dienste |
+| `ai.tmxl` | die Gegner im Spiel: schauen, schätzen, verteidigen, schlagen; ohne Dienste |
+| `cast.tmxl` | die sechs Gegner: Namen, Farben, Spiel, Himmel, Figuren, wer frei ist, den Fortschritt als Text, ein Match zweier Gegner |
+| `raster.tmxl` | die Dreiecke: geschnitten, projiziert, nach Ebene und Tiefe geschlüsselt, sortiert und in Streifen auf allen Kernen gefüllt |
+| `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
+| `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
+| `layout.tmxl` | die Plätze der Menüs, der Liste, des Stands und des Pausenknopfs für jedes Fenster |
+| `sound.tmxl` | Effekte und Schlagzeug aus Code und die sieben FM-Stücke |
+| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Fortschrittsdatei |
+| `puck_test.tmxl` | den Host-Test |
+| `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
+| `app.txt` | Name, Version und das TamXOs, das es braucht |
+
+### Der Tisch
+
+- Der Tisch ist 100 × 200 Einheiten groß, x quer und z längs, das Tor
+  des Spielers bei z = -100. Ein Tor ist 36 breit, der Puck hat den
+  Radius 4, ein Schläger 6,5.
+- Ein Takt dauert 1/120 s (`pk_table_step`). Jeder Schläger fährt mit
+  seiner Höchstgeschwindigkeit auf sein Ziel zu; dann bewegt sich der
+  Puck in Teilschritten von höchstens seinem halben Radius, die Schläger
+  mitbewegt, sodass ihn weder Bande noch Schläger durchlassen, auch
+  nicht mit seiner Höchstgeschwindigkeit von 330.
+- Eine Bande gibt neun Zehntel des Tempos zurück. Ein Schläger gilt als
+  schwer: Der Puck prallt von seiner Bewegung ab (`pk_paddle_hit`), ein
+  Schläger, der in den Puck fährt, schickt ihn also bis doppelt so
+  schnell weg. Die Luft nimmt 12 % des Tempos je Sekunde. Ein Puck, der
+  sich sechs Sekunden kaum bewegt, geht zurück zum Anstoß.
+- `pk_rand` ist xorshift64* über einen Samen, ein Match aus demselben
+  Samen und derselben Eingabe läuft also gleich; `pk_sim_match` lässt
+  zwei Gegner gegeneinander spielen, wie das Spiel ohne Fenster.
+
+### Die Gegner
+
+- Ein Gegner schaut nur alle `react` Sekunden auf den Puck
+  (`pk_ai_look`). Einen Puck, der auf sein Tor zukommt, erwartet er auf
+  seiner Linie, wo ihn `pk_fold` mit den eingerechneten Abprallern von
+  den Banden kreuzen sieht, um einen zufälligen Fehler daneben. Einen
+  langsamen Puck in seiner Hälfte schlägt er: Er stellt sich auf der
+  Linie zu seinem Ziel hinter den Puck und stößt mit seinem Schlagtempo
+  hindurch. Er zielt gerade aufs Tor oder auf das Spiegelbild des Tores
+  hinter einer Bande, sodass der Schuss über die Bande hineingeht; Ombra
+  täuscht vorher zur Seite an.
+- Tempo, Schlagtempo, die Zeit zwischen zwei Blicken, der Fehler, wie
+  weit vorn er den Puck annimmt und wie oft ein Blick gründlich
+  danebengeht, steigen von Glimm bis Solenne. In Matches des Spiels
+  gegen sich selbst schlägt jeder Gegner meistens den vor ihm.
+
+### Zeichnen
+
+- `render.tmxl` zeichnet nur in die Pixel, die es bekommt (`pk_frame`),
+  der Host-Test zeichnet also in einen eigenen Puffer. Die Kamera hängt
+  bei einem breiten Fenster tief hinter dem Ende des Spielers, bei einem
+  hohen Fenster hoch darüber; `pk_frame` passt Tisch und Figur ins
+  Fenster ein. `pk_unproject` macht aus einem Punkt des Bildschirms
+  wieder einen Punkt des Tisches, für die Finger.
+- Jede Fläche beleuchten eine Sonne, ein Fülllicht, ein Licht vom Auge
+  und eine Kante, dazu ihr eigenes Leuchten. Dreiecke tragen einen
+  Schlüssel aus Ebene und Tiefe: zuerst der Himmel, dann die Figur, der
+  Tisch, die Dinge darauf und zuletzt die nahe Bande; innerhalb einer
+  Ebene von fern nach nah. `pk_raster_all` sortiert sie und füllt das
+  Bild in Streifen mit `par_for`.
+- Planeten, Ring, Mond und Brocken des Himmels stehen an festen
+  Anteilen des Fensters und zeigen sich so bei jedem Winkel der Kamera.
+  Die Figuren bestehen aus je zehn Teilen – Kugeln, Quadern, Röhren,
+  Kegeln –, die sich wiegen, dem Puck folgen und nach einem Tor jubeln
+  oder schmollen.
+- Spur und Leuchten des Pucks, die Texte in der 8-×-8-Schrift des
+  Kernels und die abgedunkelten Flächen kommen obendrauf.
+
+### Ton
+
+- Die Effekte – das Klopfen eines Schlägers, das Ticken einer Bande,
+  die Klänge von Toren, Siegen und Niederlagen, ein Piepen, ein Funkeln
+  und das Schlagzeug – entstehen beim Start im Code und laufen über
+  `lib/audio/mix.tmxl`; ein Schlag klingt höher und lauter, je härter er
+  war, und kommt von seiner Seite.
+- Sieben Stücke für `lib/audio/opl.tmxl`, eines für die Menüs und eines
+  je Gegner, teilen sich einen Sequenzer (`pk_mus_tick`): vier Akkorde,
+  die Flächen ab dem ersten Takt, das Arpeggio ab dem fünften, die
+  Melodie ab dem neunten und das Schlagzeug im Stil des Stücks. Die
+  Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält also
+  bei jeder Bildrate.
+- Der Ton geht dorthin, wo die Sitzung gezeigt wird (`sys_place`): an
+  die Lautsprecher der Maschine oder in den Browser der Viewer.
+
+### Tests
+
+`puck_test.tmxl` prüft den Sinus und die Faltung, einen Abpraller von
+der Bande, den Schlag eines Schlägers, dass bei Höchsttempo nichts durch
+Schläger oder Bande geht, ein Tor und seinen Anstoß, das Ende eines
+Matches, dass Solenne einen schnellen Schuss abwehrt und Brakk einen
+ruhenden Puck schlägt, das Freischalten der Gegner und den Text des
+Fortschritts, ein ganzes Match zweimal aus einem Samen, Bildschirm und
+Tisch hin und zurück auf sieben Fenstern, einen Finger am Schläger und
+den Pausenknopf, jede Arena auf einem breiten und einem hohen Fenster
+gezeichnet, die sieben Stücke und die Plätze auf Fenstern von Handys
+und PCs. `scripts/live-test.ps1` installiert das Spiel auf
+`tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
+den Anstoß mit der Maus von QEMU, schaltet das Vollbild, spielt weiter,
+pausiert, gibt auf und beendet es, liest das Log und startet es noch
+einmal über SSH, wo es sein Blindmatch spielt.

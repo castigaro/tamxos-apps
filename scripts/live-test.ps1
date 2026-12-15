@@ -1,4 +1,4 @@
-﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, and its log is read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends and plays a match blind from SSH with the word blind, and their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
@@ -126,6 +126,25 @@ function Hold-Steps([string]$qcode, [double]$seconds) {
     return $steps + @("sleep 0.3")
 }
 
+# Steps that move the mouse by dx and dy counts in one event, as a program with the raw mouse sees it.
+function Mouse-Steps([int]$dx, [int]$dy) {
+    $events = @([ordered]@{ type = "rel"; data = [ordered]@{ axis = "x"; value = $dx } }, [ordered]@{ type = "rel"; data = [ordered]@{ axis = "y"; value = $dy } })
+    return @((Qmp-Line ([ordered]@{ execute = "input-send-event"; arguments = [ordered]@{ events = $events } })), "sleep 0.03")
+}
+
+# Steps that move the mouse to and fro for the given seconds, a stroke of 24 events each way.
+function Wiggle-Steps([double]$seconds) {
+    $steps = @()
+    $strokes = [int]($seconds / 1.5)
+    for ($s = 0; $s -lt $strokes; $s++) {
+        $sx = 1
+        if ($s % 2 -eq 1) { $sx = -1 }
+        for ($i = 0; $i -lt 24; $i++) { $steps += Mouse-Steps (4 * $sx) (-3) }
+        for ($i = 0; $i -lt 24; $i++) { $steps += Mouse-Steps (-2 * $sx) 3 }
+    }
+    return $steps
+}
+
 # The id of the newest live process of the throwaway user running the program.
 function Find-Process([string]$program) {
     $ps = Remote "ps"
@@ -187,7 +206,9 @@ $password = New-Secret 16
 $created = $false
 $loggedIn = $false
 $madeShortcut = $false
+$madePuckShortcut = $false
 $game = "TamX Invaders"
+$puck = "TamX Puck"
 $guestId = "0"
 
 try {
@@ -239,13 +260,51 @@ try {
     $done = Ends-Done $pid3
     Check $done.Ok "ps shows tamxinvaders done with 0" $done.Output
 
-    # 4: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
+    # 4: TamX Puck is installed as its page says, with tam's shortcut and its picture unless tam has it already.
+    $folder = Join-Path $AppsRoot "programs\tamxpuck"
+    $scpOut = (& scp -O -r -P $Port @common $folder "${target}:/programs/" 2>&1 | Out-String)
+    Check ($LASTEXITCODE -eq 0) "scp copied programs/tamxpuck to /programs/ on $Container" $scpOut
+    $listing = Remote "ls /programs/tamxpuck"
+    Check ($listing -match "main\.tmxl" -and $listing -match "icon\.ppm") "/programs/tamxpuck holds main.tmxl and icon.ppm" $listing
+    $had = (Remote "shortcut") -match "(?m)^$([regex]::Escape($puck)): "
+    if (-not $had) {
+        $added = Remote "shortcut add `"$puck`" start /programs/tamxpuck"
+        $madePuckShortcut = $added -match "added $([regex]::Escape($puck)): "
+        Check $madePuckShortcut "tam added the shortcut $puck" $added
+        $icon = Remote "shortcut icon `"$puck`" /programs/tamxpuck/icon.ppm"
+        Check ($icon -match "icon /programs/tamxpuck/icon\.ppm") "tam gave $puck its picture" $icon
+    }
+
+    # 5: TamX Puck starts from the shell, Enter on PLAY opens the list, Enter takes Glimm, the first free one; after the introduction the mouse pushes the paddle forward into the serve, F11 goes full screen and back, the mouse plays on, Esc pauses, GIVE UP goes back to the list, Esc to the title and QUIT ends the game.
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxpuck" $true) + (Pause 8))
+    Check $start.Ok "QMP typed start /programs/tamxpuck" $start.Output
+    $pidP = Find-Process "tamxpuck"
+    Check ($pidP -ne "") "ps shows tamxpuck running as $name" (Remote "ps")
+    $push = @()
+    for ($i = 0; $i -lt 10; $i++) { $push += Mouse-Steps 0 (-24) }
+    $p = Invoke-Qmp ((Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("ret")) + (Pause 3.5) + $push + (Pause 1) + (Key-Steps @("f11")) + (Pause 2) + (Key-Steps @("f11")) + (Pause 1) + (Wiggle-Steps 6) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1.5) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $p.Ok "QMP chose Glimm, hit the serve with the mouse, went full screen and back, played, paused, gave up and went out" $p.Output
+    $log = Remote "log $pidP"
+    Check (In-Order $log @("tamxpuck: ready", "tamxpuck: select", "tamxpuck: match GLIMM", "tamxpuck: first hit", "tamxpuck: full screen on", "tamxpuck: full screen off", "tamxpuck: fps", "tamxpuck: pause", "tamxpuck: select", "tamxpuck: bye")) "tamxpuck logged ready, the list, the match against Glimm, the first hit, full screen on and off, its frame rate, pause, the list and bye in order" $log
+    foreach ($m in [regex]::Matches($log, "tamxpuck: fps [^\r\n]*")) { Write-Output $m.Value }
+    $gaps = @([regex]::Matches($log, "sound gap (\d+)") | ForEach-Object { [int]$_.Groups[1].Value })
+    Check ($gaps.Count -gt 0 -and ($gaps | Measure-Object -Maximum).Maximum -lt 60) "TamX Puck fed the sound at least every 60 ms (largest gap $(($gaps | Measure-Object -Maximum).Maximum) ms)" $log
+    $done = Ends-Done $pidP
+    Check $done.Ok "ps shows tamxpuck done with 0" $done.Output
+
+    # 6: Started from SSH with the word blind, TamX Puck plays Glimm against Brakk from its fixed seed without a window, which ends 4 to 7 after 32894 ticks as on the developer machine.
+    $blindId = Started (Remote "start /programs/tamxpuck blind")
+    Check ($blindId -ne "0") "tamxpuck started blind" ""
+    $log = Wait-Log $blindId "tamxpuck: headless" 120
+    Check ($log -match "tamxpuck: headless 4:7 ticks 32894") "the blind match ended 4:7 after 32894 ticks" $log
+
+    # 7: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
     foreach ($p in @("chat", "video", "videos")) {
         $scpOut = (& scp -O -r -P $Port @common (Join-Path $AppsRoot "programs\$p") "${target}:/programs/" 2>&1 | Out-String)
         Check ($LASTEXITCODE -eq 0) "scp copied programs/$p to /programs/ on $Container" $scpOut
     }
 
-    # 5: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
+    # 8: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
     $guestDir = Join-Path $TamxosDir "docker\guest"
     $null = Server "mkdir -p /tmp/tamxos-guest-build"
     & scp -q (Join-Path $guestDir "Dockerfile") (Join-Path $guestDir "make-guest.sh") (Join-Path $guestDir "tamxd.c") "${RemoteAlias}:/tmp/tamxos-guest-build/"
@@ -269,13 +328,13 @@ try {
     } while ($console -notmatch "tamxd: listening on vsock port 5000" -and (Get-Date) -lt $deadline)
     Check ($console -match "tamxd: listening on vsock port 5000") "the guest's daemon listens" (Tail-Lines $console 10)
 
-    # 6: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
+    # 9: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
     $llmId = Started (Remote "start /programs/chat/llm.tmxl linux qwen2.5:0.5b hello")
     Check ($llmId -ne "0") "llm.tmxl started for the guest linux" ""
     $log = Wait-Log $llmId "llm: (error|no guest|status)" 30
     Check ($log -match "llm: error: cannot connect") "llm.tmxl found the guest and logged the missing model server" $log
 
-    # 7: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
+    # 10: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
     $videoId = Started (Remote "start /programs/video test:60 linux 320x180")
     Check ($videoId -ne "0") "video started for the guest linux" ""
     $log = Wait-Log $videoId "video: \d+x\d+ \d+/\d+ fps|video: no guest|video: no shared|video: bad ring|video: error" 60
@@ -300,6 +359,10 @@ try {
         # userdel keeps the home, so the throwaway user's goes with it.
         Remote "rm -r /home/$name" | Out-Null
         Check ($gone -match "removed user $name") "userdel removed $name" $gone
+    }
+    if ($madePuckShortcut) {
+        $rm = Remote "shortcut rm `"$puck`""
+        Check ($rm -match "removed $([regex]::Escape($puck))") "tam's shortcut $puck went again" $rm
     }
     if ($madeShortcut) {
         $rm = Remote "shortcut rm `"$game`""

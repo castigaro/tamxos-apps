@@ -1,0 +1,44 @@
+-- TamX Puck on a phone: the web desktop's fingers (TamXOs 1.4.0) during a match; one finger drags the paddle to the point of the table under it, kept in the player's half, and the button at the top right pauses. It uses no services, so puck_test.tmxl tries it on the host.
+
+use "render.tmxl"
+use "layout.tmxl"
+
+const PK_TOUCH_NONE: u64 = 0
+const PK_TOUCH_PADDLE: u64 = 1
+const PK_TOUCH_PAUSE: u64 = 2
+
+-- A finger touched, so the pause button shows; the finger that holds the paddle.
+static pk_touch_on : bool
+static pk_finger : u64 = 0xFFFFFFFFFFFFFFFF
+
+proc pk_touch_clear() in any
+    pk_finger <- PK_NONE
+end
+
+-- A finger's press, move or release at (x, y) of a window w x h during a match: a press on the button pauses, another press takes the paddle, and that finger's moves drag it; what it did.
+proc pk_touch_play(n: u64, phase: u64, x: i64, y: i64, w: u64, h: u64) -> u64 in any
+    pk_touch_on <- true
+    if phase == TOUCH_DOWN then
+        if pk_on_pause(x, y, w, h) then return PK_TOUCH_PAUSE end
+        if pk_finger == PK_NONE then pk_finger <- n end
+    end
+    if n != pk_finger then return PK_TOUCH_NONE end
+    if phase == TOUCH_UP then
+        pk_finger <- PK_NONE
+        return PK_TOUCH_NONE
+    end
+    if not pk_unproject(x as f64, y as f64) then return PK_TOUCH_NONE end
+    pk_pad_aim(PK_NEAR, pk_hit_x, pk_hit_z)
+    return PK_TOUCH_PADDLE
+end
+
+-- The pause button over a match's picture once a finger touched.
+proc pk_touch_draw(w: u64, h: u64) in any
+    if not pk_touch_on then return end
+    cx = pk_pause_x(w, h)
+    cy = pk_pause_y(w, h)
+    r = pk_pause_r(w, h)
+    pk_circle(cx, cy, r, 0x9CC8FF, 150)
+    pk_rect((cx - r * 0.3) as u64, (cy - r * 0.4) as u64, (r * 0.2) as u64 + 1, (r * 0.8) as u64, 0x9CC8FF, 200)
+    pk_rect((cx + r * 0.1) as u64, (cy - r * 0.4) as u64, (r * 0.2) as u64 + 1, (r * 0.8) as u64, 0x9CC8FF, 200)
+end

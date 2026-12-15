@@ -1,0 +1,187 @@
+-- TamX Puck's six opponents of the floating arena: their names, lines, colours, play, the sky each brings and the parts their figures are built of, and which of them are free; three are free from the start, the other three once the first three are beaten. It uses no services, so puck_test.tmxl tries it on the host.
+
+use "ai.tmxl"
+
+const PK_FOES: u64 = 6
+const PK_FREE: u64 = 3
+-- Every figure has ten parts; a part's kind, the role that moves it in a pose, its middle, its half sizes, its colour and its own glow.
+const PK_PARTS: u64 = 10
+const PK_P_SPHERE: u64 = 0
+const PK_P_BOX: u64 = 1
+const PK_P_CYL: u64 = 2
+const PK_P_CONE: u64 = 3
+const PK_R_BODY: u64 = 0
+const PK_R_HEAD: u64 = 1
+const PK_R_ARM_L: u64 = 2
+const PK_R_ARM_R: u64 = 3
+const PK_PLAYER_COLOR: u32 = 0x4AE8A0
+const PK_SAVE: str = "tamxpuck.save"
+
+static pk_foe_colors : [u32; 6] = [0x58D8FF, 0xE0A020, 0xE07A2A, 0xA058F0, 0xC060FF, 0xFFD040]
+-- Each opponent's play: top speed, strike speed, seconds between looks, error, attack, aim and share of bad looks.
+static pk_foe_speed : [f64; 6] = [140.0, 170.0, 205.0, 225.0, 240.0, 260.0]
+static pk_foe_power : [f64; 6] = [125.0, 200.0, 180.0, 185.0, 195.0, 225.0]
+static pk_foe_react : [f64; 6] = [0.32, 0.24, 0.19, 0.17, 0.14, 0.12]
+static pk_foe_err : [f64; 6] = [11.0, 8.0, 7.0, 6.0, 5.0, 4.0]
+static pk_foe_attack : [f64; 6] = [0.1, 0.2, 0.5, 0.4, 0.3, 0.6]
+static pk_foe_aim : [u64; 6] = [0, 0, 1, 2, 3, 2]
+static pk_foe_miss : [f64; 6] = [0.15, 0.10, 0.07, 0.06, 0.05, 0.03]
+-- Each opponent's sky: its top and bottom colours, a planet's two colours, its place as shares of half the width from the middle and of the height from the top, its radius as a share of the shorter side and its bands, a ring's colour (0 for none), a second body's colour, place and radius (radius 0 for none), and drifting rocks.
+static pk_sky_top : [u32; 6] = [0x140A2E, 0x060C1C, 0x08202A, 0x100828, 0x040308, 0x0A0A24]
+static pk_sky_bot : [u32; 6] = [0x2A1440, 0x101C30, 0x204048, 0x1C1038, 0x120A20, 0x241C3A]
+static pk_planet_a : [u32; 6] = [0xF0D8B0, 0x8A8A90, 0xE8A050, 0xA058F0, 0x3A2A60, 0xF0D080]
+static pk_planet_b : [u32; 6] = [0xE0A060, 0x6A6A72, 0xC87830, 0x7030C0, 0x201838, 0xD0A050]
+static pk_planet_x : [f64; 6] = [-0.62, 0.64, 0.58, -0.6, -0.56, 0.6]
+static pk_planet_y : [f64; 6] = [0.20, 0.14, 0.42, 0.18, 0.12, 0.16]
+static pk_planet_r : [f64; 6] = [0.26, 0.10, 0.34, 0.13, 0.22, 0.13]
+static pk_planet_bands : [u64; 6] = [7, 2, 3, 2, 1, 5]
+static pk_ring_color : [u32; 6] = [0, 0, 0, 0, 0, 0xE8D8A0]
+static pk_moon_color : [u32; 6] = [0xC8C0B8, 0, 0, 0x58E070, 0, 0]
+static pk_moon_x : [f64; 6] = [-0.2, 0.0, 0.0, 0.62, 0.0, 0.0]
+static pk_moon_y : [f64; 6] = [0.07, 0.0, 0.0, 0.12, 0.0, 0.0]
+static pk_moon_r : [f64; 6] = [0.035, 0.0, 0.0, 0.10, 0.0, 0.0]
+static pk_sky_rocks : [u64; 6] = [0, 1, 0, 0, 0, 0]
+static pk_star_count : [u64; 6] = [240, 300, 160, 260, 90, 300]
+-- The parts: kind and role, then x, y, z, the half sizes along x, y, z, colour and glow, ten for each opponent.
+static pk_part_kind : [u64; 60] = [0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 2, 0, 0, 1, 1, 1, 2, 2, 0, 1, 0, 0, 0, 0, 0, 0, 2, 0, 2, 2, 3, 0, 1, 1, 2, 2, 0, 0, 0, 2, 3, 2, 0, 0, 3, 0, 2, 2, 1, 2]
+static pk_part_role : [u64; 60] = [0, 0, 1, 1, 1, 1, 2, 3, 0, 0, 0, 1, 1, 1, 1, 1, 2, 3, 0, 0, 0, 1, 1, 1, 0, 0, 2, 3, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 3, 0, 1, 1, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 3, 0, 0]
+static pk_part_xyz : [f64; 180] = [0.0, 34.0, 0.0, 0.0, 30.0, -4.0, -7.0, 36.0, -15.0, 7.0, 36.0, -15.0, -7.0, 36.0, -17.0, 7.0, 36.0, -17.0, -12.0, 12.0, -4.0, 12.0, 12.0, -4.0, -4.0, 10.0, -6.0, 4.0, 10.0, -6.0, 0.0, 18.0, 0.0, 0.0, 42.0, -1.0, 0.0, 51.0, -1.0, 0.0, 51.0, -11.0, -4.0, 43.0, -9.0, 4.0, 43.0, -9.0, -21.0, 24.0, -6.0, 21.0, 24.0, -6.0, -16.0, 33.0, 0.0, 16.0, 33.0, 0.0, 0.0, 20.0, 0.0, 0.0, 45.0, 0.0, 0.0, 49.0, 3.0, 0.0, 47.0, -8.0, 0.0, 36.0, -4.0, 9.0, 30.0, 4.0, -15.0, 22.0, -5.0, 15.0, 22.0, -5.0, -5.0, 24.0, -8.0, 0.0, 6.0, 0.0, -12.0, 22.0, 0.0, 12.0, 20.0, 0.0, -12.0, 27.0, -9.0, -12.0, 27.0, -11.0, 12.0, 25.0, -9.0, 12.0, 25.0, -11.0, -12.0, 38.0, 0.0, -12.0, 45.0, 0.0, -24.0, 18.0, -4.0, 24.0, 16.0, -4.0, 0.0, 26.0, 0.0, 0.0, 50.0, 0.0, -4.0, 50.0, -9.0, 4.0, 50.0, -9.0, -17.0, 28.0, -4.0, 17.0, 28.0, -4.0, -10.0, 8.0, 4.0, 10.0, 6.0, 3.0, 0.0, 4.0, -6.0, 0.0, 40.0, 0.0, 0.0, 22.0, 0.0, 0.0, 34.0, 0.0, 0.0, 47.0, 0.0, 0.0, 50.0, 3.0, 0.0, 58.0, 0.0, 0.0, 57.0, -6.0, -13.0, 32.0, -4.0, 13.0, 32.0, -4.0, 0.0, 30.0, 8.0, 0.0, 27.0, 0.0]
+static pk_part_size : [f64; 180] = [22.0, 16.0, 18.0, 10.0, 8.0, 8.0, 3.0, 3.0, 2.0, 3.0, 3.0, 2.0, 1.5, 1.5, 1.0, 1.5, 1.5, 1.0, 2.0, 12.0, 2.0, 2.0, 12.0, 2.0, 1.6, 14.0, 1.6, 1.6, 14.0, 1.6, 16.0, 16.0, 9.0, 9.0, 8.0, 8.0, 10.0, 3.0, 9.0, 3.0, 3.0, 2.0, 2.0, 1.0, 0.6, 2.0, 1.0, 0.6, 5.0, 12.0, 5.0, 5.0, 12.0, 5.0, 6.0, 5.0, 6.0, 6.0, 5.0, 6.0, 11.0, 18.0, 8.0, 8.0, 9.0, 8.0, 9.0, 7.0, 8.0, 8.0, 2.2, 1.0, 10.0, 3.0, 6.0, 3.0, 8.0, 1.5, 3.5, 12.0, 3.5, 3.5, 12.0, 3.5, 2.0, 2.0, 1.0, 11.5, 2.0, 8.5, 10.0, 12.0, 10.0, 11.0, 11.0, 10.0, 4.0, 4.0, 2.0, 2.0, 2.0, 1.0, 4.0, 4.0, 2.0, 2.0, 2.0, 1.0, 1.0, 6.0, 1.0, 2.5, 2.5, 2.5, 2.5, 8.0, 2.5, 2.5, 8.0, 2.5, 16.0, 28.0, 12.0, 10.0, 10.0, 9.0, 2.5, 1.2, 0.6, 2.5, 1.2, 0.6, 2.5, 16.0, 2.5, 2.5, 16.0, 2.5, 6.0, 4.0, 6.0, 6.0, 4.0, 6.0, 8.0, 3.0, 6.0, 9.0, 1.2, 8.0, 14.0, 24.0, 10.0, 8.0, 8.0, 6.0, 7.0, 8.0, 7.0, 8.0, 8.0, 7.0, 6.0, 5.0, 6.0, 1.8, 1.8, 1.2, 2.5, 11.0, 2.5, 2.5, 11.0, 2.5, 16.0, 22.0, 1.5, 9.0, 1.5, 7.0]
+static pk_part_color : [u32; 60] = [0x58D8FF, 0xFF8AE6, 0xFFFFFF, 0xFFFFFF, 0x182040, 0x182040, 0x7AE8FF, 0x7AE8FF, 0x7AE8FF, 0x7AE8FF, 0x8C7E6E, 0x9A8C7A, 0xE0A020, 0xFFF2A0, 0x40E0FF, 0x40E0FF, 0x7C6E60, 0x7C6E60, 0x6E6458, 0x6E6458, 0xE07A2A, 0xC89070, 0x3A2418, 0x40C8FF, 0xC8283A, 0xC8283A, 0xD06A20, 0xD06A20, 0xFFE27A, 0x3A2A20, 0xA058F0, 0x58E070, 0xFFFFFF, 0x182040, 0xFFFFFF, 0x182040, 0xD8B0FF, 0xFFE27A, 0xA058F0, 0x58E070, 0x24203A, 0x1A1628, 0xC060FF, 0xC060FF, 0x2C2644, 0x2C2644, 0x3A3060, 0x3A3060, 0x3A3060, 0x8040C0, 0xE8E4F0, 0xF0ECF8, 0xD8A888, 0xC8D0E8, 0xFFD040, 0xFF3A6A, 0xE8E4F0, 0xE8E4F0, 0x6A2A9A, 0xFFD040]
+static pk_part_glow : [f64; 60] = [0.5, 0.8, 0.6, 0.6, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.9, 0.8, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.4, 0.0, 0.4, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.6, 0.0, 0.0, 0.0, 0.0, 0.7, 1.0, 0.0, 0.0, 0.0, 0.3]
+
+-- Which opponents were beaten, and whether all six were.
+static pk_beaten : [bool; 6]
+static pk_champion : bool
+static pk_foe_ai : PkAi
+static pk_sim_ai : [PkAi; 2]
+
+proc pk_foe_name(k: u64) -> str in any
+    if k == 0 then return "GLIMM" end
+    if k == 1 then return "BRAKK" end
+    if k == 2 then return "VESSA" end
+    if k == 3 then return "IX & OX" end
+    if k == 4 then return "OMBRA" end
+    return "SOLENNE"
+end
+
+proc pk_foe_line(k: u64) -> str in any
+    if k == 0 then return "GLOWING JELLY OF A GAS GIANT" end
+    if k == 1 then return "A STONE MINER FROM THE BELT" end
+    if k == 2 then return "A PILOT FROM A DESERT MOON" end
+    if k == 3 then return "TWO SMALL ONES, ONE PADDLE" end
+    if k == 4 then return "A SHADOW OF A DARK NEBULA" end
+    return "THE MASTER OF THE ARENA"
+end
+
+-- Opponent k's play into a.
+proc pk_foe_set(k: u64, a: @PkAi) in any
+    a.speed <- pk_foe_speed[k]
+    a.power <- pk_foe_power[k]
+    a.react <- pk_foe_react[k]
+    a.err <- pk_foe_err[k]
+    a.attack <- pk_foe_attack[k]
+    a.aim <- pk_foe_aim[k]
+    a.miss <- pk_foe_miss[k]
+end
+
+-- Opponent k's play into pk_foe_ai.
+proc pk_foe_play(k: u64) -> @PkAi in any
+    pk_foe_set(k, &pk_foe_ai)
+    return &pk_foe_ai
+end
+
+-- A match of two opponents against each other from a seed, as the game plays without a window; the ticks it took, at most ticks.
+proc pk_sim_match(near_foe: u64, far_foe: u64, seed: u64, ticks: u64) -> u64 in any
+    pk_table_reset(seed)
+    pk_ai_reset()
+    pk_foe_set(near_foe, &pk_sim_ai[0])
+    pk_foe_set(far_foe, &pk_sim_ai[1])
+    for t in 0 .. ticks do
+        pk_ai_step(PK_NEAR, &pk_sim_ai[0])
+        pk_ai_step(PK_FAR, &pk_sim_ai[1])
+        pk_table_step()
+        pk_ev_n <- 0
+        if pk_over then return t + 1 end
+    end
+    return ticks
+end
+
+-- Whether opponent k may be chosen: the first three always, the rest once the first three are beaten.
+proc pk_unlocked(k: u64) -> bool in any
+    if k < PK_FREE then return true end
+    if k >= PK_FOES then return false end
+    for i in 0 .. PK_FREE do
+        if not pk_beaten[i] then return false end
+    end
+    return true
+end
+
+proc pk_all_beaten() -> bool in any
+    for i in 0 .. PK_FOES do
+        if not pk_beaten[i] then return false end
+    end
+    return true
+end
+
+-- Marks opponent k beaten; true when this win frees the other three or makes the player the champion, which the game then shows.
+proc pk_beat(k: u64) -> u64 in any
+    if k >= PK_FOES then return 0 end
+    freed_before = pk_unlocked(PK_FREE)
+    pk_beaten[k] <- true
+    if not freed_before and pk_unlocked(PK_FREE) then return 1 end
+    if not pk_champion and pk_all_beaten() then
+        pk_champion <- true
+        return 2
+    end
+    return 0
+end
+
+proc pk_put_str(out: @u8, at: u64, s: str) -> u64 in any
+    for i in 0 .. s.len do out[at + i] <- s.bytes[i] end
+    return at + s.len
+end
+
+-- The progress as text: a line "beaten" with a 0 or 1 for each opponent and a line "champion" with 0 or 1; the bytes written.
+proc pk_save_text(out: @u8) -> u64 in any
+    var n = pk_put_str(out, 0, "beaten ")
+    for i in 0 .. PK_FOES do
+        if pk_beaten[i] then out[n] <- '1' else out[n] <- '0' end
+        n <- n + 1
+    end
+    out[n] <- 10
+    n <- pk_put_str(out, n + 1, "champion ")
+    if pk_champion then out[n] <- '1' else out[n] <- '0' end
+    out[n + 1] <- 10
+    return n + 2
+end
+
+-- Whether the line from at to e begins with the word.
+proc pk_line_is(p: @u8, at: u64, e: u64, word: str) -> bool in any
+    if e - at < word.len + 1 then return false end
+    for i in 0 .. word.len do
+        if p[at + i] != word.bytes[i] then return false end
+    end
+    return p[at + word.len] == ' '
+end
+
+-- Reads the progress as pk_save_text writes it; what does not fit the form counts as not beaten.
+proc pk_save_parse(p: @u8, n: u64) in any
+    for i in 0 .. PK_FOES do pk_beaten[i] <- false end
+    pk_champion <- false
+    var at: u64 = 0
+    while at < n do
+        var e = at
+        while e < n and p[e] != 10 do e <- e + 1 end
+        if pk_line_is(p, at, e, "beaten") then
+            k = at + 7
+            for i in 0 .. PK_FOES do
+                if k + i < e and p[k + i] == '1' then pk_beaten[i] <- true end
+            end
+        elif pk_line_is(p, at, e, "champion") then
+            k = at + 9
+            if k < e and p[k] == '1' then pk_champion <- true end
+        end
+        at <- e + 1
+    end
+end

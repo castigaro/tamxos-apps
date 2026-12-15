@@ -1,0 +1,337 @@
+-- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows.
+
+use "touch.tmxl"
+use "sound.tmxl"
+
+proc kmain(u: u64) -> u64 in boot
+    return t_puck()
+end
+
+proc t_near(a: f64, b: f64, eps: f64) -> bool in any
+    return pk_absf(a - b) < eps
+end
+
+proc t_steps(n: u64) in any
+    for i in 0 .. n do
+        pk_table_step()
+        pk_ev_n <- 0
+    end
+end
+
+-- Whether a tick of the table asked for a sound of a kind.
+proc t_step_event(kind: u64) -> bool in any
+    pk_ev_n <- 0
+    pk_table_step()
+    for i in 0 .. pk_ev_n do
+        if pk_ev_kind[i] == kind then return true end
+    end
+    return false
+end
+
+-- Parks both paddles in their corners so that they stay out of the puck's way.
+proc t_park() in any
+    pk_pads[0].x <- -40.0
+    pk_pads[0].z <- -90.0
+    pk_pads[1].x <- 40.0
+    pk_pads[1].z <- 90.0
+    for s in 0 .. 2 do
+        pk_pads[s].tx <- pk_pads[s].x
+        pk_pads[s].tz <- pk_pads[s].z
+    end
+end
+
+proc t_puck_at(x: f64, z: f64, vx: f64, vz: f64) in any
+    pk_puck.x <- x
+    pk_puck.z <- z
+    pk_puck.vx <- vx
+    pk_puck.vz <- vz
+end
+
+static t_save : [u8; 64]
+static t_ai : PkAi
+static t_px : [u32; 655360]
+-- Windows of phones and PCs, w x h, for tests 11, 13 and 15.
+static t_ws : [u64; 8] = [412, 610, 597, 800, 1024, 1280, 1920, 274]
+static t_hs : [u64; 8] = [800, 235, 207, 480, 640, 720, 1080, 571]
+
+-- Whether a table point shows on the screen and comes back from it within a hundredth.
+proc t_round_trip(x: f64, z: f64) -> bool in any
+    if not pk_project(x, 0.0, z) then return false end
+    if pk_sx < 0.0 or pk_sy < 0.0 or pk_sx > pk_fw as f64 or pk_sy > pk_fh as f64 then return false end
+    if not pk_unproject(pk_sx, pk_sy) then return false end
+    return t_near(pk_hit_x, x, 0.01) and t_near(pk_hit_z, z, 0.01)
+end
+
+-- 11: on every window the table's corners and middle show and come back from the screen.
+proc t_screen() -> u64 in any
+    for i in 0 .. 8 do
+        pk_frame(&t_px[0], t_ws[i], t_hs[i])
+        if not t_round_trip(0.0, 0.0) or not t_round_trip(-50.0, -100.0) or not t_round_trip(50.0, 100.0) or not t_round_trip(30.0, -60.0) then return 11 end
+        if pk_steep != (t_hs[i] * 10 > t_ws[i] * 11) then return 11 end
+        pk_project(-50.0, 0.0, -100.0)
+        nx = pk_sx
+        ny = pk_sy
+        pk_project(50.0, 0.0, -100.0)
+        pk_project(0.0, 0.0, 100.0)
+        if pk_steep and t_hs[i] <= 2 * t_ws[i] and ny - pk_sy < 0.45 * (t_hs[i] as f64) then return 11 end
+        pk_project(50.0, 0.0, -100.0)
+        if not pk_steep and t_ws[i] <= 2 * t_hs[i] and pk_sx - nx < 0.55 * (t_ws[i] as f64) then return 11 end
+        if pk_unproject(pk_cx0, 0.0) and pk_hit_z < 150.0 then return 11 end
+    end
+    return 0
+end
+
+-- 12: a finger drags the paddle to the point under it, kept in the player's half; the button pauses; a second finger does nothing.
+proc t_fingers() -> u64 in any
+    pk_table_reset(12)
+    pk_touch_clear()
+    pk_frame(&t_px[0], 412, 800)
+    pk_project(10.0, 0.0, -50.0)
+    if pk_touch_play(0, TOUCH_DOWN, pk_sx as i64, pk_sy as i64, 412, 800) != PK_TOUCH_PADDLE then return 12 end
+    if not t_near(pk_pads[0].tx, 10.0, 1.0) or not t_near(pk_pads[0].tz, -50.0, 1.0) then return 12 end
+    pk_project(-20.0, 0.0, 60.0)
+    if pk_touch_play(1, TOUCH_DOWN, pk_sx as i64, pk_sy as i64, 412, 800) != PK_TOUCH_NONE then return 12 end
+    if pk_touch_play(0, TOUCH_MOVE, pk_sx as i64, pk_sy as i64, 412, 800) != PK_TOUCH_PADDLE then return 12 end
+    if not t_near(pk_pads[0].tx, -20.0, 1.0) or pk_pads[0].tz > -PK_PADDLE_R * 0.5 + 0.001 then return 12 end
+    if pk_touch_play(0, TOUCH_UP, 0, 0, 412, 800) != PK_TOUCH_NONE or pk_finger != PK_NONE then return 12 end
+    if pk_touch_play(2, TOUCH_DOWN, pk_pause_x(412, 800) as i64, pk_pause_y(412, 800) as i64, 412, 800) != PK_TOUCH_PAUSE then return 12 end
+    if not pk_touch_on then return 12 end
+    return 0
+end
+
+-- 13: every arena on a wide and a tall window: faces in the list without filling it, the surface under the table's middle, the sky at the top corner.
+proc t_draw() -> u64 in any
+    for k in 0 .. PK_FOES do
+        for v in 0 .. 2 do
+            var w: u64 = 1024
+            var h: u64 = 640
+            if v == 1 then
+                w <- 412
+                h <- 800
+            end
+            pk_table_reset(13)
+            pk_frame(&t_px[0], w, h)
+            pk_draw_scene(k, true)
+            if pk_tri_n < 300 or pk_tri_n >= PK_TRIS then return 13 end
+            pk_project(25.0, 0.0, -50.0)
+            c = t_px[(pk_sy as u64) * w + pk_sx as u64]
+            if (c & 0xFF) < ((c >> 16) & 0xFF) then return 13 end
+            if t_px[0] == 0 and pk_sky_top[k] != 0 then return 13 end
+        end
+    end
+    return 0
+end
+
+-- 14: each piece's notes lie in the synthesizer's range, its leads hold only notes, holds and releases, and a whole cycle of each plays.
+proc t_music() -> u64 in any
+    for t in 0 .. PK_TRACKS do
+        for i in 0 .. 4 do
+            b = pk_trk_bass[t * 4 + i]
+            if b < 28 or b > 60 then return 14 end
+            for c in 0 .. 3 do
+                n = pk_trk_pad[(t * 4 + i) * 3 + c]
+                if n < 48 or n > 72 then return 14 end
+            end
+            for c in 0 .. 4 do
+                n = pk_trk_arpn[(t * 4 + i) * 4 + c]
+                if n < 52 or n > 96 then return 14 end
+            end
+        end
+        for i in 0 .. 32 do
+            n = pk_trk_lead[t * 32 + i]
+            if n > 1 and (n < 60 or n > 96) then return 14 end
+        end
+        if pk_trk_step[t] < 4000 or pk_trk_step[t] > 9000 then return 14 end
+    end
+    opl_reset(&pk_opl)
+    for t in 0 .. PK_TRACKS do
+        pk_music_track(t)
+        for s in 0 .. PK_CYCLE do pk_mus_tick() end
+        if pk_mus_step != 0 then return 14 end
+    end
+    pk_mus_quiet()
+    if pk_lead_note != 0 or pk_bass_note != 0 then return 14 end
+    return 0
+end
+
+-- 15: on every window the menus, the list of opponents with its longest line, the help and the score stay inside it, the list's rows are found again at their places, and the pause button lies in its top right corner.
+proc t_places() -> u64 in any
+    for k in 0 .. PK_FOES do
+        if pk_foe_line(k).len > PK_LINE_LETTERS then return 15 end
+    end
+    if "LOCKED: BEAT THE FIRST THREE".len > PK_LINE_LETTERS then return 15 end
+    for i in 0 .. 8 do
+        w = t_ws[i]
+        h = t_hs[i]
+        var u: u64 = 1
+        if w >= 900 and h >= 560 then u <- 2 end
+        if pk_menu_top(h, u, 3) + 3 * pk_menu_row(u) > h - 20 * u then return 15 end
+        top = pk_list_top(h, u)
+        row = pk_list_row(h, u)
+        if top + 6 * row > h - 14 * u then return 15 end
+        if pk_list_x(w, u) + 16 * u + PK_LINE_LETTERS * 8 * u > w then return 15 end
+        for v in 0 .. 2 do
+            var s = PK_HELP_KEYS
+            if v == 1 then s <- PK_HELP_TOUCH end
+            at = pk_help_split(&s.bytes[0], s.len, w)
+            if at == 0 and s.len * 8 > w then return 15 end
+            if at != 0 and ((at - 2) * 8 > w or (s.len - at) * 8 > w or s.bytes[at - 1] != ' ' or s.bytes[at] == ' ') then return 15 end
+        end
+        for k in 0 .. 6 do
+            if pk_list_at(top + k * row + row / 2, h, u) != k then return 15 end
+        end
+        if pk_list_at(top - 1, h, u) < 6 then return 15 end
+        sc = pk_score_scale(w, u)
+        if 5 * 8 * sc + 2 * (3 * 8 * ((sc + 1) / 2) + 12 * u) > w then return 15 end
+        if pk_pause_x(w, h) + pk_pause_r(w, h) > w as f64 or pk_pause_y(w, h) - pk_pause_r(w, h) < 0.0 then return 15 end
+        if not pk_on_pause(pk_pause_x(w, h) as i64, pk_pause_y(w, h) as i64, w, h) or pk_on_pause((w / 2) as i64, (h / 2) as i64, w, h) then return 15 end
+    end
+    return 0
+end
+
+proc t_puck() -> u64 in any
+    if not t_near(pk_sin(PK_HALF_PI), 1.0, 0.000001) or not t_near(pk_cos(PK_PI), -1.0, 0.000001) or not t_near(pk_sin(-7.0), -0.6569865987, 0.00001) then return 1 end
+    if not t_near(pk_fold(10.0), 10.0, 0.0001) or not t_near(pk_fold(50.0), 42.0, 0.0001) or not t_near(pk_fold(-50.0), -42.0, 0.0001) or not t_near(pk_fold(46.0 + 184.0), 46.0, 0.0001) then return 1 end
+    if not t_near(pk_floorf(-1.5), -2.0, 0.0001) or not t_near(pk_floorf(2.0), 2.0, 0.0001) then return 1 end
+    -- 2: the side rail sends the puck back with nine tenths of its speed.
+    pk_table_reset(1)
+    t_park()
+    t_puck_at(40.0, 0.0, 100.0, 0.0)
+    var railed = false
+    for i in 0 .. 30 do
+        if t_step_event(PK_EV_RAIL) then railed <- true end
+    end
+    if not railed or pk_puck.vx > -85.0 or pk_puck.vx < -92.0 or pk_puck.x > PK_HALF_W - PK_PUCK_R then return 2 end
+    -- 3: the player's paddle running into a still puck sends it forward fast.
+    pk_table_reset(2)
+    t_park()
+    t_puck_at(0.0, -30.0, 0.0, 0.0)
+    pk_pads[0].x <- 0.0
+    pk_pads[0].z <- -60.0
+    pk_pads[0].speed <- 200.0
+    pk_pad_aim(PK_NEAR, 0.0, -10.0)
+    t_steps(30)
+    if pk_last_hit != PK_NEAR or pk_puck.vz < 300.0 or not t_near(pk_puck.vx, 0.0, 0.001) then return 3 end
+    -- 4: at top speed the puck neither passes a still paddle nor the far rail beside the goal.
+    pk_table_reset(3)
+    t_park()
+    pk_pads[1].x <- 0.0
+    pk_pads[1].z <- 60.0
+    pk_pads[1].tx <- 0.0
+    pk_pads[1].tz <- 60.0
+    t_puck_at(0.0, 0.0, 0.0, PK_PUCK_MAX)
+    var most = -1000.0
+    for i in 0 .. 60 do
+        pk_table_step()
+        pk_ev_n <- 0
+        if pk_puck.z > most then most <- pk_puck.z end
+    end
+    if most > 60.0 - PK_PADDLE_R - PK_PUCK_R + 0.01 or pk_puck.vz >= 0.0 or pk_last_hit != PK_FAR then return 4 end
+    pk_table_reset(4)
+    t_park()
+    t_puck_at(-30.0, 60.0, 0.0, PK_PUCK_MAX)
+    most <- -1000.0
+    for i in 0 .. 60 do
+        pk_table_step()
+        pk_ev_n <- 0
+        if pk_puck.z > most then most <- pk_puck.z end
+    end
+    if most > PK_HALF_L - PK_PUCK_R + 0.01 or pk_score[0] + pk_score[1] != 0 then return 4 end
+    -- 5: a puck into the far goal counts for the player, and the opponent serves.
+    pk_table_reset(5)
+    t_park()
+    t_puck_at(5.0, 80.0, 0.0, 200.0)
+    var goal = false
+    for i in 0 .. 30 do
+        if t_step_event(PK_EV_GOAL) then goal <- true end
+    end
+    if not goal or pk_score[PK_NEAR] != 1 or pk_score[PK_FAR] != 0 or pk_scored != PK_NEAR then return 5 end
+    if not t_near(pk_puck.z, pk_serve_z(PK_FAR), 0.001) or pk_puck.vz != 0.0 or pk_over then return 5 end
+    -- 6: the seventh goal ends the match, and the table then stands still.
+    pk_table_reset(6)
+    pk_score[PK_FAR] <- PK_GOALS - 1
+    t_park()
+    t_puck_at(0.0, -80.0, 0.0, -200.0)
+    t_steps(30)
+    if not pk_over or pk_winner != PK_FAR or pk_score[PK_FAR] != PK_GOALS then return 6 end
+    z = pk_puck.z
+    t_steps(10)
+    if pk_puck.z != z then return 6 end
+    -- 7: the master of the arena keeps a fast shot out of her goal.
+    var saves: u64 = 0
+    for seed in 0 .. 10 do
+        pk_table_reset(70 + seed)
+        pk_ai_reset()
+        pk_foe_set(5, &t_ai)
+        t_park()
+        pk_pads[1].x <- 0.0
+        pk_pads[1].z <- pk_home_z(PK_FAR)
+        pk_pads[1].tx <- 0.0
+        pk_pads[1].tz <- pk_pads[1].z
+        t_puck_at(10.0, -20.0, 40.0, 240.0)
+        var hit = false
+        for i in 0 .. 150 do
+            pk_ai_step(PK_FAR, &t_ai)
+            pk_table_step()
+            pk_ev_n <- 0
+            if pk_last_hit == PK_FAR then hit <- true end
+        end
+        if hit and pk_score[PK_NEAR] == 0 then saves <- saves + 1 end
+    end
+    if saves < 8 then return 7 end
+    -- 8: the stone miner walks up to a still puck in his half and sends it towards the player.
+    pk_table_reset(8)
+    pk_ai_reset()
+    pk_foe_set(1, &t_ai)
+    t_park()
+    pk_pads[1].x <- 20.0
+    pk_pads[1].z <- pk_home_z(PK_FAR)
+    pk_pads[1].tx <- 20.0
+    pk_pads[1].tz <- pk_pads[1].z
+    t_puck_at(-10.0, 40.0, 0.0, 0.0)
+    var struck = false
+    for i in 0 .. 360 do
+        pk_ai_step(PK_FAR, &t_ai)
+        pk_table_step()
+        pk_ev_n <- 0
+        if pk_last_hit == PK_FAR and pk_puck.vz < -60.0 then struck <- true end
+    end
+    if not struck then return 8 end
+    -- 9: three are free, the other three after the first three wins, the champion after all six; the progress reads back as written.
+    for i in 0 .. PK_FOES do pk_beaten[i] <- false end
+    pk_champion <- false
+    if not pk_unlocked(0) or not pk_unlocked(2) or pk_unlocked(3) or pk_unlocked(5) or pk_unlocked(6) then return 9 end
+    if pk_beat(0) != 0 or pk_beat(1) != 0 or pk_unlocked(3) then return 9 end
+    if pk_beat(2) != 1 or not pk_unlocked(3) or not pk_unlocked(5) then return 9 end
+    if pk_beat(3) != 0 or pk_beat(5) != 0 or pk_beat(5) != 0 or pk_champion then return 9 end
+    n = pk_save_text(&t_save[0])
+    if n != 7 + 6 + 1 + 9 + 1 + 1 or t_save[7] != '1' or t_save[11] != '0' or t_save[12] != '1' then return 9 end
+    if pk_beat(4) != 2 or not pk_champion then return 9 end
+    n2 = pk_save_text(&t_save[0])
+    for i in 0 .. PK_FOES do pk_beaten[i] <- false end
+    pk_champion <- false
+    pk_save_parse(&t_save[0], n2)
+    if not pk_all_beaten() or not pk_champion then return 9 end
+    t_save[8] <- '0'
+    t_save[n2 - 2] <- 'x'
+    pk_save_parse(&t_save[0], n2)
+    if pk_beaten[1] or not pk_beaten[0] or pk_champion or pk_unlocked(3) then return 9 end
+    pk_save_parse(&t_save[0], 3)
+    if pk_beaten[0] then return 9 end
+    -- 10: a match of two opponents runs to seven the same way twice.
+    ticks = pk_sim_match(1, 4, 42, 120 * 900)
+    a0 = pk_score[0]
+    a1 = pk_score[1]
+    x = pk_puck.x
+    if not pk_over or (a0 != PK_GOALS and a1 != PK_GOALS) then return 10 end
+    if pk_sim_match(1, 4, 42, 120 * 900) != ticks or pk_score[0] != a0 or pk_score[1] != a1 or pk_puck.x != x then return 10 end
+    r11 = t_screen()
+    if r11 != 0 then return r11 end
+    r12 = t_fingers()
+    if r12 != 0 then return r12 end
+    r13 = t_draw()
+    if r13 != 0 then return r13 end
+    r14 = t_music()
+    if r14 != 0 then return r14 end
+    return t_places()
+end

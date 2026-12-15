@@ -1,0 +1,5 @@
+name TamX Puck
+version 1.0.0
+needs 1.4.0
+kind game
+icon icon.ppm

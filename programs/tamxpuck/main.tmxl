@@ -1,0 +1,780 @@
+-- TamX Puck: air hockey in a floating arena against six opponents of a sci-fi world, three free from the start and three more once those are beaten; start /programs/tamxpuck from a desktop session or its icon. The mouse moves the paddle, Esc pauses, F11 switches the full screen, and on a phone a finger drags the paddle; start /programs/tamxpuck blind plays a match of two opponents into the log.
+
+use "/lib/sys.tmxl"
+use "/lib/ui/ui.tmxl"
+use "touch.tmxl"
+use "sound.tmxl"
+
+const PK_START_W: u64 = 1024
+const PK_START_H: u64 = 640
+const PK_MIN_W: u64 = 480
+const PK_MIN_H: u64 = 320
+-- The pixels of one stripe of the flush: about 7 ms of copying at the speed measured on tamxos-next.
+const PK_FLUSH_PIXELS: u64 = 262144
+const PK_TICK_MS: f64 = 1000.0 / 120.0
+-- Table units the paddle moves per count of the mouse, and per second on the keys.
+const PK_MOUSE: f64 = 0.3
+const PK_KEY_SPEED: f64 = 140.0
+-- Seconds of the opponent's introduction and of the banner after a goal.
+const PK_INTRO_SECS: f64 = 2.2
+const PK_GOAL_SECS: f64 = 1.4
+
+const PK_ST_TITLE: u64 = 0
+const PK_ST_SELECT: u64 = 1
+const PK_ST_INTRO: u64 = 2
+const PK_ST_PLAY: u64 = 3
+const PK_ST_GOAL: u64 = 4
+const PK_ST_PAUSE: u64 = 5
+const PK_ST_OVER: u64 = 6
+const PK_ST_CHAMPION: u64 = 7
+
+const PK_MENU_ITEMS: u64 = 3
+
+-- Scan codes of set 1, the arrows with 0x100 for their E0 prefix.
+const PK_K_ESC: u64 = 0x01
+const PK_K_W: u64 = 0x11
+const PK_K_ENTER: u64 = 0x1C
+const PK_K_A: u64 = 0x1E
+const PK_K_S: u64 = 0x1F
+const PK_K_D: u64 = 0x20
+const PK_K_M: u64 = 0x32
+const PK_K_F11: u64 = 0x57
+const PK_K_SPACE: u64 = 0x39
+const PK_K_UP: u64 = 0x148
+const PK_K_LEFT: u64 = 0x14B
+const PK_K_RIGHT: u64 = 0x14D
+const PK_K_DOWN: u64 = 0x150
+
+static pk_req : WinReq
+static pk_ev : Event
+static pk_grant : UiPixels
+static pk_px : @u32
+static pk_w : u64
+static pk_h : u64
+static pk_max_w : u64
+static pk_max_h : u64
+static pk_state : u64
+static pk_state_t : f64
+static pk_sel : u64
+static pk_foe : u64
+static pk_quit : bool
+static pk_keys : [bool; 512]
+static pk_mdx : i64
+static pk_mdy : i64
+static pk_mouse_taken : bool
+static pk_full_chosen : bool
+static pk_ticks : u64
+-- The opponent shown on the title, who plays the player's side there, and the news of the last win: 1 when it freed three opponents.
+static pk_title_foe : u64
+static pk_title_near : PkAi
+static pk_news : u64
+static pk_first_hit : bool
+static pk_fps_frames : u64
+static pk_fps_since : u64
+static pk_ms_tick : u64
+static pk_ms_draw : u64
+static pk_ms_flush : u64
+static pk_save_buf : [u8; 128]
+static pk_args : [u8; 64]
+static pk_file : FileReq
+
+proc pk_log_num(text: str, v: u64) in any
+    sys_print(text)
+    sys_print_dec(v)
+end
+
+proc pk_log_score() in any
+    pk_log_num(" ", pk_score[PK_NEAR])
+    pk_log_num(":", pk_score[PK_FAR])
+    sys_print("\n")
+end
+
+-- Reads the progress from the file in the working directory, the home when the icon started the game.
+proc pk_progress_load() in any
+    pk_file.path <- &PK_SAVE.bytes[0]
+    pk_file.path_len <- PK_SAVE.len
+    pk_file.offset <- 0
+    pk_file.buf <- &pk_save_buf[0]
+    pk_file.len <- 128
+    n = sys_read(&pk_file)
+    if n == SYS_FAIL then return end
+    pk_save_parse(&pk_save_buf[0], n)
+end
+
+proc pk_progress_save() in any
+    n = pk_save_text(&pk_save_buf[0])
+    if sys_save(&PK_SAVE.bytes[0], PK_SAVE.len, &pk_save_buf[0], n) then
+        sys_print("tamxpuck: progress saved\n")
+    else
+        sys_print("tamxpuck: progress not saved\n")
+    end
+end
+
+-- Takes the mouse for playing or gives it back for the menus.
+proc pk_take_mouse(on: bool) in any
+    if on == pk_mouse_taken then return end
+    sys_mouse_raw(on)
+    pk_mouse_taken <- on
+    pk_mdx <- 0
+    pk_mdy <- 0
+end
+
+proc pk_keys_clear() in any
+    for i in 0 .. 512 do pk_keys[i] <- false end
+end
+
+proc pk_key(code: u64) -> f64 in any
+    if pk_keys[code & 511] then return 1.0 end
+    return 0.0
+end
+
+proc pk_set_state(s: u64) in any
+    pk_state <- s
+    pk_state_t <- 0.0
+end
+
+proc pk_set_pose(p: u64) in any
+    pk_pose <- p
+    pk_pose_t <- 0.0
+end
+
+-- The title with a match of two opponents behind its menu.
+proc pk_to_title() in any
+    pk_set_state(PK_ST_TITLE)
+    pk_sel <- 0
+    pk_take_mouse(false)
+    pk_music_track(0)
+    pk_title_match()
+end
+
+proc pk_title_match() in any
+    pk_table_reset(sys_uptime_ms() + pk_title_foe)
+    pk_ai_reset()
+    pk_foe_set((pk_title_foe + 2) % PK_FREE, &pk_title_near)
+    pk_set_pose(PK_POSE_IDLE)
+end
+
+-- The list of opponents, the cursor on the first one not yet beaten that is free.
+proc pk_to_select() in any
+    pk_set_state(PK_ST_SELECT)
+    pk_take_mouse(false)
+    pk_music_track(0)
+    pk_sel <- 0
+    for k in 0 .. PK_FOES do
+        if pk_unlocked(k) and not pk_beaten[k] then
+            pk_sel <- k
+            break
+        end
+    end
+    pk_table_reset(1)
+    pk_set_pose(PK_POSE_IDLE)
+    sys_print("tamxpuck: select\n")
+end
+
+-- Opponent k steps up: its piece, its arena and its line.
+proc pk_choose_foe(k: u64) in any
+    if not pk_unlocked(k) then return end
+    pk_foe <- k
+    pk_set_state(PK_ST_INTRO)
+    pk_music_track(k + 1)
+    pk_table_reset(sys_uptime_ms() xor sys_time(TIME_UTC))
+    pk_ai_reset()
+    pk_set_pose(PK_POSE_CHEER)
+    pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
+    sys_print("tamxpuck: match ")
+    sys_print(pk_foe_name(k))
+    sys_print("\n")
+end
+
+proc pk_start_play() in any
+    pk_set_state(PK_ST_PLAY)
+    pk_set_pose(PK_POSE_IDLE)
+    pk_first_hit <- false
+    pk_keys_clear()
+    pk_touch_clear()
+    pk_take_mouse(not pk_touch_on)
+end
+
+proc pk_pause() in any
+    pk_set_state(PK_ST_PAUSE)
+    pk_sel <- 0
+    pk_keys_clear()
+    pk_touch_clear()
+    pk_take_mouse(false)
+    sys_print("tamxpuck: pause\n")
+end
+
+proc pk_resume() in any
+    pk_set_state(PK_ST_PLAY)
+    pk_keys_clear()
+    pk_take_mouse(not pk_touch_on)
+end
+
+-- The match is over: a win is kept and may free three opponents or make the player the champion.
+proc pk_match_over() in any
+    pk_set_state(PK_ST_OVER)
+    pk_take_mouse(false)
+    pk_keys_clear()
+    pk_news <- 0
+    if pk_winner == PK_NEAR then
+        pk_news <- pk_beat(pk_foe)
+        pk_set_pose(PK_POSE_ANNOYED)
+        pk_fx_play(PK_FX_WIN, PK_RATE, 230, 128)
+        if pk_news == 1 then
+            pk_fx_play(PK_FX_SPARK, PK_RATE, 180, 128)
+            sys_print("tamxpuck: three more opponents\n")
+        end
+        pk_progress_save()
+        sys_print("tamxpuck: over win")
+    else
+        pk_set_pose(PK_POSE_CHEER)
+        pk_fx_play(PK_FX_LOSE, PK_RATE, 230, 128)
+        sys_print("tamxpuck: over lose")
+    end
+    pk_log_score()
+end
+
+proc pk_over_done() in any
+    if pk_state_t < 1.0 then return end
+    if pk_news == 2 then
+        pk_set_state(PK_ST_CHAMPION)
+        pk_fx_play(PK_FX_SPARK, PK_RATE, 200, 128)
+        sys_print("tamxpuck: champion\n")
+        return
+    end
+    pk_to_select()
+end
+
+-- Acts on menu entry k of the title or the pause.
+proc pk_choose(k: u64) in any
+    pk_fx_play(PK_FX_BLIP, PK_RATE, 120, 128)
+    if k == 0 then
+        if pk_state == PK_ST_TITLE then pk_to_select() else pk_resume() end
+    elif k == 1 then
+        pk_music_set(not pk_music)
+    elif k == 2 then
+        if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
+    end
+end
+
+proc pk_menu_label(k: u64) -> str in any
+    if k == 0 then
+        if pk_state == PK_ST_TITLE then return "PLAY" end
+        return "RESUME"
+    end
+    if k == 1 then
+        if pk_music then return "MUSIC: ON" end
+        return "MUSIC: OFF"
+    end
+    if pk_state == PK_ST_TITLE then return "QUIT" end
+    return "GIVE UP"
+end
+
+-- Moves the list's cursor by one row up or down, past the opponents that are not free yet.
+proc pk_list_move(up: bool) in any
+    var k = pk_sel
+    for i in 0 .. PK_FOES do
+        if up then
+            if k == 0 then k <- PK_FOES - 1 else k <- k - 1 end
+        else
+            k <- (k + 1) % PK_FOES
+        end
+        if pk_unlocked(k) then
+            pk_sel <- k
+            pk_fx_play(PK_FX_BLIP, PK_RATE * 3 / 4, 90, 128)
+            return
+        end
+    end
+end
+
+-- A press at (x, y) in the menus: a menu entry, an opponent of the list, or going on after a match.
+proc pk_press(x: u64, y: u64) in any
+    st = pk_state
+    if st == PK_ST_TITLE or st == PK_ST_PAUSE then
+        at = pk_menu_at(y, pk_h, pk_ui, PK_MENU_ITEMS)
+        if at < PK_MENU_ITEMS then
+            pk_sel <- at
+            pk_choose(at)
+        end
+    elif st == PK_ST_SELECT then
+        at = pk_list_at(y, pk_h, pk_ui)
+        if at < PK_FOES then
+            pk_sel <- at
+            pk_choose_foe(at)
+        end
+    elif st == PK_ST_OVER then
+        pk_over_done()
+    elif st == PK_ST_CHAMPION then
+        if pk_state_t > 1.0 then pk_to_select() end
+    elif st == PK_ST_INTRO then
+        if pk_state_t > 0.6 then pk_start_play() end
+    elif st == PK_ST_PLAY and not pk_mouse_taken and not pk_touch_on then
+        pk_take_mouse(true)
+    end
+end
+
+-- A finger of the web desktop: the first press of a start only puts the game on the whole screen, unless F11 chose; during a match it drags the paddle or pauses, elsewhere a tap presses.
+proc pk_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
+    if phase == TOUCH_DOWN and not pk_full_chosen then
+        pk_full_chosen <- true
+        if sys_fullscreen(true) then
+            pk_touch_on <- true
+            sys_print("tamxpuck: full screen on\n")
+            return
+        end
+    end
+    if pk_state == PK_ST_PLAY then
+        if pk_touch_play(n, phase, x, y, pk_w, pk_h) == PK_TOUCH_PAUSE then pk_pause() end
+        return
+    end
+    pk_touch_on <- true
+    if phase != TOUCH_DOWN or x < 0 or y < 0 then return end
+    pk_press(x as u64, y as u64)
+end
+
+-- A key went down or up.
+proc pk_on_key(code: u64, down: bool) in any
+    pk_keys[code & 511] <- down
+    if not down then return end
+    if code == PK_K_F11 then
+        pk_full_chosen <- true
+        if sys_fullscreen_toggle() then sys_print("tamxpuck: full screen on\n") else sys_print("tamxpuck: full screen off\n") end
+        pk_sound_pump(sys_uptime_ms())
+        return
+    end
+    st = pk_state
+    enter = code == PK_K_ENTER or code == PK_K_SPACE
+    if st == PK_ST_PLAY then
+        if code == PK_K_ESC then pk_pause() end
+    elif st == PK_ST_TITLE or st == PK_ST_PAUSE then
+        if code == PK_K_UP or code == PK_K_W then
+            if pk_sel == 0 then pk_sel <- PK_MENU_ITEMS - 1 else pk_sel <- pk_sel - 1 end
+        elif code == PK_K_DOWN or code == PK_K_S then
+            pk_sel <- (pk_sel + 1) % PK_MENU_ITEMS
+        elif enter then
+            pk_choose(pk_sel)
+        elif code == PK_K_ESC and st == PK_ST_PAUSE then
+            pk_resume()
+        elif code == PK_K_M then
+            pk_music_set(not pk_music)
+        end
+    elif st == PK_ST_SELECT then
+        if code == PK_K_UP or code == PK_K_W then
+            pk_list_move(true)
+        elif code == PK_K_DOWN or code == PK_K_S then
+            pk_list_move(false)
+        elif enter then
+            pk_choose_foe(pk_sel)
+        elif code == PK_K_ESC then
+            pk_to_title()
+        end
+    elif st == PK_ST_INTRO then
+        if enter and pk_state_t > 0.6 then pk_start_play() end
+    elif st == PK_ST_OVER then
+        if enter or code == PK_K_ESC then pk_over_done() end
+    elif st == PK_ST_CHAMPION then
+        if (enter or code == PK_K_ESC) and pk_state_t > 1.0 then pk_to_select() end
+    end
+end
+
+-- Sends the frame in stripes of about PK_FLUSH_PIXELS and feeds the sound between them, since one long flush of a big window outlasts the mixer's lead.
+proc pk_flush_fed() in any
+    var rows = PK_FLUSH_PIXELS / pk_w
+    if rows < 16 then rows <- 16 end
+    var y: u64 = 0
+    while y < pk_h do
+        var n = rows
+        if y + n > pk_h then n <- pk_h - y end
+        sys_flush(0, y, pk_w, n)
+        pk_sound_pump(sys_uptime_ms())
+        y <- y + n
+    end
+end
+
+-- The smallest window, width << 32 | height: PK_MIN_W x PK_MIN_H, or the desktop's room where that is smaller, as on a phone.
+proc pk_min_size() -> u64 in any
+    var w = PK_MIN_W
+    var h = PK_MIN_H
+    room = sys_win_room()
+    if room != 0 then
+        if (room >> 32) < w then w <- room >> 32 end
+        if (room & 0xFFFFFFFF) < h then h <- room & 0xFFFFFFFF end
+    end
+    return w << 32 | h
+end
+
+-- Takes a new size from the desktop: the frame is drawn at it before the window takes it.
+proc pk_resize(w: u64, h: u64) in any
+    least = pk_min_size()
+    if w < (least >> 32) or h < (least & 0xFFFFFFFF) or w > pk_max_w or h > pk_max_h then return end
+    pk_w <- w
+    pk_h <- h
+    pk_sound_pump(sys_uptime_ms())
+    pk_draw()
+    pk_sound_pump(sys_uptime_ms())
+    sys_resize(w, h)
+    pk_sound_pump(sys_uptime_ms())
+    pk_flush_fed()
+end
+
+-- One event of the window; false when it was closed.
+proc pk_event() -> bool in any
+    e = &pk_ev
+    k = e.kind
+    if k == EV_CLOSE then return false end
+    if k == EV_RESIZE then
+        pk_resize(e.a, e.b)
+    elif k == EV_FOCUS and e.a == 0 then
+        pk_keys_clear()
+        if pk_state == PK_ST_PLAY then pk_pause() end
+    elif k == EV_KEYCODE then
+        pk_on_key(e.a, e.b != 0)
+    elif k == EV_TOUCH then
+        pk_on_touch(e.a & 0xFF, (e.a >> 8) & 0xFF, e.b as i64, e.c as i64)
+    elif k == EV_MOUSERAW then
+        pk_mdx <- pk_mdx + e.a as i64
+        pk_mdy <- pk_mdy + e.b as i64
+    elif k == EV_MOVE then
+        if pk_state == PK_ST_TITLE or pk_state == PK_ST_PAUSE then
+            at = pk_menu_at(e.b, pk_h, pk_ui, PK_MENU_ITEMS)
+            if at < PK_MENU_ITEMS then pk_sel <- at end
+        elif pk_state == PK_ST_SELECT then
+            at = pk_list_at(e.b, pk_h, pk_ui)
+            if at < PK_FOES and pk_unlocked(at) then pk_sel <- at end
+        end
+    elif k == EV_DOWN then
+        pk_press(e.a, e.b)
+    end
+    return true
+end
+
+-- Plays the table's sounds and answers its goals: the banner, the pose, the log, and the end of the match.
+proc pk_after_step() in any
+    pk_sound_table()
+    for i in 0 .. pk_ev_n do
+        kind = pk_ev_kind[i]
+        if kind == PK_EV_HIT and not pk_first_hit and pk_last_hit == PK_NEAR then
+            pk_first_hit <- true
+            sys_print("tamxpuck: first hit\n")
+        end
+        if kind == PK_EV_GOAL then
+            side = pk_ev_v[i] as u64
+            pk_set_state(PK_ST_GOAL)
+            if side == PK_NEAR then
+                pk_set_pose(PK_POSE_ANNOYED)
+                pk_fx_play(PK_FX_GOAL, PK_RATE, 220, 128)
+                sys_print("tamxpuck: goal you")
+            else
+                pk_set_pose(PK_POSE_CHEER)
+                pk_fx_play(PK_FX_LOST, PK_RATE, 200, 128)
+                sys_print("tamxpuck: goal foe")
+            end
+            pk_log_score()
+        end
+    end
+    pk_ev_n <- 0
+end
+
+-- One tick: the paddle from the mouse, the keys and a finger, the opponent, the table; the title plays a match of two opponents.
+proc pk_tick() in any
+    st = pk_state
+    pk_state_t <- pk_state_t + PK_DT
+    pk_anim_t <- pk_anim_t + PK_DT
+    pk_pose_t <- pk_pose_t + PK_DT
+    pk_ticks <- pk_ticks + 1
+    if pk_pose != PK_POSE_IDLE and pk_pose_t > 1.6 and st != PK_ST_OVER and st != PK_ST_INTRO then pk_pose <- PK_POSE_IDLE end
+    if st == PK_ST_PLAY then
+        kx = pk_key(PK_K_RIGHT) + pk_key(PK_K_D) - pk_key(PK_K_LEFT) - pk_key(PK_K_A)
+        kz = pk_key(PK_K_UP) + pk_key(PK_K_W) - pk_key(PK_K_DOWN) - pk_key(PK_K_S)
+        dx = (pk_mdx as f64) * PK_MOUSE + kx * PK_KEY_SPEED * PK_DT
+        dz = -(pk_mdy as f64) * PK_MOUSE + kz * PK_KEY_SPEED * PK_DT
+        pk_mdx <- 0
+        pk_mdy <- 0
+        if dx != 0.0 or dz != 0.0 then pk_pad_nudge(PK_NEAR, dx, dz) end
+        pk_pads[PK_NEAR].speed <- PK_PLAYER_SPEED
+        pk_ai_step(PK_FAR, pk_foe_play(pk_foe))
+        pk_table_step()
+        pk_after_step()
+    elif st == PK_ST_GOAL then
+        if pk_state_t >= PK_GOAL_SECS then
+            if pk_over then pk_match_over() else pk_set_state(PK_ST_PLAY) end
+        end
+    elif st == PK_ST_INTRO then
+        if pk_state_t >= PK_INTRO_SECS then pk_start_play() end
+    elif st == PK_ST_TITLE then
+        pk_ai_step(PK_NEAR, &pk_title_near)
+        pk_ai_step(PK_FAR, pk_foe_play(pk_title_foe))
+        pk_table_step()
+        pk_ev_n <- 0
+        if pk_over or pk_state_t > 60.0 then
+            var next = (pk_title_foe + 1) % PK_FOES
+            while not pk_unlocked(next) do next <- (next + 1) % PK_FOES end
+            pk_title_foe <- next
+            pk_state_t <- 0.0
+            pk_title_match()
+        end
+    end
+    if pk_ticks % 3 == 0 then pk_trail_push(pk_puck.x, pk_puck.z) end
+end
+
+-- The menu of the title or the pause, on a dimmed band.
+proc pk_draw_menu() in any
+    u = pk_ui
+    top = pk_menu_top(pk_h, u, PK_MENU_ITEMS)
+    row = pk_menu_row(u)
+    sc = u + 1
+    pk_dim(0, top - 6 * u, pk_w, PK_MENU_ITEMS * row + 8 * u, 120)
+    for k in 0 .. PK_MENU_ITEMS do
+        label = pk_menu_label(k)
+        y = top + k * row
+        if k == pk_sel then
+            x = pk_mid_x(label.len + 4, sc)
+            pk_str(x, y, ">", sc, 0xFFE27A)
+            pk_str(x + (label.len + 3) * 8 * sc, y, "<", sc, 0xFFE27A)
+            pk_str_mid(y, label, sc, 0xFFFFFF)
+        else
+            pk_str_mid(y, label, sc, 0x8CB4E8)
+        end
+    end
+end
+
+-- The help at the bottom, on two lines when one is wider than the window.
+proc pk_draw_help() in any
+    u = pk_ui
+    var s = PK_HELP_KEYS
+    if pk_touch_on then s <- PK_HELP_TOUCH end
+    p = &s.bytes[0]
+    at = pk_help_split(p, s.len, pk_w)
+    if at == 0 then
+        pk_str_mid(pk_h - 14 * u, s, 1, 0x8CB4E8)
+        return
+    end
+    first = at - 2
+    pk_text(pk_mid_x(first, 1), pk_h - 26 * u, p, first, 1, 0x8CB4E8)
+    pk_text(pk_mid_x(s.len - at, 1), pk_h - 14 * u, &s.bytes[at], s.len - at, 1, 0x8CB4E8)
+end
+
+-- The list of opponents on a dimmed panel: each name in its colour with its line, beaten ones marked, the last three locked until the first three are beaten.
+proc pk_draw_list() in any
+    u = pk_ui
+    top = pk_list_top(pk_h, u)
+    row = pk_list_row(pk_h, u)
+    ns = pk_list_name_scale(pk_h, u)
+    pk_dim(0, 0, pk_w, pk_h, 110)
+    hs = pk_fit_scale(20, u + 1, 96)
+    pk_str_mid(top - 20 * u, "CHOOSE YOUR OPPONENT", hs, 0xFFE27A)
+    for k in 0 .. PK_FOES do
+        y = top + k * row
+        free = pk_unlocked(k)
+        var color = pk_foe_colors[k]
+        if not free then color <- 0x50586A end
+        name = pk_foe_name(k)
+        var line = pk_foe_line(k)
+        if not free then line <- "LOCKED: BEAT THE FIRST THREE" end
+        lw = PK_LIST_LETTERS * 8 * u
+        x = pk_list_x(pk_w, u)
+        if k == pk_sel then
+            pk_rect(x, y - 2, lw, row - 4, 0xFFFFFF, 26)
+            pk_str(x, y + 2, ">", ns, 0xFFE27A)
+        end
+        nx = x + 8 * ns + 4 * u
+        if free then pk_str(nx, y + 2, name, ns, color) else pk_str(nx, y + 2, "? ? ?", ns, color) end
+        if pk_beaten[k] then pk_str(x + lw - 7 * 8 * u, y + 2, "BEATEN", u, 0x5AFF9A) end
+        pk_str(x + 16 * u, y + 2 + 8 * ns + 3, line, u, 0xA8B8D8)
+    end
+    if pk_champion then pk_str_mid(pk_h - 30 * u, "CHAMPION OF THE ARENA", u, 0xFFD040) end
+    pk_draw_help()
+end
+
+-- The score at the top: the player's name and goals, the opponent's goals and name, and the aim below.
+proc pk_draw_score() in any
+    u = pk_ui
+    y = pk_score_y(u)
+    sc = pk_score_scale(pk_w, u)
+    var digits: [u8; 5]
+    digits[0] <- '0' + (pk_score[PK_NEAR] % 10) as u8
+    digits[1] <- ' '
+    digits[2] <- '-'
+    digits[3] <- ' '
+    digits[4] <- '0' + (pk_score[PK_FAR] % 10) as u8
+    dw = 5 * 8 * sc
+    var x: u64 = 0
+    if pk_w > dw then x <- (pk_w - dw) / 2 end
+    pk_text(x, y, &digits[0], 5, sc, 0xFFFFFF)
+    ns = (sc + 1) / 2
+    name = pk_foe_name(pk_foe)
+    ny = y + (8 * sc - 8 * ns) / 2
+    if x > 3 * 8 * ns + 12 * u then pk_str(x - 3 * 8 * ns - 12 * u, ny, "YOU", ns, PK_PLAYER_COLOR) end
+    if x + dw + 12 * u + name.len * 8 * ns < pk_w then pk_str(x + dw + 12 * u, ny, name, ns, pk_foe_colors[pk_foe]) end
+end
+
+proc pk_draw() in any
+    st = pk_state
+    pk_top_share <- 0.0
+    if st == PK_ST_TITLE then pk_top_share <- 0.24 end
+    pk_frame(pk_px, pk_w, pk_h)
+    u = pk_ui
+    h = pk_h
+    var k = pk_foe
+    if st == PK_ST_TITLE then k <- pk_title_foe end
+    if st == PK_ST_SELECT then k <- pk_sel end
+    pk_draw_scene(k, st != PK_ST_SELECT)
+    if st == PK_ST_TITLE then
+        ts = pk_fit_scale(9, 7, 90)
+        pk_str_mid(h / 12, "TAMX PUCK", ts, 0x70D8FF)
+        pk_str_mid(h / 12 + 9 * ts, "AIR HOCKEY IN A FLOATING ARENA", u, 0xFF8AE6)
+        pk_draw_menu()
+        pk_draw_help()
+    elif st == PK_ST_SELECT then
+        pk_draw_list()
+    elif st == PK_ST_INTRO then
+        name = pk_foe_name(k)
+        ns = pk_fit_scale(name.len, 6, 80)
+        pk_dim(0, h * 58 / 100, pk_w, 8 * ns + 38 * u, 140)
+        pk_str_mid(h * 60 / 100, name, ns, pk_foe_colors[k])
+        pk_str_mid(h * 60 / 100 + 8 * ns + 8 * u, pk_foe_line(k), u, 0xE8E8F8)
+        pk_str_mid(h * 60 / 100 + 8 * ns + 20 * u, "FIRST TO 7 GOALS WINS", u, 0xFFE27A)
+    elif st == PK_ST_PLAY or st == PK_ST_GOAL then
+        pk_draw_score()
+        pk_touch_draw(pk_w, h)
+        if st == PK_ST_GOAL then
+            if pk_scored == PK_NEAR then
+                pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), 0x5AFF9A)
+            else
+                pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), pk_foe_colors[k])
+            end
+        elif not pk_mouse_taken and not pk_touch_on then
+            pk_str_mid(h / 2, "CLICK TO PLAY", u + 1, 0xFFE27A)
+        end
+    elif st == PK_ST_PAUSE then
+        pk_draw_score()
+        pk_str_mid(h * 25 / 100, "PAUSED", 3 * u, 0xFFFFFF)
+        pk_draw_menu()
+    elif st == PK_ST_OVER then
+        pk_draw_score()
+        var text = "YOU WIN!"
+        var color = PK_PLAYER_COLOR
+        if pk_winner != PK_NEAR then
+            text <- "YOU LOSE"
+            color <- pk_foe_colors[k]
+        end
+        sc = pk_fit_scale(text.len, 6, 80)
+        pk_dim(0, h * 34 / 100, pk_w, 8 * sc + 50 * u, 140)
+        pk_str_mid(h * 36 / 100, text, sc, color)
+        if pk_news == 1 then pk_str_mid(h * 36 / 100 + 8 * sc + 10 * u, "THREE MORE OPPONENTS ARRIVE!", u, 0xFFE27A) end
+        if pk_news == 2 then pk_str_mid(h * 36 / 100 + 8 * sc + 10 * u, "YOU HAVE BEATEN THEM ALL!", u, 0xFFE27A) end
+        if pk_state_t > 1.0 then pk_str_mid(h * 36 / 100 + 8 * sc + 26 * u, "PRESS ENTER OR TAP", u, 0xC8D8FF) end
+    elif st == PK_ST_CHAMPION then
+        pk_dim(0, 0, pk_w, h, 90)
+        cs = pk_fit_scale(8, 6, 80)
+        pk_str_mid(h * 18 / 100, "CHAMPION", cs, 0xFFD040)
+        pk_str_mid(h * 18 / 100 + 8 * cs + 8 * u, "OF THE FLOATING ARENA", u + 1, 0xFFE27A)
+        for i in 0 .. PK_FOES do pk_str_mid(h * 45 / 100 + i * 14 * u, pk_foe_name(i), u, pk_foe_colors[i]) end
+        pk_str_mid(h * 45 / 100 + 6 * 14 * u + 8 * u, "THANK YOU FOR PLAYING", u, 0xC8D8FF)
+    end
+end
+
+-- With the word blind or without a window, as under tamxlc run: a match of the first two opponents from a fixed seed, its result in the log.
+proc pk_headless() -> u64 in any
+    ticks = pk_sim_match(0, 1, 1, 120 * 600)
+    pk_log_num("tamxpuck: headless ", pk_score[PK_NEAR])
+    pk_log_num(":", pk_score[PK_FAR])
+    pk_log_num(" ticks ", ticks)
+    sys_print("\n")
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    na = sys_args(&pk_args[0], 64)
+    if na >= 5 and pk_args[0] == 'b' and pk_args[1] == 'l' and pk_args[2] == 'i' and pk_args[3] == 'n' and pk_args[4] == 'd' then return pk_headless() end
+    title = "TamX Puck"
+    sys_font(&pk_font[0], SYS_FONT_BYTES)
+    area = ui_win_area(PK_START_W, PK_START_H)
+    var max_w = area >> 32
+    var max_h = area & 0xFFFFFFFF
+    screen = sys_screen_size()
+    if (screen >> 32) > max_w then max_w <- screen >> 32 end
+    if (screen & 0xFFFFFFFF) > max_h then max_h <- screen & 0xFFFFFFFF end
+    if max_w > 4096 then max_w <- 4096 end
+    if max_h > 4096 then max_h <- 4096 end
+    px = ui_take_pixels(&pk_grant, max_w, max_h)
+    if px == 0 then return pk_headless() end
+    pk_px <- px
+    pk_max_w <- max_w
+    pk_max_h <- max_h
+    least = pk_min_size()
+    fit = ui_win_fit(PK_START_W, PK_START_H, least >> 32, least & 0xFFFFFFFF)
+    pk_w <- fit >> 32
+    pk_h <- fit & 0xFFFFFFFF
+    pk_req.pixels <- px
+    pk_req.width <- pk_w
+    pk_req.height <- pk_h
+    pk_req.title <- &title.bytes[0]
+    pk_req.title_len <- title.len
+    if not sys_window(&pk_req) then return pk_headless() end
+    sys_resizable(max_w, max_h)
+    if not sys_keys_raw(true) then
+        sys_print("tamxpuck: no raw keys\n")
+        return 2
+    end
+    sys_touch_raw(true)
+    now0 = sys_uptime_ms()
+    if pk_sound_init(now0) then sys_print("tamxpuck: sound on\n") else sys_print("tamxpuck: sound off\n") end
+    pk_progress_load()
+    pk_title_foe <- 0
+    pk_to_title()
+    pk_log_num("tamxpuck: ready ", pk_w)
+    pk_log_num("x", pk_h)
+    sys_print("\n")
+    var last = now0
+    var acc = 0.0
+    pk_fps_since <- now0
+    loop
+        while sys_event(&pk_ev, false) do
+            if not pk_event() then pk_quit <- true end
+        end
+        if pk_quit then
+            pk_sound_stop()
+            sys_print("tamxpuck: bye\n")
+            return 0
+        end
+        now = sys_uptime_ms()
+        acc <- acc + (now - last) as f64
+        last <- now
+        if acc > 250.0 then acc <- 250.0 end
+        while acc >= PK_TICK_MS do
+            pk_tick()
+            acc <- acc - PK_TICK_MS
+        end
+        t1 = sys_uptime_ms()
+        pk_sound_pump(now)
+        pk_draw()
+        t2 = sys_uptime_ms()
+        pk_sound_pump(t2)
+        pk_flush_fed()
+        t3 = sys_uptime_ms()
+        pk_ms_tick <- pk_ms_tick + (t1 - now)
+        pk_ms_draw <- pk_ms_draw + (t2 - t1)
+        pk_ms_flush <- pk_ms_flush + (t3 - t2)
+        pk_fps_frames <- pk_fps_frames + 1
+        if now - pk_fps_since >= 5000 then
+            f = pk_fps_frames
+            pk_log_num("tamxpuck: fps ", f * 1000 / (now - pk_fps_since))
+            pk_log_num(" tick ", pk_ms_tick / f)
+            pk_log_num(" draw ", pk_ms_draw / f)
+            pk_log_num(" flush ", pk_ms_flush / f)
+            pk_log_num(" size ", pk_w)
+            pk_log_num("x", pk_h)
+            pk_log_num(" sound gap ", pk_pump_gap)
+            sys_print("\n")
+            pk_pump_gap <- 0
+            pk_fps_frames <- 0
+            pk_fps_since <- now
+            pk_ms_tick <- 0
+            pk_ms_draw <- 0
+            pk_ms_flush <- 0
+        end
+        if sys_uptime_ms() - now < 10 then sys_sleep(5) else sys_yield() end
+    end
+    return 0
+end
