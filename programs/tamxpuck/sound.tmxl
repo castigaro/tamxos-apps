@@ -171,25 +171,25 @@ proc pk_fx_make() in any
     rate = PK_RATE as f64
     var a: [f64; 3]
     var d: [f64; 3]
-    -- A paddle on the puck: the puck's tock, a little brighter than at a rail, at 1.4 kHz, 720 Hz and 2.8 kHz.
+    -- A paddle on the puck: only the bright first part of the puck's tock, at 1.4, 2.8 and 2.1 kHz, all gone within a few milliseconds, so that it sounds once and not as two tones.
     a[0] <- 1400.0
-    a[1] <- 720.0
-    a[2] <- 2800.0
-    d[0] <- 0.016
-    d[1] <- 0.024
-    d[2] <- 0.006
+    a[1] <- 2800.0
+    a[2] <- 2100.0
+    d[0] <- 0.007
+    d[1] <- 0.005
+    d[2] <- 0.004
     var n = pk_fx_begin(PK_FX_HIT, 0.09)
     for i in 0 .. n do pk_fx_put(PK_FX_HIT, i, pk_clack(i, &a[0], &d[0], 0.5)) end
     pk_fx_done(PK_FX_HIT)
-    -- The puck on a rail: the paddle's tock a little lower, at 1.2 kHz, 610 Hz and 2.4 kHz, as it sounded when a fast paddle touched the puck again.
-    a[0] <- 1190.0
-    a[1] <- 612.0
-    a[2] <- 2380.0
-    d[0] <- 0.016
-    d[1] <- 0.024
-    d[2] <- 0.006
+    -- The puck on a rail: the lower second part of the tock, at 720, 540 and 1080 Hz, with a softer start.
+    a[0] <- 720.0
+    a[1] <- 540.0
+    a[2] <- 1080.0
+    d[0] <- 0.022
+    d[1] <- 0.018
+    d[2] <- 0.010
     n <- pk_fx_begin(PK_FX_RAIL, 0.09)
-    for i in 0 .. n do pk_fx_put(PK_FX_RAIL, i, pk_clack(i, &a[0], &d[0], 0.4)) end
+    for i in 0 .. n do pk_fx_put(PK_FX_RAIL, i, pk_clack(i, &a[0], &d[0], 0.15)) end
     pk_fx_done(PK_FX_RAIL)
     -- The puck dropping into a goal: a dull knock and then four rattles, each quieter and sooner than the one before, as it settles in the return.
     a[0] <- 420.0

@@ -567,7 +567,7 @@ proc t_peak(k: u64, a: u64, b: u64) -> f64 in any
     return m
 end
 
--- 20: every effect fits the buffer; the puck's tock at a paddle and at a rail is loud within its first 3 ms and gone after 70 ms, the drop into a goal knocks three times or more after silence, a goal's signal is two tones, the second higher; a paddle's strike sounds once though a fast paddle touches the puck again and again, and the next strike sounds; every opponent's four sounds are heard, those for goals only after the goal's signal, and no two opponents sound alike for the same event.
+-- 20: every effect fits the buffer; the puck's tock at a paddle is loud within its first 3 ms and gone after 30 ms, so that it is one tone, at a rail loud within 3 ms and gone after 70 ms and lower, the drop into a goal knocks three times or more after silence, a goal's signal is two tones, the second higher; a paddle's strike sounds once though a fast paddle touches the puck again and again, and the next strike sounds; every opponent's four sounds are heard, those for goals only after the goal's signal, and no two opponents sound alike for the same event.
 proc t_sounds() -> u64 in any
     pk_fx_end <- 0
     pk_fx_make()
@@ -576,7 +576,8 @@ proc t_sounds() -> u64 in any
         if pk_fx_len[k] == 0 then return 20 end
     end
     ms = PK_RATE / 1000
-    if t_peak(PK_FX_HIT, 0, 3 * ms) < 0.3 or t_peak(PK_FX_HIT, 70 * ms, pk_fx_len[PK_FX_HIT] / 2) > 0.05 then return 20 end
+    if t_peak(PK_FX_HIT, 0, 3 * ms) < 0.3 or t_peak(PK_FX_HIT, 30 * ms, pk_fx_len[PK_FX_HIT] / 2) > 0.03 then return 20 end
+    if t_crossings(PK_FX_RAIL, 0, 20 * ms) * 3 > t_crossings(PK_FX_HIT, 0, 20 * ms) * 2 then return 20 end
     if t_peak(PK_FX_RAIL, 0, 3 * ms) < 0.3 or t_peak(PK_FX_RAIL, 70 * ms, pk_fx_len[PK_FX_RAIL] / 2) > 0.05 then return 20 end
     var knocks: u64 = 0
     var quiet: u64 = 0
