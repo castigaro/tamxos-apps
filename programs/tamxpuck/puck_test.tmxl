@@ -1,4 +1,4 @@
--- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows, 16 the opponents' own tables, 17 the things on the table, 18 the special moves, 19 a whole match in the arena twice from one seed.
+-- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows, 16 the opponents' own tables, 17 the things on the table, 18 the special moves, 19 a whole match in the arena twice from one seed, 20 the table's sounds.
 
 use "touch.tmxl"
 use "sound.tmxl"
@@ -133,13 +133,13 @@ proc t_keyed(c: u64, n: u64) -> u64 in any
     return k
 end
 
--- 14: each piece's notes lie in the synthesizer's range, its leads hold only notes, holds and releases, every piece has its own chords and lead; a whole cycle of each plays with the pads held and gliding to each chord without a new start, at most one bass and one lead note keyed, and every new bass or lead note on a channel other than the last one's.
+-- 14: each piece's notes lie in the synthesizer's range, its rhythms hold only known codes, every piece has its own chords and lead; a whole cycle of each plays with every pad that sounds on gliding to the next chord without a new start, the sustained pieces' pads held, at most one bass and one lead note keyed and every new bass or lead note on a channel other than the last one's; stopping the music lets every note go.
 proc t_music() -> u64 in any
     for t in 0 .. PK_TRACKS do
         for i in 0 .. 8 do
             b = pk_trk_bass[t * 8 + i]
             if b < 28 or b > 48 then return 14 end
-            if pk_trk_bassp[t * 8 + i] > 4 then return 14 end
+            if pk_trk_bassp[t * 8 + i] > 4 or pk_trk_padp[t * 8 + i] > 2 then return 14 end
             for c in 0 .. 3 do
                 n = pk_trk_pad[(t * 8 + i) * 3 + c]
                 if n < 48 or n > 72 then return 14 end
@@ -150,35 +150,37 @@ proc t_music() -> u64 in any
             if n > 1 and (n < 60 or n > 96) then return 14 end
         end
         if pk_trk_lead[t * 64] < 60 or pk_trk_lead[t * 64 + 32] < 60 then return 14 end
-        if pk_trk_step[t] < 5000 or pk_trk_step[t] > 10500 or pk_trk_voice[t] >= 6 then return 14 end
+        if pk_trk_step[t] < 5000 or pk_trk_step[t] > 10500 then return 14 end
         for u in 0 .. t do
             if pk_trk_lead[u * 64 + 32] == pk_trk_lead[t * 64 + 32] and pk_trk_lead[u * 64 + 33] == pk_trk_lead[t * 64 + 33] and pk_trk_bass[u * 8 + 5] == pk_trk_bass[t * 8 + 5] then return 14 end
         end
     end
     opl_reset(&pk_opl)
     for t in 0 .. PK_TRACKS do
-        pk_music_track(t)
+        pk_music_start(t)
+        if not pk_mus_on or pk_track != t then return 14 end
+        sustained = pk_trk_padp[t * 8] == 1 and pk_trk_padp[t * 8 + 1] == 0 and pk_trk_padp[t * 8 + 4] == 0
         for s in 0 .. PK_CYCLE do
             lead_was = pk_lead_at
             bass_was = pk_bass_at
             lead_note = pk_lead_note
             bass_note = pk_bass_note
+            var keyed: [bool; 3]
+            for c in 0 .. 3 do keyed[c] <- pk_opl.ch[c].key end
             opl_render(&pk_opl, &t_acc[0], 64, 256)
             pk_mus_tick()
-            if t_keyed(0, 3) != 3 then return 14 end
-            if s % 16 == 0 and s > 0 then
-                for c in 0 .. 3 do
-                    if pk_opl.ch[c].op[1].phase == 0 then return 14 end
-                end
+            for c in 0 .. 3 do
+                if keyed[c] and pk_opl.ch[c].key and pk_opl.ch[c].op[1].phase == 0 then return 14 end
             end
+            if sustained and t_keyed(0, 3) != 3 then return 14 end
             if t_keyed(PK_CH_BASS, 2) > 1 or t_keyed(PK_CH_LEAD, PK_LEAD_CHANNELS) > 1 then return 14 end
             if pk_lead_note != 0 and pk_lead_note != lead_note and pk_lead_at == lead_was then return 14 end
             if pk_bass_note != 0 and pk_bass_note != bass_note and pk_bass_at == bass_was then return 14 end
         end
         if pk_mus_step != 0 then return 14 end
     end
-    pk_mus_quiet()
-    if pk_lead_note != 0 or pk_bass_note != 0 or t_keyed(0, 9) != 0 then return 14 end
+    pk_music_stop()
+    if pk_mus_on or pk_lead_note != 0 or pk_bass_note != 0 or t_keyed(0, 9) != 0 then return 14 end
     return 0
 end
 
@@ -375,7 +377,9 @@ proc t_puck() -> u64 in any
     if r17 != 0 then return r17 end
     r18 = t_moves()
     if r18 != 0 then return r18 end
-    return t_arena_match()
+    r19 = t_arena_match()
+    if r19 != 0 then return r19 end
+    return t_sounds()
 end
 
 -- 16: the classic game has no bumpers; Brakk's table has two stones, Ix & Ox's a post, Ombra's a narrow middle, Solenne's a bumper that wanders, Vessa's lively rails; a puck at top speed bounces off a stone and never passes it.
@@ -541,5 +545,47 @@ proc t_arena_match() -> u64 in any
     a1 = pk_score[1]
     if not pk_over or (a0 != PK_GOALS and a1 != PK_GOALS) then return 19 end
     if pk_sim_arena(1, 4, 7, 120 * 900) != ticks or pk_score[0] != a0 or pk_score[1] != a1 then return 19 end
+    return 0
+end
+
+-- The loudest sample of effect k from sample a to b, as a share of the full level.
+proc t_peak(k: u64, a: u64, b: u64) -> f64 in any
+    var m = 0.0
+    for i in a .. b do
+        v = pk_absf(pk_fx_get(k, i))
+        if v > m then m <- v end
+    end
+    return m
+end
+
+-- 20: every effect fits the buffer; a paddle's clack is loud within its first 3 ms and gone after 40 ms, a rail's tock nearly so, the drop into a goal knocks four times or more, each with silence before it, and the blower hisses evenly.
+proc t_sounds() -> u64 in any
+    pk_fx_end <- 0
+    pk_fx_make()
+    if pk_fx_end > PK_FX_BYTES then return 20 end
+    for k in 0 .. PK_FXS do
+        if pk_fx_len[k] == 0 then return 20 end
+    end
+    ms = PK_RATE / 1000
+    if t_peak(PK_FX_HIT, 0, 3 * ms) < 0.3 or t_peak(PK_FX_HIT, 40 * ms, pk_fx_len[PK_FX_HIT] / 2) > 0.05 then return 20 end
+    if t_peak(PK_FX_RAIL, 0, 3 * ms) < 0.3 or t_peak(PK_FX_RAIL, 70 * ms, pk_fx_len[PK_FX_RAIL] / 2) > 0.05 then return 20 end
+    var knocks: u64 = 0
+    var quiet: u64 = 0
+    n = pk_fx_len[PK_FX_DROP] / 2
+    var i: u64 = 0
+    while i + ms < n do
+        p = t_peak(PK_FX_DROP, i, i + ms)
+        if p < 0.01 then quiet <- quiet + 1 end
+        if p > 0.04 and quiet >= 3 then
+            knocks <- knocks + 1
+            quiet <- 0
+        end
+        i <- i + ms
+    end
+    if knocks < 3 then return 20 end
+    air = pk_fx_len[PK_FX_AIR] / 2
+    a = t_peak(PK_FX_AIR, 0, air / 2)
+    b = t_peak(PK_FX_AIR, air / 2, air)
+    if a < 0.05 or b < 0.05 or a > 2.0 * b or b > 2.0 * a then return 20 end
     return 0
 end

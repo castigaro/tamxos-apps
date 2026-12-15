@@ -1,4 +1,4 @@
--- TamX Puck's sound: short effects made in code at the start and played through the mixer of lib/audio, the hits placed left or right and louder the harder they are, and seven pieces for the FM synthesizer, one for the menus and one for each opponent in its character, each eight chords of gliding pads, a bass and a lead from the fifth bar; music and effects each have their volume.
+-- TamX Puck's sound: the table as a real air hockey table sounds, a hard clack for every touch of a paddle, a tock for every rail, a rattle when the puck drops into a goal and the blower's hiss under a match; short effects for the menus, the arena and a match's end; and four pieces for the FM synthesizer in the menus, synthwave, chiptune, ambient and funk, chosen in the jukebox. Music and effects each have their volume.
 
 use "/lib/audio/mix.tmxl"
 use "/lib/audio/opl.tmxl"
@@ -6,7 +6,7 @@ use "cast.tmxl"
 
 const PK_RATE: u64 = 22050
 const PK_MUSIC_GAIN: i32 = 280
-const PK_TRACKS: u64 = 7
+const PK_TRACKS: u64 = 4
 -- A piece's cycle: 16 bars of 16 sixteenths; its lead plays from the fifth bar.
 const PK_CYCLE: u64 = 256
 -- The volume that plays at the pieces' and effects' own level, and the highest.
@@ -15,8 +15,8 @@ const PK_VOL_MAX: u64 = 10
 
 const PK_FX_HIT: u64 = 0
 const PK_FX_RAIL: u64 = 1
-const PK_FX_GOAL: u64 = 2
-const PK_FX_LOST: u64 = 3
+const PK_FX_DROP: u64 = 2
+const PK_FX_AIR: u64 = 3
 const PK_FX_WIN: u64 = 4
 const PK_FX_LOSE: u64 = 5
 const PK_FX_BLIP: u64 = 6
@@ -27,9 +27,11 @@ const PK_FX_TAKE: u64 = 10
 const PK_FX_WARN: u64 = 11
 const PK_FX_PORTAL: u64 = 12
 const PK_FXS: u64 = 13
-const PK_FX_BYTES: u64 = 524288
+const PK_FX_BYTES: u64 = 655360
+-- The blower's hiss at the effects' volume of 8.
+const PK_AIR_VOL: u64 = 46
 
--- The channels: the pads glide from chord to chord on three, the bass changes between two and the lead goes round four, so that no note starts on a channel that still sounds.
+-- The channels: the pads on three, the bass changing between two and the lead going round four, so that no note starts on a channel that still sounds.
 const PK_CH_BASS: u64 = 3
 const PK_CH_LEAD: u64 = 5
 const PK_LEAD_CHANNELS: u64 = 4
@@ -38,13 +40,18 @@ static pk_mix : AudioMix
 static pk_opl : Opl
 static pk_sound_on : bool
 static pk_track : u64
+-- Whether the music plays: in the menus, not in a match.
+static pk_mus_on : bool
+-- The voice and handle of the blower's hiss while it runs.
+static pk_air_h : u64
+static pk_air_on : bool
 -- Where the session was shown when the sound last looked, and when.
 static pk_place : u64
 static pk_place_at : u64
 -- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
 static pk_pump_last : u64
 static pk_pump_gap : u64
-static pk_fx : [u8; 524288]
+static pk_fx : [u8; 655360]
 static pk_fx_at : [u64; 13]
 static pk_fx_len : [u64; 13]
 static pk_fx_end : u64
@@ -58,20 +65,19 @@ static pk_bass_at : u64
 static pk_lead_note : u64
 static pk_lead_at : u64
 static pk_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
--- Each piece: the mixer's frames of a sixteenth at 48 kHz, its pads and bass (0 soft, 1 bright, 2 dark), its lead's instrument (flute, bell, brass, reed, pluck, ocarina), its bass's rhythm in eighths (1 root, 2 its octave, 3 its fifth, 4 let go, 0 hold), the eighths of its kick as bits and its kick's loudness; the menus, Glimm, Ix & Ox and Ombra have none.
-static pk_trk_step : [u64; 7] = [7500, 9474, 7826, 5625, 6207, 10000, 6923]
-static pk_trk_set : [u64; 7] = [0, 0, 2, 1, 1, 2, 1]
-static pk_trk_voice : [u64; 7] = [0, 1, 2, 3, 4, 5, 2]
-static pk_trk_bassp : [u64; 56] = [1, 0, 0, 0, 3, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 2, 0, 1, 0, 0, 1, 0, 0, 2, 0, 1, 4, 2, 4, 1, 4, 3, 4, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0]
-static pk_trk_kick : [u64; 7] = [0, 0, 0x55, 0x49, 0, 0, 0x11]
-static pk_trk_kick_vol : [u64; 7] = [0, 0, 150, 120, 0, 0, 130]
--- The pieces' eight chords: the bass's roots and the pads' three notes, seven pieces one after another.
-static pk_trk_bass : [u64; 56] = [38, 35, 43, 45, 38, 42, 43, 45, 40, 40, 37, 45, 40, 44, 45, 47, 40, 40, 36, 38, 40, 43, 45, 47, 45, 46, 45, 43, 45, 46, 38, 45, 36, 45, 41, 43, 36, 40, 41, 43, 38, 34, 43, 45, 38, 39, 43, 45, 38, 34, 41, 36, 38, 34, 43, 45]
-static pk_trk_pad : [u64; 168] = [57, 61, 66, 57, 62, 66, 59, 62, 66, 57, 61, 64, 57, 61, 66, 57, 61, 64, 59, 62, 66, 57, 62, 64, 56, 59, 63, 54, 58, 61, 56, 59, 64, 56, 61, 64, 56, 59, 63, 54, 59, 63, 56, 61, 64, 59, 64, 66, 52, 55, 59, 52, 55, 59, 52, 55, 60, 54, 57, 62, 52, 55, 59, 55, 59, 62, 52, 57, 60, 54, 59, 63, 57, 61, 64, 58, 62, 65, 57, 61, 64, 55, 58, 62, 57, 61, 64, 58, 62, 65, 57, 62, 65, 57, 61, 64, 55, 60, 64, 57, 60, 64, 57, 60, 65, 55, 59, 62, 55, 60, 64, 56, 59, 62, 57, 60, 65, 55, 59, 65, 50, 53, 57, 50, 53, 57, 50, 55, 58, 49, 52, 57, 50, 53, 57, 51, 55, 58, 50, 55, 58, 49, 52, 57, 57, 62, 65, 58, 62, 65, 57, 60, 65, 55, 60, 64, 57, 62, 65, 58, 62, 65, 55, 58, 62, 57, 61, 64]
+-- Each piece – synthwave, chiptune, ambient, funk: the mixer's frames of a sixteenth at 48 kHz, the pads' rhythm in eighths (1 strikes or glides to the chord, 2 lets go, 0 holds), the bass's rhythm in eighths (1 root, 2 its octave, 3 its fifth, 4 let go, 0 hold), the eighths of its kick as bits and its kick's loudness.
+static pk_trk_step : [u64; 4] = [7200, 5143, 10000, 6429]
+static pk_trk_padp : [u64; 32] = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 1, 2, 0]
+static pk_trk_bassp : [u64; 32] = [1, 2, 1, 2, 1, 2, 1, 2, 1, 4, 2, 4, 1, 4, 2, 4, 1, 0, 0, 0, 0, 0, 0, 0, 1, 4, 2, 1, 4, 1, 2, 4]
+static pk_trk_kick : [u64; 4] = [0x55, 0x11, 0, 0x55]
+static pk_trk_kick_vol : [u64; 4] = [120, 100, 0, 120]
+-- The pieces' instruments, nine register values for each of pads, bass and lead.
+static pk_trk_patch : [u64; 108] = [0x21, 0x1E, 0x41, 0x14, 0x21, 0x0C, 0x41, 0x15, 0x0A, 0x21, 0x16, 0xF5, 0x58, 0x21, 0x04, 0xF4, 0x38, 0x08, 0x21, 0x1C, 0x82, 0x26, 0x61, 0x06, 0x71, 0x16, 0x06, 0x22, 0x28, 0xF0, 0x06, 0x21, 0x12, 0xF0, 0x06, 0x00, 0x21, 0x3F, 0xF0, 0x09, 0x21, 0x04, 0xF0, 0x09, 0x00, 0x22, 0x1A, 0xF0, 0x07, 0x21, 0x06, 0xF0, 0x07, 0x02, 0x21, 0x26, 0x31, 0x13, 0x61, 0x10, 0x31, 0x14, 0x02, 0x21, 0x30, 0x61, 0x15, 0x21, 0x06, 0x61, 0x15, 0x00, 0x01, 0x22, 0xF4, 0x66, 0x01, 0x08, 0xF2, 0x35, 0x02, 0x21, 0x1A, 0xF3, 0x39, 0x21, 0x0A, 0xF2, 0x29, 0x06, 0x21, 0x12, 0xF6, 0x79, 0x21, 0x04, 0xF4, 0x49, 0x0A, 0x21, 0x1A, 0x62, 0x27, 0x21, 0x06, 0x71, 0x17, 0x06]
+-- The pieces' eight chords: the bass's roots and the pads' three notes.
+static pk_trk_bass : [u64; 32] = [42, 38, 45, 40, 42, 38, 35, 37, 36, 43, 45, 41, 36, 43, 41, 43, 41, 40, 38, 36, 41, 33, 43, 43, 40, 45, 40, 45, 36, 35, 45, 35]
+static pk_trk_pad : [u64; 96] = [57, 61, 66, 57, 62, 66, 57, 61, 64, 56, 59, 64, 57, 61, 66, 57, 62, 66, 59, 62, 66, 56, 61, 66, 60, 64, 67, 59, 62, 67, 60, 64, 69, 60, 65, 69, 60, 64, 67, 59, 62, 67, 60, 65, 69, 59, 62, 65, 57, 60, 64, 55, 59, 62, 57, 60, 65, 55, 59, 64, 57, 60, 64, 55, 60, 64, 55, 60, 62, 55, 59, 62, 59, 62, 67, 57, 61, 67, 59, 62, 67, 57, 61, 67, 59, 64, 67, 57, 62, 66, 55, 60, 64, 57, 63, 66]
 -- The pieces' leads: eighths over the eight chords, a note, 0 to hold, 1 to let go; the first four chords' part plays in bars 9 to 12, the last four's in bars 5 to 8 and 13 to 16.
-static pk_trk_lead : [u64; 448] = [69, 0, 74, 0, 78, 0, 81, 0, 78, 0, 0, 0, 74, 0, 73, 74, 71, 0, 0, 0, 67, 0, 71, 74, 73, 0, 0, 0, 0, 0, 1, 0, 78, 0, 0, 0, 76, 0, 74, 0, 73, 0, 0, 0, 69, 0, 0, 1, 71, 0, 74, 0, 78, 0, 0, 76, 76, 0, 0, 0, 0, 0, 1, 0, 75, 0, 0, 78, 0, 0, 80, 0, 82, 0, 0, 0, 85, 0, 0, 82, 80, 0, 0, 0, 76, 0, 0, 0, 73, 0, 0, 0, 76, 0, 0, 1, 80, 0, 0, 0, 83, 0, 0, 0, 82, 0, 0, 0, 78, 0, 0, 0, 80, 0, 76, 0, 73, 0, 0, 0, 78, 0, 0, 0, 0, 0, 0, 1, 64, 0, 0, 0, 71, 0, 0, 0, 69, 0, 67, 0, 66, 0, 64, 0, 67, 0, 0, 0, 64, 0, 60, 0, 62, 0, 0, 0, 66, 0, 1, 0, 64, 0, 0, 64, 67, 0, 64, 0, 62, 0, 0, 0, 67, 0, 71, 0, 69, 0, 0, 67, 64, 0, 0, 0, 66, 0, 0, 0, 63, 0, 1, 0, 69, 0, 73, 0, 76, 0, 81, 0, 79, 77, 76, 0, 74, 0, 0, 0, 73, 0, 76, 73, 70, 0, 69, 0, 67, 0, 70, 0, 74, 0, 1, 0, 76, 77, 76, 0, 73, 0, 70, 69, 70, 0, 73, 74, 76, 0, 0, 0, 77, 0, 76, 74, 73, 0, 74, 0, 69, 0, 0, 0, 0, 0, 1, 0, 79, 0, 0, 76, 0, 72, 0, 0, 81, 0, 0, 76, 0, 72, 0, 0, 77, 0, 79, 81, 77, 0, 72, 0, 74, 0, 71, 0, 67, 0, 1, 0, 72, 0, 76, 0, 79, 0, 76, 72, 71, 0, 68, 0, 71, 0, 74, 0, 72, 0, 69, 0, 72, 0, 77, 0, 79, 77, 76, 74, 71, 0, 1, 0, 62, 0, 65, 0, 69, 0, 0, 0, 70, 0, 0, 0, 69, 0, 65, 0, 67, 0, 0, 0, 70, 0, 74, 0, 73, 0, 0, 0, 0, 0, 1, 0, 69, 0, 0, 0, 0, 0, 70, 0, 67, 0, 0, 0, 63, 0, 0, 0, 62, 0, 0, 65, 0, 0, 70, 0, 69, 0, 0, 0, 0, 0, 1, 0, 69, 0, 74, 0, 77, 0, 0, 74, 70, 0, 74, 0, 77, 0, 0, 0, 72, 0, 77, 0, 81, 0, 0, 79, 76, 0, 0, 0, 72, 0, 1, 0, 74, 0, 0, 0, 77, 0, 81, 0, 82, 0, 0, 0, 81, 0, 77, 0, 79, 0, 0, 77, 74, 0, 70, 0, 73, 0, 0, 0, 76, 0, 1, 0]
--- The leads' instruments, nine register values each: a flute, a bell, brass, a reed, a pluck and an ocarina.
-static pk_voices : [u64; 54] = [0x21, 0x2E, 0x61, 0x15, 0x61, 0x08, 0x51, 0x16, 0x02, 0x03, 0x2A, 0xF5, 0x55, 0x01, 0x0A, 0xF3, 0x46, 0x00, 0x21, 0x1C, 0x62, 0x26, 0x21, 0x06, 0x71, 0x17, 0x06, 0x22, 0x26, 0x82, 0x26, 0x61, 0x06, 0x71, 0x16, 0x04, 0x01, 0x20, 0xF6, 0x88, 0x01, 0x06, 0xF4, 0x67, 0x02, 0x21, 0x3F, 0x60, 0x06, 0x61, 0x08, 0x60, 0x06, 0x00]
+static pk_trk_lead : [u64; 256] = [73, 0, 0, 0, 76, 0, 78, 0, 78, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 73, 0, 69, 0, 71, 0, 0, 0, 0, 0, 1, 0, 78, 0, 0, 76, 0, 0, 73, 0, 74, 0, 0, 0, 78, 0, 81, 0, 83, 0, 0, 0, 81, 0, 78, 0, 80, 0, 0, 0, 0, 0, 1, 0, 79, 0, 79, 0, 76, 0, 79, 0, 81, 0, 79, 0, 74, 0, 0, 0, 76, 0, 72, 0, 76, 0, 81, 0, 79, 0, 77, 0, 76, 0, 74, 0, 84, 0, 0, 83, 84, 0, 79, 0, 83, 0, 0, 81, 79, 0, 74, 0, 81, 0, 0, 79, 77, 0, 76, 0, 74, 0, 76, 0, 77, 0, 79, 1, 76, 0, 0, 0, 0, 0, 72, 0, 74, 0, 0, 0, 0, 0, 71, 0, 72, 0, 0, 0, 69, 0, 0, 0, 71, 0, 0, 0, 0, 0, 0, 1, 81, 0, 0, 0, 79, 0, 0, 0, 76, 0, 0, 0, 72, 0, 0, 0, 74, 0, 0, 0, 72, 0, 0, 0, 71, 0, 0, 0, 0, 0, 0, 1, 71, 0, 74, 76, 0, 74, 71, 0, 73, 0, 0, 0, 0, 0, 1, 0, 71, 0, 74, 76, 0, 79, 76, 0, 73, 0, 0, 69, 0, 0, 1, 0, 76, 0, 79, 0, 76, 0, 74, 0, 74, 0, 0, 0, 69, 0, 1, 0, 72, 0, 76, 0, 72, 0, 69, 0, 71, 0, 0, 0, 75, 0, 1, 0]
 
 proc pk_noise_next() -> f64 in any
     var x = pk_noise
@@ -134,50 +140,92 @@ proc pk_fx_glide(k: u64, secs: f64, f0: f64, f1: f64, level: f64) in any
     pk_fx_done(k)
 end
 
--- Builds every effect: a paddle's knock, a rail's tick, short tones and chords for goals, ends and the arena, a blip, and the kick of the music.
+-- The ring of a struck piece of hard plastic at sample i: three damped tones over a short burst of noise; the frequencies and the seconds they ring in a and d.
+proc pk_clack(i: u64, a: @f64, d: @f64, noise: f64) -> f64 in any
+    t = (i as f64) / (PK_RATE as f64)
+    var v = 0.0
+    for k in 0 .. 3 do
+        v <- v + pk_sin(PK_TAU * a[k] * t) * pk_exp_fall(t / d[k]) * (1.0 - (k as f64) * 0.25)
+    end
+    var burst = 0.0
+    if t < 0.003 then burst <- pk_noise_next() * (1.0 - t / 0.003) * noise end
+    return v * 0.45 + burst
+end
+
+-- About e to the minus x for x from 0 on: (1 + x/8) to the minus 8, which falls like it.
+proc pk_exp_fall(x: f64) -> f64 in any
+    var b = 1.0 + x / 8.0
+    b <- b * b
+    b <- b * b
+    b <- b * b
+    return 1.0 / b
+end
+
+-- Builds every effect: the table's clack, tock, drop and hiss, short sounds for the menus, the arena and a match's end, and the kick of the music.
 proc pk_fx_make() in any
     pk_noise <- 0x9E3779B97F4A7C15
     rate = PK_RATE as f64
-    -- A paddle's hit: a hollow knock at 520 Hz with a little noise at its start.
-    var n = pk_fx_begin(PK_FX_HIT, 0.12)
-    var ph = 0.0
-    var y = 0.0
-    for i in 0 .. n do
-        t = (i as f64) / (n as f64)
-        ph <- ph + PK_TAU * (520.0 - 160.0 * t) / rate
-        y <- y + 0.5 * (pk_noise_next() - y)
-        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
-        var click = 0.0
-        if i < 60 then click <- y * (1.0 - (i as f64) / 60.0) * 0.5 end
-        pk_fx_put(PK_FX_HIT, i, (pk_sin(ph) * 0.8 + pk_sin(ph * 2.7) * 0.2) * e + click)
-    end
+    var a: [f64; 3]
+    var d: [f64; 3]
+    -- A paddle on the puck: a hard bright clack of plastic, ringing at 2.1, 3.4 and 0.95 kHz for a few milliseconds.
+    a[0] <- 2100.0
+    a[1] <- 3400.0
+    a[2] <- 950.0
+    d[0] <- 0.007
+    d[1] <- 0.004
+    d[2] <- 0.011
+    var n = pk_fx_begin(PK_FX_HIT, 0.07)
+    for i in 0 .. n do pk_fx_put(PK_FX_HIT, i, pk_clack(i, &a[0], &d[0], 0.6)) end
     pk_fx_done(PK_FX_HIT)
-    -- A rail: a short tick at 1400 Hz.
-    n <- pk_fx_begin(PK_FX_RAIL, 0.06)
-    ph <- 0.0
-    for i in 0 .. n do
-        t = (i as f64) / (n as f64)
-        ph <- ph + PK_TAU * 1400.0 / rate
-        e = (1.0 - t) * (1.0 - t)
-        pk_fx_put(PK_FX_RAIL, i, (pk_sin(ph) * 0.5 + pk_noise_next() * 0.15) * e)
-    end
+    -- The puck on a rail: a lower, drier tock at 1.25 kHz, 640 Hz and 2.6 kHz.
+    a[0] <- 1250.0
+    a[1] <- 640.0
+    a[2] <- 2600.0
+    d[0] <- 0.016
+    d[1] <- 0.024
+    d[2] <- 0.006
+    n <- pk_fx_begin(PK_FX_RAIL, 0.09)
+    for i in 0 .. n do pk_fx_put(PK_FX_RAIL, i, pk_clack(i, &a[0], &d[0], 0.4)) end
     pk_fx_done(PK_FX_RAIL)
-    var notes: [f64; 3]
-    -- A goal of the player's: a deep thump under one bright tone.
-    n <- pk_fx_begin(PK_FX_GOAL, 0.5)
-    ph <- 0.0
-    var ph2 = 0.0
-    for i in 0 .. n do
-        t = (i as f64) / (n as f64)
-        ph <- ph + PK_TAU * (95.0 - 45.0 * t) / rate
-        ph2 <- ph2 + PK_TAU * 1046.5 / rate
-        thump = pk_sin(ph) * (1.0 - t) * (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 66.0)
-        tone = pk_sin(ph2) * (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 220.0)
-        pk_fx_put(PK_FX_GOAL, i, thump * 0.7 + tone * 0.35)
+    -- The puck dropping into a goal: a dull knock and then four rattles, each quieter and sooner than the one before, as it settles in the return.
+    a[0] <- 420.0
+    a[1] <- 980.0
+    a[2] <- 210.0
+    d[0] <- 0.010
+    d[1] <- 0.006
+    d[2] <- 0.016
+    n <- pk_fx_begin(PK_FX_DROP, 0.6)
+    var at = 0.0
+    var gap = 0.13
+    var level = 1.0
+    for k in 0 .. 5 do
+        start = (at * rate) as u64
+        for i in 0 .. 3000 do
+            if start + i < n then
+                j = start + i
+                old = pk_fx_get(PK_FX_DROP, j)
+                pk_fx_put(PK_FX_DROP, j, old + pk_clack(i, &a[0], &d[0], 0.3) * level)
+            end
+        end
+        at <- at + gap
+        gap <- gap * 0.7
+        level <- level * 0.6
     end
-    pk_fx_done(PK_FX_GOAL)
-    -- A goal against: a soft tone falling from 330 to 220 Hz.
-    pk_fx_glide(PK_FX_LOST, 0.35, 330.0, 220.0, 0.5)
+    pk_fx_done(PK_FX_DROP)
+    -- The blower: two seconds of soft broad hiss over a low hum of its motor, played in a loop under a match.
+    n <- pk_fx_begin(PK_FX_AIR, 2.0)
+    var y = 0.0
+    var y2 = 0.0
+    var ph = 0.0
+    for i in 0 .. n do
+        w = pk_noise_next()
+        y <- y + 0.35 * (w - y)
+        y2 <- y2 + 0.02 * (y - y2)
+        ph <- ph + PK_TAU * 100.0 / rate
+        pk_fx_put(PK_FX_AIR, i, (y - y2) * 0.55 + y2 * 0.8 + pk_sin(ph) * 0.05)
+    end
+    pk_fx_done(PK_FX_AIR)
+    var notes: [f64; 3]
     -- A won match: a major chord swelling in.
     notes[0] <- 523.3
     notes[1] <- 659.3
@@ -236,7 +284,16 @@ proc pk_fx_make() in any
     pk_fx_done(PK_FX_PORTAL)
 end
 
--- Opens the sound: the effects, the mixer for the speakers or the viewers, the synthesizer with the menus' piece; false when nothing plays.
+-- Sample i of effect k as a value from -1 to 1.
+proc pk_fx_get(k: u64, i: u64) -> f64 in any
+    at = pk_fx_at[k] + i * 2
+    if at + 2 > PK_FX_BYTES then return 0.0 end
+    var s = (pk_fx[at] as u64 | (pk_fx[at + 1] as u64) << 8) as i64
+    if s >= 32768 then s <- s - 65536 end
+    return (s as f64) / 32000.0
+end
+
+-- Opens the sound: the effects, the mixer for the speakers or the viewers, the synthesizer with the jukebox's piece; false when nothing plays.
 proc pk_sound_init(now: u64) -> bool in any
     pk_fx_make()
     am_init(&pk_mix, 12)
@@ -247,38 +304,72 @@ proc pk_sound_init(now: u64) -> bool in any
     opl_write(&pk_opl, 0x01, 0x20)
     pk_track <- 0
     pk_patches()
+    pk_mus_on <- true
     pk_mus_step <- 0
     pk_mus_left <- 24000
     return pk_sound_on
 end
 
--- The instruments of the current piece: its set's pads and bass (soft, bright or dark) and its lead's instrument on every lead channel.
+-- The instruments of the current piece: its pads on the pads' channels, its bass on the bass's two and its lead on the lead's four.
 proc pk_patches() in any
-    set = pk_trk_set[pk_track]
-    if set == 1 then
-        for c in 0 .. 3 do pk_patch(c, 0x22, 0x2A, 0x62, 0x14, 0x21, 0x0E, 0x53, 0x15, 0x06) end
-        for c in PK_CH_BASS .. PK_CH_BASS + 2 do pk_patch(c, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A) end
-    elif set == 2 then
-        for c in 0 .. 3 do pk_patch(c, 0x21, 0x2E, 0x41, 0x13, 0x21, 0x12, 0x42, 0x14, 0x08) end
-        for c in PK_CH_BASS .. PK_CH_BASS + 2 do pk_patch(c, 0x20, 0x10, 0xF7, 0x67, 0x20, 0x04, 0xF6, 0x67, 0x0C) end
-    else
-        for c in 0 .. 3 do pk_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x14, 0x42, 0x15, 0x02) end
-        for c in PK_CH_BASS .. PK_CH_BASS + 2 do pk_patch(c, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A) end
-    end
-    v = pk_trk_voice[pk_track] * 9
-    for k in 0 .. PK_LEAD_CHANNELS do
-        pk_patch(PK_CH_LEAD + k, pk_voices[v], pk_voices[v + 1], pk_voices[v + 2], pk_voices[v + 3], pk_voices[v + 4], pk_voices[v + 5], pk_voices[v + 6], pk_voices[v + 7], pk_voices[v + 8])
-    end
+    p = pk_track * 27
+    for c in 0 .. 3 do pk_patch_at(c, p) end
+    for c in PK_CH_BASS .. PK_CH_BASS + 2 do pk_patch_at(c, p + 9) end
+    for k in 0 .. PK_LEAD_CHANNELS do pk_patch_at(PK_CH_LEAD + k, p + 18) end
 end
 
--- Switches to piece t: the old notes let go, the instruments change and the new piece starts from its first step.
-proc pk_music_track(t: u64) in any
-    if t == pk_track or t >= PK_TRACKS then return end
+proc pk_patch_at(c: u64, i: u64) in any
+    v = &pk_trk_patch[i]
+    pk_patch(c, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8])
+end
+
+-- Plays piece t from its start: the old notes let go and the instruments change.
+proc pk_music_start(t: u64) in any
+    if t >= PK_TRACKS then return end
+    if pk_mus_on and t == pk_track then return end
     pk_mus_quiet()
     pk_track <- t
     pk_patches()
+    pk_mus_on <- true
     pk_mus_step <- 0
     pk_mus_left <- 9600
+end
+
+-- Stops the music, as a match begins.
+proc pk_music_stop() in any
+    pk_mus_quiet()
+    pk_mus_on <- false
+end
+
+-- Starts the blower's hiss in a loop, or stops it.
+proc pk_air_set(on: bool) in any
+    if on == pk_air_on then return end
+    pk_air_on <- on
+    if not pk_sound_on then return end
+    if on then
+        i = am_voice(&pk_mix)
+        if i == AM_NONE then
+            pk_air_on <- false
+            return
+        end
+        v = (PK_AIR_VOL * pk_fx_vol / PK_VOL_UNITY) as i32
+        var l: i32 = 0
+        var r: i32 = 0
+        am_pan(v, 128, &l, &r)
+        pk_air_h <- am_play_on(&pk_mix, i, &pk_fx[pk_fx_at[PK_FX_AIR]], pk_fx_len[PK_FX_AIR], AM_S16, am_step(PK_RATE), l, r, true)
+    else
+        am_silence(&pk_mix, pk_air_h)
+    end
+end
+
+-- The hiss follows the effects' volume at once.
+proc pk_air_volume() in any
+    if not pk_air_on or not pk_sound_on then return end
+    v = (PK_AIR_VOL * pk_fx_vol / PK_VOL_UNITY) as i32
+    var l: i32 = 0
+    var r: i32 = 0
+    am_pan(v, 128, &l, &r)
+    am_set_gains(&pk_mix, pk_air_h, l, r)
 end
 
 -- Starts the mixer where the session is shown: the viewers when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
@@ -289,7 +380,7 @@ proc pk_sound_to(place: u64) -> u64 in any
     return am_start(&pk_mix, SYS_AUDIO_VIEWERS)
 end
 
--- Once a second asks where the session is shown and moves the sound there when it changed.
+-- Once a second asks where the session is shown and moves the sound there when it changed, the hiss with it.
 proc pk_sound_follow(now: u64) in any
     if now - pk_place_at < 1000 then return end
     pk_place_at <- now
@@ -298,6 +389,10 @@ proc pk_sound_follow(now: u64) in any
     pk_place <- p
     am_stop(&pk_mix)
     pk_sound_on <- pk_sound_to(p) != 0
+    if pk_air_on then
+        pk_air_on <- false
+        pk_air_set(true)
+    end
 end
 
 proc pk_sound_stop() in any
@@ -340,25 +435,26 @@ proc pk_stop(c: u64, held: @u64) in any
     held[0] <- 0
 end
 
--- One sixteenth of the current piece: the pads glide to the bar's chord, the bass and the lead play their eighths, each new note on the next of their channels, and the kick from the fifth bar.
+-- One sixteenth of the current piece: on each eighth the pads strike, glide or let go, the bass and the lead play, each new note on the next of their channels, and the kick from the fifth bar.
 proc pk_mus_tick() in any
     t = pk_track
     step = pk_mus_step % 16
     bar = (pk_mus_step / 16) % 16
     chord = bar % 8
     at = t * 8 + chord
-    if step == 0 then
+    pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
+    if step % 2 == 1 then return end
+    eighth = step / 2
+    pad = pk_trk_padp[t * 8 + eighth]
+    if pad == 1 then
         for c in 0 .. 3 do
             n = pk_trk_pad[at * 3 + c]
             pk_note(c, n, true)
             pk_pad_notes[c] <- n
         end
+    elif pad == 2 then
+        for c in 0 .. 3 do pk_stop(c, &pk_pad_notes[c]) end
     end
-    if step % 2 == 1 then
-        pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
-        return
-    end
-    eighth = step / 2
     code = pk_trk_bassp[t * 8 + eighth]
     if code != 0 then
         pk_stop(PK_CH_BASS + pk_bass_at, &pk_bass_note)
@@ -379,7 +475,6 @@ proc pk_mus_tick() in any
         end
         if pk_trk_kick[t] & (1 << eighth) != 0 then pk_music_drum(PK_FX_KICK, pk_trk_kick_vol[t]) end
     end
-    pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
 end
 
 -- Lets every note of the piece go.
@@ -389,7 +484,7 @@ proc pk_mus_quiet() in any
     pk_stop(PK_CH_LEAD + pk_lead_at, &pk_lead_note)
 end
 
--- Keeps the sound fed: the mixer's frames with the synthesizer added at the music's volume, each sixteenth of the piece played at its frame, so the tempo holds however the frames come.
+-- Keeps the sound fed: the mixer's frames with the synthesizer added at the music's volume, each sixteenth of the piece played at its frame while the music plays, so the tempo holds however the frames come.
 proc pk_sound_pump(now: u64) in any
     pk_sound_follow(now)
     if not pk_sound_on then return end
@@ -402,12 +497,14 @@ proc pk_sound_pump(now: u64) in any
     var done: u64 = 0
     while done < n do
         var k = n - done
-        if pk_mus_left == 0 then
-            pk_mus_tick()
-            pk_mus_left <- pk_trk_step[pk_track]
+        if pk_mus_on then
+            if pk_mus_left == 0 then
+                pk_mus_tick()
+                pk_mus_left <- pk_trk_step[pk_track]
+            end
+            if k > pk_mus_left then k <- pk_mus_left end
+            pk_mus_left <- pk_mus_left - k
         end
-        if k > pk_mus_left then k <- pk_mus_left end
-        pk_mus_left <- pk_mus_left - k
         opl_render(&pk_opl, &pk_mix.acc[done * 2], k, gain)
         done <- done + k
     end
@@ -428,18 +525,20 @@ proc pk_music_drum(k: u64, vol: u64) in any
     am_play(&pk_mix, &pk_fx[pk_fx_at[k]], pk_fx_len[k], AM_S16, PK_RATE, v as i32, 128)
 end
 
--- Plays what the table asked for: a hit higher and louder the harder it was, a rail tick, both placed by where they happened; goals are the game's to sound.
+-- Plays what the table asked for, every touch: a clack for a paddle, a tock for a rail and a bumper, louder the harder they were and a little higher, placed by where they happened, a rattle for a goal and a whoosh for a portal.
 proc pk_sound_table() in any
     for i in 0 .. pk_ev_n do
         kind = pk_ev_kind[i]
         pan = (128.0 + pk_ev_x[i] / PK_HALF_W * 100.0) as u64
         v = pk_clampf(pk_ev_v[i] / PK_PUCK_MAX, 0.0, 1.0)
         if kind == PK_EV_HIT then
-            pk_fx_play(PK_FX_HIT, PK_RATE * 4 / 5 + (v * 9000.0) as u64, 90 + (v * 166.0) as u64, pan)
+            pk_fx_play(PK_FX_HIT, PK_RATE + (v * 2000.0) as u64, 120 + (v * 136.0) as u64, pan)
         elif kind == PK_EV_RAIL then
-            pk_fx_play(PK_FX_RAIL, PK_RATE + (v * 4000.0) as u64, 40 + (v * 120.0) as u64, pan)
+            pk_fx_play(PK_FX_RAIL, PK_RATE + (v * 1500.0) as u64, 90 + (v * 166.0) as u64, pan)
         elif kind == PK_EV_BUMP then
-            pk_fx_play(PK_FX_HIT, PK_RATE / 2 + (v * 5000.0) as u64, 60 + (v * 140.0) as u64, pan)
+            pk_fx_play(PK_FX_RAIL, PK_RATE * 4 / 5, 90 + (v * 140.0) as u64, pan)
+        elif kind == PK_EV_GOAL then
+            pk_fx_play(PK_FX_DROP, PK_RATE, 230, pan)
         elif kind == PK_EV_PORTAL then
             pk_fx_play(PK_FX_PORTAL, PK_RATE, 160, pan)
         end

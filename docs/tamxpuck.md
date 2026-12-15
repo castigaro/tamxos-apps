@@ -102,10 +102,10 @@ the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
 MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
 `D` turn them down and up, Enter up, and a click or a tap left of the
 middle down and right of it up; the effects sound at their new volume
-as they change. JUKEBOX plays the seven pieces in turn, the menus'
-and each opponent's, also before the opponent is free: right, Enter
-or a click right of the middle goes to the next, left to the one
-before. Beaten opponents are marked; the progress, with the
+as they change. JUKEBOX chooses the menus' music among four pieces,
+SYNTHWAVE, CHIPTUNE, AMBIENT and FUNK: right, Enter or a click right
+of the middle goes to the next, left to the one before; a match itself
+has no music, only the sounds of the table. Beaten opponents are marked; the progress, with the
 mode and the volumes, is kept in `tamxpuck.save` in the working
 directory, your home when the icon starts the game. The pause has
 RESUME, MUSIC, EFFECTS and GIVE UP, which leaves the match without a
@@ -130,7 +130,7 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 | `render.tmxl` | the camera and its reverse, the lights, boxes, spheres and tubes, the sky, the table, the figures, glowing lines, glow and texts |
 | `touch.tmxl` | a finger on the paddle and the pause button |
 | `layout.tmxl` | the places of the menus, the list, the score and the pause button for any window |
-| `sound.tmxl` | effects and drums made in code, the seven FM pieces and the volumes |
+| `sound.tmxl` | the table's sounds and the effects made in code, the four FM pieces and the volumes |
 | `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the progress file |
 | `puck_test.tmxl` | the host test |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
@@ -200,31 +200,32 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 
 ### Sound
 
-- The effects are made in code at the start and played through
-  `lib/audio/mix.tmxl`: a paddle's knock, a rail's tick, a thump under
-  one bright tone for a goal of yours, a soft falling tone for one
-  against, a chord for a won and for a lost match, a pop and a quick
-  rise for a thing that appears and is taken, two low beeps before a
-  special move, a whoosh for a portal and a short blip in the menus. A
-  hit sounds higher and louder the harder it was and comes from its
-  side.
-- Seven pieces for `lib/audio/opl.tmxl`, one for the menus and one for
-  each opponent in its character: Glimm dreamy with a bell, Brakk heavy
-  and stamping with low brass, Vessa a ride through the desert with a
-  reed, Ix & Ox playful with a pluck, Ombra mystical with an ocarina,
-  Solenne majestic with brass, the menus calm with a flute. They share
-  one sequencer (`pk_mus_tick`): eight chords of pads that glide from
-  chord to chord, a bass in the piece's rhythm, the lead from the fifth
-  bar, and for Brakk, Vessa and Solenne a short dull kick; none has a
-  snare, a rim or hats. The kick drops only from 60 to 50 Hz, since a
-  long fall of its pitch sounds like bubbling.
+- The table sounds as a real air hockey table does, with every touch
+  heard: a paddle on the puck gives a hard bright clack of plastic, a
+  rail or a bumper a lower, drier tock, both louder the harder the
+  touch and from its side, and a goal the rattle of the puck dropping
+  into the return. Under a match the blower hisses softly over the low
+  hum of its motor, in a loop. The clacks are three damped tones over a
+  short burst of noise (`pk_clack`).
+- A match has no music. In the menus one of four pieces plays, each in
+  a style and named after it: SYNTHWAVE, CHIPTUNE, AMBIENT and FUNK; the
+  title's JUKEBOX chooses it, and the choice holds until the game ends.
+- The pieces share one sequencer (`pk_mus_tick`) for
+  `lib/audio/opl.tmxl`: eight chords, pads that hold and glide from
+  chord to chord or strike short chords on the off-beats, a bass in the
+  piece's rhythm, the lead from the fifth bar, and in some a short dull
+  kick. None has a snare, a rim, hats or an arpeggio.
 - The synthesizer starts a note's wave anew, which clicks on a channel
-  that still sounds; so the pads only change pitch, and each new bass
+  that still sounds; so a held pad only changes pitch, and each new bass
   and lead note starts on the next of their channels, two for the bass
   and four for the lead.
+- Short effects mark the rest: a chord for a won and for a lost match,
+  a pop and a quick rise for a thing that appears and is taken, two low
+  beeps before a special move, a whoosh for a portal and a blip in the
+  menus.
 - The music runs by the frames it made, so its tempo holds at any frame
-  rate. Its volume scales the synthesizer and its drums, the effects'
-  volume every effect.
+  rate. Its volume scales the synthesizer and its kick, the effects'
+  volume every effect and the hiss.
 - The sound goes where the session is shown (`sys_place`), the machine's
   speakers or the viewers' browser.
 
@@ -236,13 +237,15 @@ goal and its serve, the end of a match, that Solenne keeps a fast shot
 out and Brakk strikes a still puck, the freeing of opponents and the
 progress text, a whole match twice from one seed, the screen and the
 table back and forth on seven windows, a finger on the paddle and the
-pause button, every arena drawn on a wide and a tall window, the seven
+pause button, every arena drawn on a wide and a tall window, the four
 pieces, the places on phones' and PCs' windows, the opponents' own
 tables, every thing on the table, every special move and a whole match
 in the arena twice from one seed.
 Test 14 also lets the synthesizer run between the sixteenths and
-checks that no pad starts anew and no bass or lead note starts on the
-channel of the one before. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
+checks that no sounding pad starts anew and no bass or lead note
+starts on the channel of the one before; test 20 checks that a clack is
+loud within 3 ms and gone after 40 ms and that a goal rattles several
+times. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
 the full screen, plays on until the arena's first thing appears,
 pauses, gives up and quits, reads the log,

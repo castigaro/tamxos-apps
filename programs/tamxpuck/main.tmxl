@@ -150,9 +150,9 @@ end
 proc pk_to_title() in any
     pk_set_state(PK_ST_TITLE)
     pk_sel <- 0
-    pk_jukebox <- 0
     pk_take_mouse(false)
-    pk_music_track(0)
+    pk_air_set(false)
+    pk_music_start(pk_jukebox)
     pk_title_match()
 end
 
@@ -168,7 +168,8 @@ end
 proc pk_to_select() in any
     pk_set_state(PK_ST_SELECT)
     pk_take_mouse(false)
-    pk_music_track(0)
+    pk_air_set(false)
+    pk_music_start(pk_jukebox)
     pk_sel <- 0
     for k in 0 .. PK_FOES do
         if pk_unlocked(k) and not pk_beaten[k] then
@@ -187,7 +188,8 @@ proc pk_choose_foe(k: u64) in any
     if not pk_unlocked(k) then return end
     pk_foe <- k
     pk_set_state(PK_ST_INTRO)
-    pk_music_track(k + 1)
+    pk_music_stop()
+    pk_air_set(true)
     pk_table_reset(sys_uptime_ms() xor sys_time(TIME_UTC))
     pk_ai_reset()
     pk_arena_start(k, pk_arena_pref)
@@ -275,13 +277,15 @@ proc pk_menu_role(k: u64) -> u64 in any
     return k + 1
 end
 
--- The name of piece k: the menus' or an opponent's.
+-- The name of piece k, after its style.
 proc pk_piece_name(k: u64) -> str in any
-    if k == 0 then return "MENU" end
-    return pk_foe_name(k - 1)
+    if k == 1 then return "CHIPTUNE" end
+    if k == 2 then return "AMBIENT" end
+    if k == 3 then return "FUNK" end
+    return "SYNTHWAVE"
 end
 
--- The jukebox plays the previous or the next of the seven pieces, the opponents' too before they are free.
+-- The jukebox plays the previous or the next of the pieces, which then plays in the menus.
 proc pk_jukebox_step(up: bool) in any
     if up then
         pk_jukebox <- (pk_jukebox + 1) % PK_TRACKS
@@ -290,7 +294,7 @@ proc pk_jukebox_step(up: bool) in any
     else
         pk_jukebox <- pk_jukebox - 1
     end
-    pk_music_track(pk_jukebox)
+    pk_music_start(pk_jukebox)
     sys_print("tamxpuck: jukebox ")
     sys_print(pk_piece_name(pk_jukebox))
     sys_print("\n")
@@ -303,6 +307,7 @@ proc pk_volume_step(role: u64, up: bool) in any
     if up and v < PK_VOL_MAX then v <- v + 1 end
     if not up and v > 0 then v <- v - 1 end
     if role == 3 then pk_fx_vol <- v else pk_music_vol <- v end
+    pk_air_volume()
     pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
     if role == 3 then pk_log_num("tamxpuck: effects ", v) else pk_log_num("tamxpuck: music ", v) end
     sys_print("\n")
@@ -597,11 +602,9 @@ proc pk_after_step() in any
             pk_set_state(PK_ST_GOAL)
             if side == PK_NEAR then
                 pk_set_pose(PK_POSE_ANNOYED)
-                pk_fx_play(PK_FX_GOAL, PK_RATE, 220, 128)
                 sys_print("tamxpuck: goal you")
             else
                 pk_set_pose(PK_POSE_CHEER)
-                pk_fx_play(PK_FX_LOST, PK_RATE, 200, 128)
                 sys_print("tamxpuck: goal foe")
             end
             pk_log_score()
