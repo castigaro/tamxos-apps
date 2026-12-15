@@ -188,12 +188,11 @@ proc pk_to_select() in any
     sys_print("tamxpuck: select\n")
 end
 
--- Opponent k steps up: its piece, its arena and its line.
+-- Opponent k steps up with its arena and its line; the jukebox's piece plays on.
 proc pk_choose_foe(k: u64) in any
     if not pk_unlocked(k) then return end
     pk_foe <- k
     pk_set_state(PK_ST_INTRO)
-    pk_music_stop()
     pk_table_reset(sys_uptime_ms() xor sys_time(TIME_UTC))
     pk_ai_reset()
     pk_arena_start(k, pk_arena_pref)
@@ -249,7 +248,7 @@ proc pk_match_over() in any
     if pk_winner == PK_NEAR then
         pk_news <- pk_beat(pk_foe)
         pk_set_pose(PK_POSE_ANNOYED)
-        pk_fx_play(PK_FX_WIN, PK_RATE, 230, 128)
+        pk_voice_play(pk_foe, PK_VOICE_LOSES)
         if pk_news == 1 then
             pk_fx_play(PK_FX_SPARK, PK_RATE, 180, 128)
             sys_print("tamxpuck: three more opponents\n")
@@ -258,7 +257,7 @@ proc pk_match_over() in any
         sys_print("tamxpuck: over win")
     else
         pk_set_pose(PK_POSE_CHEER)
-        pk_fx_play(PK_FX_LOSE, PK_RATE, 230, 128)
+        pk_voice_play(pk_foe, PK_VOICE_WINS)
         sys_print("tamxpuck: over lose")
     end
     pk_log_score()
@@ -618,10 +617,12 @@ proc pk_after_step() in any
             if side == PK_NEAR then
                 pk_set_pose(PK_POSE_ANNOYED)
                 pk_fx_play(PK_FX_GOAL, PK_RATE, 220, 128)
+                if not pk_over then pk_voice_play(pk_foe, PK_VOICE_CONCEDES) end
                 sys_print("tamxpuck: goal you")
             else
                 pk_set_pose(PK_POSE_CHEER)
                 pk_fx_play(PK_FX_GOAL, PK_RATE * 3 / 4, 200, 128)
+                if not pk_over then pk_voice_play(pk_foe, PK_VOICE_SCORES) end
                 sys_print("tamxpuck: goal foe")
             end
             pk_log_score()

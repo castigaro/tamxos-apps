@@ -107,10 +107,10 @@ zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
 rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
 ein Klick oder Tippen links der Mitte leiser, rechts davon lauter; die
 Effekte klingen beim Ändern in ihrer neuen Lautstärke. JUKEBOX wählt
-die Musik der Menüs unter fünf Stücken, IX & OX, SYNTHWAVE, CHIPTUNE,
+die Musik unter fünf Stücken, IX & OX, SYNTHWAVE, CHIPTUNE,
 AMBIENT und FUNK: rechts, Enter oder ein Klick rechts der Mitte geht zum
-nächsten, links zum vorigen; ein Match selbst hat keine Musik, nur die
-Geräusche des Tisches. Besiegte Gegner
+nächsten, links zum vorigen; das gewählte Stück spielt in jedem Match
+weiter. Besiegte Gegner
 sind markiert; der Fortschritt steht mit dem Modus und den Lautstärken
 in `tamxpuck.save` im Arbeitsverzeichnis, deinem Home, wenn das Symbol
 das Spiel startet. Die Pause hat RESUME, MUSIC, EFFECTS und GIVE UP,
@@ -222,10 +222,17 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 - Ein Tor gibt zudem sein Signal, zwei helle Töne wie an einem
   Automatentisch, tiefer für ein Gegentor; der Countdown piept bei 3, 2
   und 1 und höher bei GO.
-- Ein Match hat keine Musik. In den Menüs spielt eines von fünf
-  Stücken: das verspielte von Ix & Ox und vier nach ihren Stilen
-  benannte, SYNTHWAVE, CHIPTUNE, AMBIENT und FUNK; JUKEBOX im Titel
-  wählt es, und die Wahl gilt, bis das Spiel endet.
+- Jeder Gegner hat neben seinem Aussehen vier eigene Laute: für sein
+  Tor, für ein Tor gegen ihn, für seinen Sieg und für seine Niederlage.
+  Glimm gluckert gläsern, Brakk poltert und grollt wie Fels, Vessa
+  röhrt und stottert wie ein Triebwerk, Ix & Ox zwitschern zu zweit,
+  Ombra raunt dunkel, und Solenne bläst ein Horn. Die Laute für Tore
+  setzen 0,4 s nach dem Torsignal ein, damit sie es nicht verdecken
+  (`pk_fx_voices`).
+- In den Menüs und in jedem Match spielt eines von fünf Stücken: das
+  verspielte von Ix & Ox und vier nach ihren Stilen benannte,
+  SYNTHWAVE, CHIPTUNE, AMBIENT und FUNK; JUKEBOX im Titel wählt es, und
+  die Wahl gilt, bis das Spiel endet.
 - Die Stücke teilen sich einen Sequenzer (`pk_mus_tick`) für
   `lib/audio/opl.tmxl`: acht Akkorde, Flächen, die halten und von
   Akkord zu Akkord gleiten oder kurze Akkorde auf die Offbeats
@@ -237,8 +244,8 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
   nur ihre Tonhöhe, und jeder neue Ton von Bass und Melodie beginnt auf
   dem nächsten ihrer Kanäle, zwei für den Bass und vier für die
   Melodie.
-- Kurze Effekte zeigen den Rest an: ein Akkord für ein gewonnenes und
-  für ein verlorenes Match, ein Plopp und ein kurzes Aufsteigen für ein
+- Kurze Effekte zeigen den Rest an: ein Akkord, wenn drei Gegner frei
+  werden, ein Plopp und ein kurzes Aufsteigen für ein
   Ding, das erscheint und genommen wird, zwei tiefe Pieptöne vor einer
   Spezialaktion, ein Rauschen für ein Portal und ein Piepen in den
   Menüs.
@@ -265,7 +272,9 @@ Samen. Test 14 lässt zudem den Synthesizer zwischen den Sechzehnteln laufen
 und prüft, dass keine klingende Fläche neu beginnt und kein Ton von
 Bass oder Melodie auf dem Kanal des vorigen; Test 20 prüft, dass ein
 Tock in 3 ms laut und nach 70 ms verklungen ist, ein Tor mehrmals
-poltert und sein Signal ansteigt. `scripts/live-test.ps1` installiert das Spiel auf
+poltert und sein Signal ansteigt und die Laute jedes Gegners zu hören
+sind, die für Tore nach dem Signal, und sich von denen der anderen
+unterscheiden. `scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
 den Anstoß mit der Maus von QEMU, wartet den Countdown ab, schaltet das Vollbild, spielt weiter,
 bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch

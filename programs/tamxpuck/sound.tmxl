@@ -1,4 +1,4 @@
--- TamX Puck's sound: the table as a real air hockey table sounds, the puck's tock for every touch of a paddle, a rail or a bumper and a rattle when it drops into a goal; a goal's signal, the beeps of the countdown and short effects for the menus, the arena and a match's end; and five pieces for the FM synthesizer in the menus, Ix & Ox's, synthwave, chiptune, ambient and funk, chosen in the jukebox. Music and effects each have their volume.
+-- TamX Puck's sound: the table as a real air hockey table sounds, the puck's tock for every touch of a paddle, a rail or a bumper and a rattle when it drops into a goal; a goal's signal, the beeps of the countdown, short effects for the menus and the arena, and each opponent's own four sounds for its goal, a goal against it, its win and its loss; and five pieces for the FM synthesizer, Ix & Ox's, synthwave, chiptune, ambient and funk, chosen in the jukebox and played everywhere. Music and effects each have their volume.
 
 use "/lib/audio/mix.tmxl"
 use "/lib/audio/opl.tmxl"
@@ -17,18 +17,24 @@ const PK_FX_HIT: u64 = 0
 const PK_FX_RAIL: u64 = 1
 const PK_FX_DROP: u64 = 2
 const PK_FX_GOAL: u64 = 3
-const PK_FX_WIN: u64 = 4
-const PK_FX_LOSE: u64 = 5
-const PK_FX_BLIP: u64 = 6
-const PK_FX_SPARK: u64 = 7
-const PK_FX_KICK: u64 = 8
-const PK_FX_ITEM: u64 = 9
-const PK_FX_TAKE: u64 = 10
-const PK_FX_WARN: u64 = 11
-const PK_FX_PORTAL: u64 = 12
-const PK_FX_BEEP: u64 = 13
-const PK_FXS: u64 = 14
-const PK_FX_BYTES: u64 = 655360
+const PK_FX_BLIP: u64 = 4
+const PK_FX_SPARK: u64 = 5
+const PK_FX_KICK: u64 = 6
+const PK_FX_ITEM: u64 = 7
+const PK_FX_TAKE: u64 = 8
+const PK_FX_WARN: u64 = 9
+const PK_FX_PORTAL: u64 = 10
+const PK_FX_BEEP: u64 = 11
+-- Each opponent's own four sounds from here on: its goal, a goal against it, its win, its loss.
+const PK_FX_FOE: u64 = 12
+const PK_VOICE_SCORES: u64 = 0
+const PK_VOICE_CONCEDES: u64 = 1
+const PK_VOICE_WINS: u64 = 2
+const PK_VOICE_LOSES: u64 = 3
+const PK_FXS: u64 = 36
+const PK_FX_BYTES: u64 = 1572864
+-- The seconds an opponent's sound for a goal waits, so that it follows the goal's signal.
+const PK_VOICE_WAIT: f64 = 0.4
 
 -- The channels: the pads on three, the bass changing between two and the lead going round four, so that no note starts on a channel that still sounds.
 const PK_CH_BASS: u64 = 3
@@ -47,9 +53,9 @@ static pk_place_at : u64
 -- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
 static pk_pump_last : u64
 static pk_pump_gap : u64
-static pk_fx : [u8; 655360]
-static pk_fx_at : [u64; 14]
-static pk_fx_len : [u64; 14]
+static pk_fx : [u8; 1572864]
+static pk_fx_at : [u64; 36]
+static pk_fx_len : [u64; 36]
 static pk_fx_end : u64
 static pk_noise : u64
 static pk_mus_step : u64
@@ -228,16 +234,6 @@ proc pk_fx_make() in any
     pk_fx_glide(PK_FX_BEEP, 0.14, 660.0, 660.0, 0.5)
     var y = 0.0
     var notes: [f64; 3]
-    -- A won match: a major chord swelling in.
-    notes[0] <- 523.3
-    notes[1] <- 659.3
-    notes[2] <- 784.0
-    pk_fx_chord(PK_FX_WIN, 1.1, &notes[0], 3, 0.08)
-    -- A lost match: a low minor chord.
-    notes[0] <- 220.0
-    notes[1] <- 261.6
-    notes[2] <- 329.6
-    pk_fx_chord(PK_FX_LOSE, 1.1, &notes[0], 3, 0.05)
     -- A menu's blip: a very short soft tone.
     pk_fx_glide(PK_FX_BLIP, 0.03, 1200.0, 1200.0, 0.3)
     -- Opponents set free: a high major chord.
@@ -284,6 +280,166 @@ proc pk_fx_make() in any
         pk_fx_put(PK_FX_PORTAL, i, y * e * 1.2)
     end
     pk_fx_done(PK_FX_PORTAL)
+    pk_fx_voices()
+end
+
+-- Starts effect k of secs in silence, so that tones and noises can be added into it.
+proc pk_fx_empty(k: u64, secs: f64) in any
+    n = pk_fx_begin(k, secs)
+    for i in 0 .. n do pk_fx_put(k, i, 0.0) end
+    pk_fx_done(k)
+end
+
+-- Adds v to sample i of effect k.
+proc pk_fx_add(k: u64, i: u64, v: f64) in any
+    if i * 2 + 2 > pk_fx_len[k] then return end
+    pk_fx_put(k, i, pk_fx_get(k, i) + v)
+end
+
+-- Adds a tone to effect k from second at for secs, gliding from f0 to f1: a sine, odd harmonics as a hollow square (wave 1) or all harmonics as brass (wave 2); vib Hz of vibrato, gate Hz of stutter, fading out after a 5 ms start.
+proc pk_snd_tone(k: u64, at: f64, secs: f64, f0: f64, f1: f64, level: f64, wave: u64, vib: f64, gate: f64) in any
+    rate = PK_RATE as f64
+    s0 = (at * rate) as u64
+    n = (secs * rate) as u64
+    var ph = 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        u = (i as f64) / rate
+        var f = f0 + (f1 - f0) * t
+        if vib > 0.0 then f <- f * (1.0 + 0.06 * pk_sin(PK_TAU * vib * u)) end
+        ph <- ph + PK_TAU * f / rate
+        var w = pk_sin(ph)
+        if wave == 1 then w <- w + pk_sin(ph * 3.0) / 3.0 + pk_sin(ph * 5.0) / 5.0 end
+        if wave == 2 then w <- w + pk_sin(ph * 2.0) / 2.0 + pk_sin(ph * 3.0) / 3.0 + pk_sin(ph * 4.0) / 8.0 end
+        var e = pk_minf(1.0, u / 0.005) * (1.0 - t)
+        if gate > 0.0 and pk_sin(PK_TAU * gate * u) < 0.0 then e <- e * 0.15 end
+        pk_fx_add(k, s0 + i, w * e * level)
+    end
+end
+
+-- Adds a noise to effect k from second at for secs, its brightness gliding from c0 to c1 (0 to 1), swaying wob times a second, fading out after a 3 ms start.
+proc pk_snd_noise(k: u64, at: f64, secs: f64, c0: f64, c1: f64, level: f64, wob: f64) in any
+    rate = PK_RATE as f64
+    s0 = (at * rate) as u64
+    n = (secs * rate) as u64
+    var y = 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        u = (i as f64) / rate
+        c = c0 + (c1 - c0) * t
+        y <- y + c * (pk_noise_next() - y)
+        var e = pk_minf(1.0, u / 0.003) * (1.0 - t) * (1.0 - t)
+        if wob > 0.0 then e <- e * (0.6 + 0.4 * pk_sin(PK_TAU * wob * u)) end
+        pk_fx_add(k, s0 + i, y * e * level * 2.0)
+    end
+end
+
+-- Each opponent's four sounds, after its character: Glimm bubbles like glass, Brakk thuds and grumbles like rock, Vessa roars and stalls like an engine, Ix & Ox chirp as two, Ombra murmurs darkly and Solenne sounds a horn. A goal's sounds wait PK_VOICE_WAIT seconds.
+proc pk_fx_voices() in any
+    w = PK_VOICE_WAIT
+    var k = PK_FX_FOE
+    pk_fx_empty(k, w + 0.5)
+    pk_snd_tone(k, w, 0.08, 500.0, 900.0, 0.5, 0, 0.0, 0.0)
+    pk_snd_tone(k, w + 0.15, 0.08, 700.0, 1200.0, 0.5, 0, 0.0, 0.0)
+    pk_snd_tone(k, w + 0.3, 0.12, 900.0, 1600.0, 0.45, 0, 0.0, 0.0)
+    pk_fx_empty(k + 1, w + 0.55)
+    pk_snd_tone(k + 1, w, 0.5, 700.0, 350.0, 0.55, 0, 8.0, 0.0)
+    pk_fx_empty(k + 2, 1.1)
+    for j in 0 .. 5 do pk_snd_tone(k + 2, (j as f64) * 0.11, 0.09, 500.0 + (j as f64) * 150.0, 900.0 + (j as f64) * 200.0, 0.45, 0, 0.0, 0.0) end
+    pk_snd_tone(k + 2, 0.6, 0.45, 1800.0, 1800.0, 0.3, 0, 7.0, 0.0)
+    pk_fx_empty(k + 3, 1.0)
+    pk_snd_tone(k + 3, 0.0, 0.95, 600.0, 250.0, 0.55, 0, 5.0, 0.0)
+    k <- k + 4
+    pk_fx_empty(k, w + 0.6)
+    pk_snd_tone(k, w, 0.12, 90.0, 50.0, 0.9, 0, 0.0, 0.0)
+    pk_snd_noise(k, w, 0.1, 0.08, 0.03, 0.5, 0.0)
+    pk_snd_tone(k, w + 0.15, 0.12, 90.0, 50.0, 0.9, 0, 0.0, 0.0)
+    pk_snd_noise(k, w + 0.15, 0.1, 0.08, 0.03, 0.5, 0.0)
+    pk_snd_tone(k, w + 0.3, 0.25, 110.0, 105.0, 0.35, 2, 0.0, 0.0)
+    pk_fx_empty(k + 1, w + 0.6)
+    pk_snd_noise(k + 1, w, 0.6, 0.04, 0.02, 0.9, 9.0)
+    pk_snd_tone(k + 1, w, 0.6, 80.0, 65.0, 0.4, 2, 0.0, 0.0)
+    pk_fx_empty(k + 2, 0.9)
+    pk_snd_tone(k + 2, 0.0, 0.14, 90.0, 50.0, 0.9, 0, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.05, 0.8, 110.0, 110.0, 0.3, 2, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.05, 0.8, 165.0, 165.0, 0.25, 2, 0.0, 0.0)
+    pk_fx_empty(k + 3, 1.0)
+    for j in 0 .. 6 do pk_snd_noise(k + 3, (j as f64) * 0.15 + pk_randf_fx() * 0.05, 0.12, 0.1, 0.03, 0.8 - (j as f64) * 0.1, 0.0) end
+    pk_snd_tone(k + 3, 0.0, 0.9, 100.0, 50.0, 0.35, 2, 0.0, 0.0)
+    k <- k + 4
+    pk_fx_empty(k, w + 0.45)
+    pk_snd_noise(k, w, 0.4, 0.05, 0.5, 0.6, 0.0)
+    pk_snd_tone(k, w, 0.4, 400.0, 1200.0, 0.2, 1, 0.0, 0.0)
+    pk_fx_empty(k + 1, w + 0.5)
+    pk_snd_tone(k + 1, w, 0.45, 300.0, 150.0, 0.35, 1, 0.0, 18.0)
+    pk_fx_empty(k + 2, 1.0)
+    pk_snd_noise(k + 2, 0.0, 0.6, 0.1, 0.6, 0.6, 0.0)
+    pk_snd_tone(k + 2, 0.0, 0.6, 300.0, 1500.0, 0.25, 1, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.6, 0.35, 1500.0, 1500.0, 0.25, 1, 6.0, 0.0)
+    pk_fx_empty(k + 3, 1.0)
+    pk_snd_tone(k + 3, 0.0, 0.9, 250.0, 80.0, 0.4, 1, 0.0, 9.0)
+    k <- k + 4
+    pk_fx_empty(k, w + 0.25)
+    pk_snd_tone(k, w, 0.07, 1200.0, 1800.0, 0.45, 0, 0.0, 0.0)
+    pk_snd_tone(k, w + 0.1, 0.07, 1500.0, 2200.0, 0.45, 0, 0.0, 0.0)
+    pk_fx_empty(k + 1, w + 0.4)
+    pk_snd_tone(k + 1, w, 0.15, 900.0, 400.0, 0.45, 0, 25.0, 0.0)
+    pk_snd_tone(k + 1, w + 0.18, 0.15, 700.0, 300.0, 0.45, 0, 25.0, 0.0)
+    pk_fx_empty(k + 2, 0.7)
+    for j in 0 .. 10 do
+        var f = 1600.0
+        if j % 2 == 1 then f <- 2000.0 end
+        pk_snd_tone(k + 2, (j as f64) * 0.05, 0.045, f, f, 0.35, 0, 0.0, 0.0)
+    end
+    pk_snd_tone(k + 2, 0.5, 0.12, 1500.0, 2400.0, 0.4, 0, 0.0, 0.0)
+    pk_fx_empty(k + 3, 0.6)
+    pk_snd_tone(k + 3, 0.0, 0.2, 700.0, 700.0, 0.3, 1, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.0, 0.2, 707.0, 707.0, 0.2, 1, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.22, 0.35, 520.0, 500.0, 0.3, 1, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.22, 0.35, 525.0, 505.0, 0.2, 1, 0.0, 0.0)
+    k <- k + 4
+    pk_fx_empty(k, w + 0.7)
+    pk_snd_tone(k, w, 0.7, 110.0, 110.0, 0.4, 0, 0.0, 0.0)
+    pk_snd_tone(k, w, 0.7, 165.0, 160.0, 0.3, 0, 3.0, 0.0)
+    pk_snd_noise(k, w, 0.7, 0.02, 0.02, 0.6, 0.0)
+    pk_fx_empty(k + 1, w + 0.5)
+    pk_snd_noise(k + 1, w, 0.5, 0.4, 0.05, 0.5, 0.0)
+    pk_snd_tone(k + 1, w, 0.5, 220.0, 180.0, 0.3, 0, 0.0, 0.0)
+    pk_fx_empty(k + 2, 1.1)
+    pk_snd_tone(k + 2, 0.0, 1.05, 55.0, 55.0, 0.5, 2, 0.0, 4.0)
+    pk_snd_tone(k + 2, 0.0, 1.05, 82.5, 82.5, 0.35, 0, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.2, 0.8, 1760.0, 1700.0, 0.08, 0, 5.0, 0.0)
+    pk_fx_empty(k + 3, 1.0)
+    pk_snd_tone(k + 3, 0.0, 0.25, 330.0, 330.0, 0.35, 0, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.3, 0.25, 262.0, 262.0, 0.25, 0, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.6, 0.35, 196.0, 196.0, 0.18, 0, 0.0, 0.0)
+    k <- k + 4
+    pk_fx_empty(k, w + 0.45)
+    pk_snd_tone(k, w, 0.12, 523.3, 523.3, 0.35, 2, 0.0, 0.0)
+    pk_snd_tone(k, w + 0.13, 0.3, 784.0, 784.0, 0.35, 2, 5.0, 0.0)
+    pk_fx_empty(k + 1, w + 0.4)
+    pk_snd_tone(k + 1, w, 0.35, 392.0, 349.2, 0.25, 2, 0.0, 0.0)
+    pk_fx_empty(k + 2, 1.1)
+    pk_snd_tone(k + 2, 0.0, 0.15, 523.3, 523.3, 0.33, 2, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.16, 0.15, 659.3, 659.3, 0.33, 2, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.32, 0.15, 784.0, 784.0, 0.33, 2, 0.0, 0.0)
+    pk_snd_tone(k + 2, 0.48, 0.55, 1046.5, 1046.5, 0.33, 2, 5.0, 0.0)
+    pk_snd_tone(k + 2, 0.48, 0.55, 2093.0, 2093.0, 0.08, 0, 0.0, 0.0)
+    pk_fx_empty(k + 3, 1.3)
+    pk_snd_tone(k + 3, 0.0, 0.3, 392.0, 392.0, 0.3, 2, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.32, 0.3, 349.2, 349.2, 0.28, 2, 0.0, 0.0)
+    pk_snd_tone(k + 3, 0.64, 0.6, 261.6, 261.6, 0.26, 2, 4.0, 0.0)
+end
+
+-- A number in [0, 1) from the effects' own noise, so that the table's chance stays untouched.
+proc pk_randf_fx() -> f64 in any
+    return (pk_noise_next() + 1.0) * 0.5
+end
+
+-- Plays opponent k's sound for an event: its goal, a goal against it, its win or its loss.
+proc pk_voice_play(k: u64, ev: u64) in any
+    if k >= PK_FOES then return end
+    pk_fx_play(PK_FX_FOE + k * 4 + ev, PK_RATE, 210, 128)
 end
 
 -- Sample i of effect k as a value from -1 to 1.

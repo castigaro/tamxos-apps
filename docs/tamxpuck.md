@@ -103,10 +103,10 @@ the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
 MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
 `D` turn them down and up, Enter up, and a click or a tap left of the
 middle down and right of it up; the effects sound at their new volume
-as they change. JUKEBOX chooses the menus' music among five pieces,
+as they change. JUKEBOX chooses the music among five pieces,
 IX & OX, SYNTHWAVE, CHIPTUNE, AMBIENT and FUNK: right, Enter or a click right
-of the middle goes to the next, left to the one before; a match itself
-has no music, only the sounds of the table. Beaten opponents are marked; the progress, with the
+of the middle goes to the next, left to the one before; the piece
+chosen plays on in every match. Beaten opponents are marked; the progress, with the
 mode and the volumes, is kept in `tamxpuck.save` in the working
 directory, your home when the icon starts the game. The pause has
 RESUME, MUSIC, EFFECTS and GIVE UP, which leaves the match without a
@@ -209,10 +209,16 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 - A goal also sounds its signal, two bright tones as on an arcade
   table, lower for a goal against; the countdown beeps for 3, 2 and 1
   and higher for GO.
-- A match has no music. In the menus one of five pieces plays: Ix &
-  Ox's playful one, and four named after their styles, SYNTHWAVE,
-  CHIPTUNE, AMBIENT and FUNK; the title's JUKEBOX chooses it, and the
-  choice holds until the game ends.
+- Every opponent has its own four sounds besides its looks: for its
+  goal, for a goal against it, for its win and for its loss. Glimm
+  bubbles like glass, Brakk thuds and grumbles like rock, Vessa roars
+  and stalls like an engine, Ix & Ox chirp as two, Ombra murmurs darkly
+  and Solenne sounds a horn. The sounds for goals start 0.4 s after the
+  goal's signal, so that they do not cover it (`pk_fx_voices`).
+- One of five pieces plays in the menus and in every match: Ix & Ox's
+  playful one, and four named after their styles, SYNTHWAVE, CHIPTUNE,
+  AMBIENT and FUNK; the title's JUKEBOX chooses it, and the choice holds
+  until the game ends.
 - The pieces share one sequencer (`pk_mus_tick`) for
   `lib/audio/opl.tmxl`: eight chords, pads that hold and glide from
   chord to chord or strike short chords on the off-beats, a bass in the
@@ -222,8 +228,8 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
   that still sounds; so a held pad only changes pitch, and each new bass
   and lead note starts on the next of their channels, two for the bass
   and four for the lead.
-- Short effects mark the rest: a chord for a won and for a lost match,
-  a pop and a quick rise for a thing that appears and is taken, two low
+- Short effects mark the rest: a chord when three opponents are set
+  free, a pop and a quick rise for a thing that appears and is taken, two low
   beeps before a special move, a whoosh for a portal and a blip in the
   menus.
 - The music runs by the frames it made, so its tempo holds at any frame
@@ -248,7 +254,8 @@ Test 14 also lets the synthesizer run between the sixteenths and
 checks that no sounding pad starts anew and no bass or lead note
 starts on the channel of the one before; test 20 checks that a tock is
 loud within 3 ms and gone after 70 ms, that a goal rattles several
-times and that its signal rises. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
+times and that its signal rises, and that every opponent's sounds are
+heard, those for goals after the signal, and differ from the others'. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
 waits for the countdown, the full screen, plays on until the arena's first thing appears,
 pauses, gives up and quits, reads the log,
