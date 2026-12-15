@@ -46,7 +46,8 @@ Der Tisch steht zwischen dir und deinem Gegner; du schaust über dein
 eigenes Ende zu seinem, hinter dessen Bande er schwebt. Jede Seite
 hütet ein Tor in ihrer Endbande und darf ihren Schläger nur in der
 eigenen Hälfte bewegen. Ein Puck, der in ein Tor gleitet, zählt; wer
-zuerst 7 Tore hat, gewinnt das Match. Nach einem Tor hat die Seite
+zuerst 7 Tore hat, gewinnt das Match. Ein Match beginnt mit einem
+Countdown 3, 2, 1, je mit einem Piepton, und GO. Nach einem Tor hat die Seite
 Anstoß, die es bekommen hat: Der Puck liegt still in ihrer Hälfte, und
 die Schläger gehen nach Hause.
 
@@ -106,8 +107,8 @@ zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
 rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
 ein Klick oder Tippen links der Mitte leiser, rechts davon lauter; die
 Effekte klingen beim Ändern in ihrer neuen Lautstärke. JUKEBOX wählt
-die Musik der Menüs unter vier Stücken, SYNTHWAVE, CHIPTUNE, AMBIENT
-und FUNK: rechts, Enter oder ein Klick rechts der Mitte geht zum
+die Musik der Menüs unter fünf Stücken, IX & OX, SYNTHWAVE, CHIPTUNE,
+AMBIENT und FUNK: rechts, Enter oder ein Klick rechts der Mitte geht zum
 nächsten, links zum vorigen; ein Match selbst hat keine Musik, nur die
 Geräusche des Tisches. Besiegte Gegner
 sind markiert; der Fortschritt steht mit dem Modus und den Lautstärken
@@ -135,7 +136,7 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 | `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
 | `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
 | `layout.tmxl` | die Plätze der Menüs, der Liste, des Stands und des Pausenknopfs für jedes Fenster |
-| `sound.tmxl` | die Geräusche des Tisches und die Effekte aus Code, die vier FM-Stücke und die Lautstärken |
+| `sound.tmxl` | die Geräusche des Tisches und die Effekte aus Code, die fünf FM-Stücke und die Lautstärken |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Fortschrittsdatei |
 | `puck_test.tmxl` | den Host-Test |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
@@ -213,17 +214,18 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 ### Ton
 
 - Der Tisch klingt wie ein echter Air-Hockey-Tisch, und jede Berührung
-  ist zu hören: Ein Schläger am Puck gibt einen harten, hellen Klack
-  von Plastik, eine Bande oder ein Bumper ein tieferes, trockenes Tock,
-  beide lauter, je härter die Berührung, und von ihrer Seite, und ein
-  Tor das Poltern des Pucks, der in die Rückgabe fällt. Unter einem
-  Match rauscht leise das Gebläse über dem tiefen Brummen seines
-  Motors, in einer Schleife. Die Klacks sind drei gedämpfte Töne über
-  einem kurzen Rauschstoß (`pk_clack`).
-- Ein Match hat keine Musik. In den Menüs spielt eines von vier
-  Stücken, jedes in einem Stil und nach ihm benannt: SYNTHWAVE,
-  CHIPTUNE, AMBIENT und FUNK; JUKEBOX im Titel wählt es, und die Wahl
-  gilt, bis das Spiel endet.
+  ist zu hören: Der Puck gibt an einem Schläger, einer Bande oder einem
+  Bumper ein trockenes Tock, am Schläger heller, lauter, je härter die
+  Berührung, und von ihrer Seite, und poltert, wenn er ins Tor fällt.
+  Die Tocks sind drei gedämpfte Töne über einem kurzen Rauschstoß
+  (`pk_clack`).
+- Ein Tor gibt zudem sein Signal, zwei helle Töne wie an einem
+  Automatentisch, tiefer für ein Gegentor; der Countdown piept bei 3, 2
+  und 1 und höher bei GO.
+- Ein Match hat keine Musik. In den Menüs spielt eines von fünf
+  Stücken: das verspielte von Ix & Ox und vier nach ihren Stilen
+  benannte, SYNTHWAVE, CHIPTUNE, AMBIENT und FUNK; JUKEBOX im Titel
+  wählt es, und die Wahl gilt, bis das Spiel endet.
 - Die Stücke teilen sich einen Sequenzer (`pk_mus_tick`) für
   `lib/audio/opl.tmxl`: acht Akkorde, Flächen, die halten und von
   Akkord zu Akkord gleiten oder kurze Akkorde auf die Offbeats
@@ -242,7 +244,7 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
   Menüs.
 - Die Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält
   also bei jeder Bildrate. Ihre Lautstärke regelt den Synthesizer und
-  seinen Kick, die der Effekte jeden Effekt und das Rauschen.
+  seinen Kick, die der Effekte jeden Effekt.
 - Der Ton geht dorthin, wo die Sitzung gezeigt wird (`sys_place`): an
   die Lautsprecher der Maschine oder in den Browser der Viewer.
 
@@ -256,15 +258,15 @@ ruhenden Puck schlägt, das Freischalten der Gegner und den Text des
 Fortschritts, ein ganzes Match zweimal aus einem Samen, Bildschirm und
 Tisch hin und zurück auf sieben Fenstern, einen Finger am Schläger und
 den Pausenknopf, jede Arena auf einem breiten und einem hohen Fenster
-gezeichnet, die vier Stücke, die Plätze auf Fenstern von Handys und
+gezeichnet, die fünf Stücke, die Plätze auf Fenstern von Handys und
 PCs, die eigenen Tische der Gegner, jedes Ding auf dem Tisch, jede
 Spezialaktion und ein ganzes Match in der Arena zweimal aus einem
 Samen. Test 14 lässt zudem den Synthesizer zwischen den Sechzehnteln laufen
 und prüft, dass keine klingende Fläche neu beginnt und kein Ton von
 Bass oder Melodie auf dem Kanal des vorigen; Test 20 prüft, dass ein
-Klack in 3 ms laut und nach 40 ms verklungen ist und ein Tor mehrmals
-poltert. `scripts/live-test.ps1` installiert das Spiel auf
+Tock in 3 ms laut und nach 70 ms verklungen ist, ein Tor mehrmals
+poltert und sein Signal ansteigt. `scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
-den Anstoß mit der Maus von QEMU, schaltet das Vollbild, spielt weiter,
+den Anstoß mit der Maus von QEMU, wartet den Countdown ab, schaltet das Vollbild, spielt weiter,
 bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch
 einmal über SSH, wo es sein Blindmatch spielt.

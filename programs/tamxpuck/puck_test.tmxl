@@ -548,6 +548,15 @@ proc t_arena_match() -> u64 in any
     return 0
 end
 
+-- How often effect k crosses zero upwards from sample a to b.
+proc t_crossings(k: u64, a: u64, b: u64) -> u64 in any
+    var n: u64 = 0
+    for i in a + 1 .. b do
+        if pk_fx_get(k, i - 1) < 0.0 and pk_fx_get(k, i) >= 0.0 then n <- n + 1 end
+    end
+    return n
+end
+
 -- The loudest sample of effect k from sample a to b, as a share of the full level.
 proc t_peak(k: u64, a: u64, b: u64) -> f64 in any
     var m = 0.0
@@ -558,7 +567,7 @@ proc t_peak(k: u64, a: u64, b: u64) -> f64 in any
     return m
 end
 
--- 20: every effect fits the buffer; a paddle's clack is loud within its first 3 ms and gone after 40 ms, a rail's tock nearly so, the drop into a goal knocks four times or more, each with silence before it, and the blower hisses evenly.
+-- 20: every effect fits the buffer; the puck's tock at a paddle and at a rail is loud within its first 3 ms and gone after 70 ms, the drop into a goal knocks three times or more after silence, and a goal's signal is two tones, the second higher.
 proc t_sounds() -> u64 in any
     pk_fx_end <- 0
     pk_fx_make()
@@ -567,7 +576,7 @@ proc t_sounds() -> u64 in any
         if pk_fx_len[k] == 0 then return 20 end
     end
     ms = PK_RATE / 1000
-    if t_peak(PK_FX_HIT, 0, 3 * ms) < 0.3 or t_peak(PK_FX_HIT, 40 * ms, pk_fx_len[PK_FX_HIT] / 2) > 0.05 then return 20 end
+    if t_peak(PK_FX_HIT, 0, 3 * ms) < 0.3 or t_peak(PK_FX_HIT, 70 * ms, pk_fx_len[PK_FX_HIT] / 2) > 0.05 then return 20 end
     if t_peak(PK_FX_RAIL, 0, 3 * ms) < 0.3 or t_peak(PK_FX_RAIL, 70 * ms, pk_fx_len[PK_FX_RAIL] / 2) > 0.05 then return 20 end
     var knocks: u64 = 0
     var quiet: u64 = 0
@@ -583,9 +592,7 @@ proc t_sounds() -> u64 in any
         i <- i + ms
     end
     if knocks < 3 then return 20 end
-    air = pk_fx_len[PK_FX_AIR] / 2
-    a = t_peak(PK_FX_AIR, 0, air / 2)
-    b = t_peak(PK_FX_AIR, air / 2, air)
-    if a < 0.05 or b < 0.05 or a > 2.0 * b or b > 2.0 * a then return 20 end
+    g = pk_fx_len[PK_FX_GOAL] / 2
+    if t_crossings(PK_FX_GOAL, g / 2, g) < t_crossings(PK_FX_GOAL, 0, g / 2) * 5 / 4 or t_peak(PK_FX_GOAL, 0, g) < 0.2 then return 20 end
     return 0
 end

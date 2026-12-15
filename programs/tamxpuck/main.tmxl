@@ -27,6 +27,10 @@ const PK_ST_GOAL: u64 = 4
 const PK_ST_PAUSE: u64 = 5
 const PK_ST_OVER: u64 = 6
 const PK_ST_CHAMPION: u64 = 7
+const PK_ST_COUNT: u64 = 8
+-- Seconds of the countdown before a match, and of its GO after it.
+const PK_COUNT_SECS: f64 = 3.0
+const PK_GO_SECS: f64 = 0.7
 
 -- The banner over a match: a special move or a thing taken, and its seconds.
 const PK_BANNER_SECS: f64 = 2.0
@@ -81,6 +85,9 @@ static pk_save_buf : [u8; 128]
 -- The music's volume before M silenced it, and the piece the jukebox plays.
 static pk_music_back : u64
 static pk_jukebox : u64
+-- The countdown's number shown last, and the time GO still shows.
+static pk_count_shown : u64
+static pk_go_t : f64
 static pk_banner : u64
 static pk_banner_t : f64
 static pk_args : [u8; 64]
@@ -151,7 +158,6 @@ proc pk_to_title() in any
     pk_set_state(PK_ST_TITLE)
     pk_sel <- 0
     pk_take_mouse(false)
-    pk_air_set(false)
     pk_music_start(pk_jukebox)
     pk_title_match()
 end
@@ -168,7 +174,6 @@ end
 proc pk_to_select() in any
     pk_set_state(PK_ST_SELECT)
     pk_take_mouse(false)
-    pk_air_set(false)
     pk_music_start(pk_jukebox)
     pk_sel <- 0
     for k in 0 .. PK_FOES do
@@ -189,7 +194,6 @@ proc pk_choose_foe(k: u64) in any
     pk_foe <- k
     pk_set_state(PK_ST_INTRO)
     pk_music_stop()
-    pk_air_set(true)
     pk_table_reset(sys_uptime_ms() xor sys_time(TIME_UTC))
     pk_ai_reset()
     pk_arena_start(k, pk_arena_pref)
@@ -201,8 +205,19 @@ proc pk_choose_foe(k: u64) in any
     sys_print("\n")
 end
 
+-- The countdown before a match: 3, 2 and 1, a beep for each.
+proc pk_start_count() in any
+    pk_set_state(PK_ST_COUNT)
+    pk_set_pose(PK_POSE_IDLE)
+    pk_count_shown <- 0
+    sys_print("tamxpuck: countdown\n")
+end
+
 proc pk_start_play() in any
     pk_set_state(PK_ST_PLAY)
+    pk_go_t <- PK_GO_SECS
+    pk_fx_play(PK_FX_BEEP, PK_RATE * 3 / 2, 230, 128)
+    sys_print("tamxpuck: go\n")
     pk_set_pose(PK_POSE_IDLE)
     pk_first_hit <- false
     pk_keys_clear()
@@ -277,12 +292,13 @@ proc pk_menu_role(k: u64) -> u64 in any
     return k + 1
 end
 
--- The name of piece k, after its style.
+-- The name of piece k: Ix & Ox's, then after its style.
 proc pk_piece_name(k: u64) -> str in any
-    if k == 1 then return "CHIPTUNE" end
-    if k == 2 then return "AMBIENT" end
-    if k == 3 then return "FUNK" end
-    return "SYNTHWAVE"
+    if k == 1 then return "SYNTHWAVE" end
+    if k == 2 then return "CHIPTUNE" end
+    if k == 3 then return "AMBIENT" end
+    if k == 4 then return "FUNK" end
+    return "IX & OX"
 end
 
 -- The jukebox plays the previous or the next of the pieces, which then plays in the menus.
@@ -307,7 +323,6 @@ proc pk_volume_step(role: u64, up: bool) in any
     if up and v < PK_VOL_MAX then v <- v + 1 end
     if not up and v > 0 then v <- v - 1 end
     if role == 3 then pk_fx_vol <- v else pk_music_vol <- v end
-    pk_air_volume()
     pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
     if role == 3 then pk_log_num("tamxpuck: effects ", v) else pk_log_num("tamxpuck: music ", v) end
     sys_print("\n")
@@ -412,7 +427,7 @@ proc pk_press(x: u64, y: u64) in any
     elif st == PK_ST_CHAMPION then
         if pk_state_t > 1.0 then pk_to_select() end
     elif st == PK_ST_INTRO then
-        if pk_state_t > 0.6 then pk_start_play() end
+        if pk_state_t > 0.6 then pk_start_count() end
     elif st == PK_ST_PLAY and not pk_mouse_taken and not pk_touch_on then
         pk_take_mouse(true)
     end
@@ -479,7 +494,7 @@ proc pk_on_key(code: u64, down: bool) in any
             pk_to_title()
         end
     elif st == PK_ST_INTRO then
-        if enter and pk_state_t > 0.6 then pk_start_play() end
+        if enter and pk_state_t > 0.6 then pk_start_count() end
     elif st == PK_ST_OVER then
         if enter or code == PK_K_ESC then pk_over_done() end
     elif st == PK_ST_CHAMPION then
@@ -602,9 +617,11 @@ proc pk_after_step() in any
             pk_set_state(PK_ST_GOAL)
             if side == PK_NEAR then
                 pk_set_pose(PK_POSE_ANNOYED)
+                pk_fx_play(PK_FX_GOAL, PK_RATE, 220, 128)
                 sys_print("tamxpuck: goal you")
             else
                 pk_set_pose(PK_POSE_CHEER)
+                pk_fx_play(PK_FX_GOAL, PK_RATE * 3 / 4, 200, 128)
                 sys_print("tamxpuck: goal foe")
             end
             pk_log_score()
@@ -630,6 +647,7 @@ proc pk_tick() in any
         pk_mdy <- 0
         if dx != 0.0 or dz != 0.0 then pk_pad_nudge(PK_NEAR, dx, dz) end
         pk_pads[PK_NEAR].speed <- PK_PLAYER_SPEED
+        if pk_go_t > 0.0 then pk_go_t <- pk_go_t - PK_DT end
         ai = pk_foe_play(pk_foe)
         pk_arena_play(ai)
         pk_arena_step()
@@ -644,7 +662,14 @@ proc pk_tick() in any
             if pk_over then pk_match_over() else pk_set_state(PK_ST_PLAY) end
         end
     elif st == PK_ST_INTRO then
-        if pk_state_t >= PK_INTRO_SECS then pk_start_play() end
+        if pk_state_t >= PK_INTRO_SECS then pk_start_count() end
+    elif st == PK_ST_COUNT then
+        shown = 3 - (pk_state_t as u64)
+        if shown != pk_count_shown and shown >= 1 then
+            pk_count_shown <- shown
+            pk_fx_play(PK_FX_BEEP, PK_RATE, 200, 128)
+        end
+        if pk_state_t >= PK_COUNT_SECS then pk_start_play() end
     elif st == PK_ST_TITLE then
         ai = pk_foe_play(pk_title_foe)
         pk_arena_play(ai)
@@ -867,9 +892,19 @@ proc pk_draw() in any
         else
             pk_str_mid(h * 60 / 100 + 8 * ns + 20 * u, "FIRST TO 7 WINS  CLASSIC", u, 0xFFE27A)
         end
+    elif st == PK_ST_COUNT then
+        pk_draw_score()
+        shown = 3 - (pk_state_t as u64)
+        if shown >= 1 and shown <= 3 then
+            var digit: [u8; 1]
+            digit[0] <- '0' + shown as u8
+            cs = pk_fit_scale(1, 12, 30)
+            pk_text(pk_mid_x(1, cs), h * 42 / 100, &digit[0], 1, cs, 0xFFE27A)
+        end
     elif st == PK_ST_PLAY or st == PK_ST_GOAL then
         pk_draw_score()
         pk_touch_draw(pk_w, h)
+        if pk_go_t > 0.0 and st == PK_ST_PLAY then pk_str_mid(h * 42 / 100, "GO!", pk_fit_scale(3, 10, 50), 0x5AFF9A) end
         if pk_banner_t > 0.0 and st == PK_ST_PLAY then
             by = pk_score_y(u) + 8 * pk_score_scale(pk_w, u) + 14 * u
             if pk_banner == PK_BANNER_MOVE then
