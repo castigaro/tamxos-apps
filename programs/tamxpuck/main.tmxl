@@ -254,17 +254,23 @@ proc pk_over_done() in any
     pk_to_select()
 end
 
--- The entries of the menu shown: PLAY, MODE, MUSIC and QUIT on the title, RESUME, MUSIC and GIVE UP in the pause.
+-- The entries of the menu shown: PLAY, MODE, MUSIC, SOUND and QUIT on the title, RESUME, MUSIC, SOUND and GIVE UP in the pause.
 proc pk_menu_items() -> u64 in any
-    if pk_state == PK_ST_TITLE then return 4 end
-    return 3
+    if pk_state == PK_ST_TITLE then return 5 end
+    return 4
 end
 
--- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music, 3 quit or give up.
+-- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music, 3 the sound's style, 4 quit or give up.
 proc pk_menu_role(k: u64) -> u64 in any
     if pk_state == PK_ST_TITLE then return k end
     if k == 0 then return 0 end
     return k + 1
+end
+
+proc pk_style_name(k: u64) -> str in any
+    if k == 1 then return "MARIMBA" end
+    if k == 2 then return "CALM" end
+    return "SOFT"
 end
 
 -- Switches between the arena and the classic game and keeps the choice.
@@ -286,6 +292,11 @@ proc pk_choose(k: u64) in any
     elif r == 2 then
         pk_music_set(not pk_music)
     elif r == 3 then
+        pk_style_set((pk_style + 1) % PK_STYLES)
+        sys_print("tamxpuck: sound ")
+        sys_print(pk_style_name(pk_style))
+        sys_print("\n")
+    elif r == 4 then
         if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
     end
 end
@@ -303,6 +314,11 @@ proc pk_menu_label(k: u64) -> str in any
     if r == 2 then
         if pk_music then return "MUSIC: ON" end
         return "MUSIC: OFF"
+    end
+    if r == 3 then
+        if pk_style == 1 then return "SOUND: MARIMBA" end
+        if pk_style == 2 then return "SOUND: CALM" end
+        return "SOUND: SOFT"
     end
     if pk_state == PK_ST_TITLE then return "QUIT" end
     return "GIVE UP"
@@ -732,7 +748,9 @@ proc pk_draw() in any
     if st == PK_ST_SELECT then k <- pk_sel end
     pk_draw_scene(k, st != PK_ST_SELECT)
     if st == PK_ST_TITLE then
-        ts = pk_fit_scale(9, 7, 90)
+        var ts = pk_fit_scale(9, 7, 90)
+        if ts > h / 40 then ts <- h / 40 end
+        if ts < 2 then ts <- 2 end
         pk_str_mid(h / 12, "TAMX PUCK", ts, 0x70D8FF)
         pk_str_mid(h / 12 + 9 * ts, "AIR HOCKEY IN A FLOATING ARENA", u, 0xFF8AE6)
         pk_draw_menu()
