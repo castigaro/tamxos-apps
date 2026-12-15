@@ -8,8 +8,7 @@ After TamX Invaders a second game was wanted, after the manner of an
 old air hockey game played with the mouse over a table against one
 opponent after another. It is not to be a copy: its name, its world,
 its figures, its music and its look are its own. It is to be playable
-on a phone from the start, and two people are to play each other over
-the network later, which TamXOs does not yet offer programs.
+on a phone from the start.
 
 ## Decision
 
@@ -31,13 +30,11 @@ the network later, which TamXOs does not yet offer programs.
   weaker ones beatable.
 - **Fingers from the start**: a finger drags the paddle to the point of
   the table under it; a tall window gets a steeper camera.
-- **Three steps**: the game against the computer (1.0.0), the
-  opponents' special moves and events on the table (1.1.0), and a duel
-  of two TamXOs over the network (1.2.0) once a round of TamXOs gives
-  programs network services.
+- **Two steps**: the game against the computer (1.0.0), and the
+  opponents' special moves and events on the table (1.1.0).
+- **No duel over the network for now**: TamXOs gives programs no network
+  services yet, and a duel of two people is not needed at present.
 
 ## Consequences
 
 - The game needs TamXOs 1.4.0.
-- Its version 1.2.0 will need the TamXOs that gives programs the
-  network; until then the duel waits.
