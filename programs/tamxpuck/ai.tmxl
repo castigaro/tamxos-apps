@@ -1,0 +1,181 @@
+-- TamX Puck's opponents at play: each looks at the puck only every so often, guesses where it will cross its line with the rails folded in, defends there, and strikes a puck in its half from behind towards a straight or a banked aim; it uses no services, so puck_test.tmxl runs it on the host.
+
+use "table.tmxl"
+
+-- How an opponent aims: straight at the goal, off a rail, a mix of both, or a feint to the side first.
+const PK_AIM_STRAIGHT: u64 = 0
+const PK_AIM_BANK: u64 = 1
+const PK_AIM_MIXED: u64 = 2
+const PK_AIM_FEINT: u64 = 3
+
+const PK_AI_DEFEND: u64 = 0
+const PK_AI_APPROACH: u64 = 1
+const PK_AI_STRIKE: u64 = 2
+
+-- An opponent's play: its top speed moving and striking, the seconds between two looks at the puck, its error of guessing, how far forward it meets the puck (0 to 1), how it aims and how often a look goes badly wrong.
+record PkAi
+    speed  : f64
+    power  : f64
+    react  : f64
+    err    : f64
+    attack : f64
+    aim    : u64
+    miss   : f64
+end
+
+-- Each side's player at play: its mode, the time to its next look, its target and the aim of its strike.
+static pk_ai_mode : [u64; 2]
+static pk_ai_wait : [f64; 2]
+static pk_ai_tx : [f64; 2]
+static pk_ai_tz : [f64; 2]
+static pk_ai_aim_x : [f64; 2]
+static pk_ai_dx : [f64; 2]
+static pk_ai_dz : [f64; 2]
+static pk_ai_strike_t : [f64; 2]
+static pk_ai_feint_t : [f64; 2]
+
+proc pk_ai_reset() in any
+    for s in 0 .. 2 do
+        pk_ai_mode[s] <- PK_AI_DEFEND
+        pk_ai_wait[s] <- 0.0
+        pk_ai_tx[s] <- 0.0
+        pk_ai_tz[s] <- pk_home_z(s)
+        pk_ai_strike_t[s] <- 0.0
+        pk_ai_feint_t[s] <- 0.0
+    end
+end
+
+-- Where the puck's centre is after it travels along x by d, folded back between the rails as they would bounce it.
+proc pk_fold(x: f64) -> f64 in any
+    l = PK_HALF_W - PK_PUCK_R
+    period = 4.0 * l
+    u = x + l
+    var m = u - pk_floorf(u / period) * period
+    if m > 2.0 * l then m <- period - m end
+    return m - l
+end
+
+-- Picks where a strike aims on the other goal line: straight within the goal, or at the goal's mirror beyond a rail so that it banks in.
+proc pk_ai_pick_aim(side: u64, ai: @PkAi) in any
+    var style = ai.aim
+    if style == PK_AIM_MIXED or style == PK_AIM_FEINT then
+        if pk_randf() < 0.5 then style <- PK_AIM_STRAIGHT else style <- PK_AIM_BANK end
+    end
+    goal_x = pk_rands() * PK_GOAL_HALF * 0.6
+    if style == PK_AIM_BANK then
+        l = PK_HALF_W - PK_PUCK_R
+        if pk_puck.x < 0.0 then
+            pk_ai_aim_x[side] <- -2.0 * l - goal_x
+        else
+            pk_ai_aim_x[side] <- 2.0 * l - goal_x
+        end
+    else
+        pk_ai_aim_x[side] <- goal_x
+    end
+    pk_ai_feint_t[side] <- 0.0
+    if ai.aim == PK_AIM_FEINT then pk_ai_feint_t[side] <- 0.25 end
+end
+
+-- One look at the puck: whether to defend, get behind it or strike, and where to go.
+proc pk_ai_look(side: u64, ai: @PkAi) in any
+    pc = &pk_puck
+    p = &pk_pads[side]
+    ahead = pk_ahead(side)
+    mine = pc.z * ahead < 0.0
+    toward = pc.vz * ahead < -30.0
+    var err = ai.err
+    if pk_randf() < ai.miss then err <- err * 4.0 end
+    if mine and not toward then
+        if pk_ai_mode[side] == PK_AI_DEFEND then
+            pk_ai_mode[side] <- PK_AI_APPROACH
+            pk_ai_pick_aim(side, ai)
+        end
+        if pk_ai_mode[side] == PK_AI_APPROACH then
+            ax = pk_ai_aim_x[side] + pk_rands() * err * 0.3
+            az = ahead * PK_HALF_L
+            var dx = ax - pc.x
+            var dz = az - pc.z
+            d = float.sqrt(dx * dx + dz * dz) + 0.000001
+            dx <- dx / d
+            dz <- dz / d
+            pk_ai_dx[side] <- dx
+            pk_ai_dz[side] <- dz
+            back = PK_PUCK_R + p.r + 3.0
+            if (p.z - pc.z) * ahead > -2.0 then
+                var sx = 1.0
+                if p.x > pc.x then sx <- -1.0 end
+                if pc.x + sx * (back + 4.0) > PK_HALF_W - p.r or pc.x + sx * (back + 4.0) < -PK_HALF_W + p.r then sx <- -sx end
+                pk_ai_tx[side] <- pc.x + sx * (back + 4.0)
+                pk_ai_tz[side] <- pc.z - ahead * (back + 2.0)
+            else
+                pk_ai_tx[side] <- pc.x - dx * back
+                pk_ai_tz[side] <- pc.z - dz * back
+            end
+        end
+        return
+    end
+    pk_ai_mode[side] <- PK_AI_DEFEND
+    line = -ahead * (PK_HALF_L - 18.0 - ai.attack * 40.0)
+    if mine and toward then
+        t = (line - pc.z) / pc.vz
+        if t > 0.0 then
+            pk_ai_tx[side] <- pk_fold(pc.x + pc.vx * t) + pk_rands() * err
+        else
+            pk_ai_tx[side] <- pc.x + pk_rands() * err
+        end
+        pk_ai_tz[side] <- line
+        return
+    end
+    if pc.vz * ahead < -30.0 then
+        t = (line - pc.z) / pc.vz
+        pk_ai_tx[side] <- pk_fold(pc.x + pc.vx * t) * 0.7 + pk_rands() * err
+    else
+        pk_ai_tx[side] <- pc.x * 0.35 + pk_rands() * err * 0.5
+    end
+    pk_ai_tz[side] <- -ahead * (PK_HALF_L - 20.0 - ai.attack * 15.0)
+end
+
+-- One tick of a side's player: a look when its wait is over, the strike once it stands behind the puck, and its paddle's target and speed.
+proc pk_ai_step(side: u64, ai: @PkAi) in any
+    p = &pk_pads[side]
+    pk_ai_wait[side] <- pk_ai_wait[side] - PK_DT
+    if pk_ai_wait[side] <= 0.0 then
+        pk_ai_wait[side] <- ai.react
+        pk_ai_look(side, ai)
+    end
+    pc = &pk_puck
+    ahead = pk_ahead(side)
+    mode = pk_ai_mode[side]
+    if mode == PK_AI_APPROACH then
+        dx = p.x - pk_ai_tx[side]
+        dz = p.z - pk_ai_tz[side]
+        if dx * dx + dz * dz < 9.0 and (p.z - pc.z) * ahead < 0.0 then
+            if pk_ai_feint_t[side] > 0.0 then
+                pk_ai_feint_t[side] <- pk_ai_feint_t[side] - PK_DT
+                p.tx <- pk_ai_tx[side] + pk_sin(pk_time * 20.0) * 3.0
+                p.tz <- pk_ai_tz[side]
+                p.speed <- ai.speed
+                pk_pad_limit(side, p)
+                return
+            end
+            pk_ai_mode[side] <- PK_AI_STRIKE
+            pk_ai_strike_t[side] <- 0.0
+        end
+    end
+    if pk_ai_mode[side] == PK_AI_STRIKE then
+        pk_ai_strike_t[side] <- pk_ai_strike_t[side] + PK_DT
+        p.tx <- pc.x + pk_ai_dx[side] * 30.0
+        p.tz <- pc.z + pk_ai_dz[side] * 30.0
+        p.speed <- ai.power
+        pk_pad_limit(side, p)
+        if pk_ai_strike_t[side] > 0.35 or pc.z * ahead > 0.0 or pk_last_hit == side and pc.vz * ahead > 20.0 then
+            pk_ai_mode[side] <- PK_AI_DEFEND
+            pk_ai_wait[side] <- ai.react * 0.5
+        end
+        return
+    end
+    p.tx <- pk_ai_tx[side]
+    p.tz <- pk_ai_tz[side]
+    p.speed <- ai.speed
+    pk_pad_limit(side, p)
+end

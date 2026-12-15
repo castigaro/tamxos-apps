@@ -1,0 +1,92 @@
+-- TamX Puck's places on the screen: the menus, the list of opponents, the score and the pause button for fingers; pure functions of the window's size, so puck_test.tmxl can try them on a phone's window and a PC's.
+
+const PK_HELP_KEYS: str = "MOUSE MOVES THE PADDLE  ESC PAUSE  F11 FULL SCREEN"
+const PK_HELP_TOUCH: str = "TAP TO CHOOSE  DRAG THE PADDLE WITH A FINGER"
+
+-- The height of a menu row and its first row's top: under the title, about two fifths down.
+proc pk_menu_row(u: u64) -> u64 in any
+    return 12 * (u + 1)
+end
+
+proc pk_menu_top(h: u64, u: u64, items: u64) -> u64 in any
+    var top = h * 45 / 100
+    bottom = top + items * pk_menu_row(u)
+    limit = h - 30 * u
+    if bottom > limit and top > (bottom - limit) then top <- top - (bottom - limit) end
+    return top
+end
+
+-- The menu row at y, items or more for none.
+proc pk_menu_at(y: u64, h: u64, u: u64, items: u64) -> u64 in any
+    top = pk_menu_top(h, u, items)
+    if y < top then return items end
+    return (y - top) / pk_menu_row(u)
+end
+
+-- Whether the list of opponents takes its small rows: the usual ones with their heading and the help would not fit the window's height.
+proc pk_list_small(h: u64, u: u64) -> bool in any
+    return 6 * (32 * u + 4) + 24 * u + 16 * u > h
+end
+
+-- A row of the list of opponents: a name of twice the text size and its line below, or both in the text size on a low window.
+proc pk_list_row(h: u64, u: u64) -> u64 in any
+    if pk_list_small(h, u) then return 22 * u end
+    return 32 * u + 4
+end
+
+-- The size of a name in the list.
+proc pk_list_name_scale(h: u64, u: u64) -> u64 in any
+    if pk_list_small(h, u) then return u end
+    return 2 * u
+end
+
+-- The list's top: its heading and six rows in the middle of the window, below the heading's own row and above the help.
+proc pk_list_top(h: u64, u: u64) -> u64 in any
+    rows = 6 * pk_list_row(h, u)
+    head = 24 * u
+    help = 16 * u
+    if h > rows + head + help then return head + (h - rows - head - help) / 2 end
+    return head
+end
+
+-- The row of the list at y, 6 or more for none.
+proc pk_list_at(y: u64, h: u64, u: u64) -> u64 in any
+    top = pk_list_top(h, u)
+    if y < top then return 6 end
+    return (y - top) / pk_list_row(h, u)
+end
+
+-- The radius of the pause button for fingers: a fourteenth of the shorter side, at least 22 pixels.
+proc pk_pause_r(w: u64, h: u64) -> f64 in any
+    var s = w
+    if h < s then s <- h end
+    var r = (s as f64) / 14.0
+    if r < 22.0 then r <- 22.0 end
+    return r
+end
+
+proc pk_pause_x(w: u64, h: u64) -> f64 in any
+    return (w as f64) - pk_pause_r(w, h) * 1.3
+end
+
+proc pk_pause_y(w: u64, h: u64) -> f64 in any
+    return pk_pause_r(w, h) * 1.3
+end
+
+-- Whether (x, y) lies on the pause button, with a little room around it for a thumb.
+proc pk_on_pause(x: i64, y: i64, w: u64, h: u64) -> bool in any
+    dx = (x as f64) - pk_pause_x(w, h)
+    dy = (y as f64) - pk_pause_y(w, h)
+    r = pk_pause_r(w, h) * 1.3
+    return dx * dx + dy * dy <= r * r
+end
+
+-- The score's top line and the text size of its digits.
+proc pk_score_y(u: u64) -> u64 in any
+    return 8 * u
+end
+
+proc pk_score_scale(w: u64, u: u64) -> u64 in any
+    if w < 420 then return 2 end
+    return 3 * u
+end

@@ -1,0 +1,450 @@
+-- TamX Puck's sound: effects made in code at the start and played through the mixer of lib/audio, the hits placed left or right and louder the harder they are, and seven pieces for the FM synthesizer, one for the menus and one for each opponent, each four chords with bass, pads, an arpeggio from the fifth bar and a lead from the ninth.
+
+use "/lib/audio/mix.tmxl"
+use "/lib/audio/opl.tmxl"
+use "table.tmxl"
+
+const PK_RATE: u64 = 22050
+const PK_MUSIC_GAIN: i32 = 280
+const PK_TRACKS: u64 = 7
+-- A piece's cycle: 16 bars of 16 sixteenths.
+const PK_CYCLE: u64 = 256
+
+const PK_FX_HIT: u64 = 0
+const PK_FX_RAIL: u64 = 1
+const PK_FX_GOAL: u64 = 2
+const PK_FX_LOST: u64 = 3
+const PK_FX_WIN: u64 = 4
+const PK_FX_LOSE: u64 = 5
+const PK_FX_BLIP: u64 = 6
+const PK_FX_SPARK: u64 = 7
+const PK_FX_KICK: u64 = 8
+const PK_FX_SNARE: u64 = 9
+const PK_FX_HAT: u64 = 10
+const PK_FXS: u64 = 11
+const PK_FX_BYTES: u64 = 262144
+
+static pk_mix : AudioMix
+static pk_opl : Opl
+static pk_sound_on : bool
+static pk_music : bool
+static pk_track : u64
+-- Where the session was shown when the sound last looked, and when.
+static pk_place : u64
+static pk_place_at : u64
+-- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead of AM_LEAD_MS.
+static pk_pump_last : u64
+static pk_pump_gap : u64
+static pk_fx : [u8; 262144]
+static pk_fx_at : [u64; 11]
+static pk_fx_len : [u64; 11]
+static pk_fx_end : u64
+static pk_noise : u64
+static pk_mus_step : u64
+-- The mixer's frames until the piece's next sixteenth: the music runs by the sound it made, not by the clock.
+static pk_mus_left : u64
+static pk_bass_note : u64
+static pk_pad_notes : [u64; 3]
+static pk_arp_note : [u64; 2]
+static pk_lead_note : u64
+static pk_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
+-- Each piece: the mixer's frames of a sixteenth at 48 kHz, its drums (0 hats, 1 four to the floor, 2 backbeat, 3 half time), its arpeggio's order and its instruments (0 soft, 1 bright, 2 dark).
+static pk_trk_step : [u64; 7] = [6667, 8182, 7200, 5217, 5806, 7500, 5455]
+static pk_trk_drums : [u64; 7] = [2, 0, 1, 2, 2, 3, 1]
+static pk_trk_arp : [u64; 7] = [0, 1, 2, 0, 2, 1, 0]
+static pk_trk_set : [u64; 7] = [0, 0, 2, 1, 1, 2, 1]
+-- The pieces' four chords: the bass's roots, the pads' three notes and the arpeggio's four, seven pieces one after another.
+static pk_trk_bass : [u64; 28] = [41, 43, 40, 45, 38, 35, 43, 45, 40, 36, 38, 35, 45, 43, 41, 40, 48, 45, 41, 43, 36, 44, 41, 43, 38, 34, 36, 33]
+static pk_trk_pad : [u64; 84] = [57, 60, 64, 55, 59, 62, 55, 59, 64, 57, 60, 64, 57, 62, 66, 54, 59, 62, 55, 59, 62, 57, 61, 64, 55, 59, 64, 55, 60, 64, 54, 57, 62, 54, 59, 63, 57, 60, 64, 55, 59, 62, 53, 57, 60, 52, 56, 59, 55, 60, 64, 57, 60, 64, 57, 60, 65, 55, 59, 62, 55, 60, 63, 56, 60, 63, 56, 60, 65, 55, 59, 62, 57, 62, 65, 58, 62, 65, 55, 60, 64, 57, 61, 64]
+static pk_trk_arpn : [u64; 112] = [65, 69, 72, 76, 67, 71, 74, 79, 64, 67, 71, 76, 69, 72, 76, 81, 74, 78, 81, 86, 71, 74, 78, 83, 67, 71, 74, 79, 69, 73, 76, 81, 64, 67, 71, 76, 60, 64, 67, 72, 62, 66, 69, 74, 59, 63, 66, 71, 69, 72, 76, 81, 67, 71, 74, 79, 65, 69, 72, 77, 64, 68, 71, 76, 72, 76, 79, 84, 69, 72, 76, 81, 65, 69, 72, 77, 67, 71, 74, 79, 60, 63, 67, 72, 56, 60, 63, 68, 53, 56, 60, 65, 55, 59, 62, 67, 74, 77, 81, 86, 70, 74, 77, 82, 72, 76, 79, 84, 69, 73, 76, 81]
+-- The pieces' leads: eighths over the four chords, a note, 0 to hold, 1 to let go.
+static pk_trk_lead : [u64; 224] = [76, 0, 74, 72, 69, 0, 72, 0, 74, 0, 0, 71, 67, 0, 71, 74, 76, 0, 79, 0, 76, 74, 71, 0, 72, 0, 0, 0, 69, 0, 1, 0, 78, 0, 0, 81, 78, 0, 74, 0, 74, 0, 0, 0, 71, 0, 74, 78, 79, 0, 0, 78, 74, 0, 71, 0, 73, 0, 76, 0, 81, 0, 1, 0, 64, 0, 64, 67, 0, 64, 71, 0, 72, 0, 71, 0, 67, 0, 64, 0, 66, 0, 66, 69, 0, 66, 74, 0, 75, 0, 0, 71, 0, 0, 1, 0, 76, 77, 76, 74, 72, 0, 71, 72, 74, 0, 71, 0, 67, 0, 71, 74, 72, 0, 69, 0, 65, 69, 72, 77, 80, 0, 76, 0, 74, 0, 1, 0, 79, 76, 79, 84, 0, 79, 76, 0, 81, 0, 76, 0, 72, 76, 81, 0, 77, 81, 84, 0, 81, 0, 77, 0, 79, 0, 74, 0, 71, 74, 1, 0, 72, 0, 0, 0, 75, 0, 74, 0, 72, 0, 0, 0, 68, 0, 0, 1, 65, 0, 68, 0, 72, 0, 77, 0, 74, 0, 0, 71, 0, 0, 1, 0, 74, 0, 77, 0, 81, 0, 0, 79, 77, 0, 74, 0, 70, 0, 74, 77, 79, 0, 0, 76, 72, 0, 76, 79, 81, 0, 0, 0, 85, 0, 1, 0]
+-- Which of the four arpeggio notes each sixteenth of a bar plays: up and down, up, or broken.
+static pk_arp_orders : [u64; 48] = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 3, 0, 2, 1, 3, 2, 0, 3, 1, 0, 2, 1, 3]
+
+proc pk_noise_next() -> f64 in any
+    var x = pk_noise
+    x <- x xor (x << 13)
+    x <- x xor (x >> 7)
+    x <- x xor (x << 17)
+    pk_noise <- x
+    return ((x >> 11) as f64 / 9007199254740992.0) * 2.0 - 1.0
+end
+
+-- Starts an effect of the given seconds; its samples follow through pk_fx_put.
+proc pk_fx_begin(k: u64, secs: f64) -> u64 in any
+    n = (secs * (PK_RATE as f64)) as u64
+    pk_fx_at[k] <- pk_fx_end
+    pk_fx_len[k] <- n * 2
+    return n
+end
+
+proc pk_fx_put(k: u64, i: u64, v: f64) in any
+    at = pk_fx_at[k] + i * 2
+    if at + 2 > PK_FX_BYTES then return end
+    s = (pk_clampf(v, -1.0, 1.0) * 32000.0) as i64
+    var u: u64 = 0
+    if s < 0 then u <- (s + 65536) as u64 else u <- s as u64 end
+    pk_fx[at] <- (u & 0xFF) as u8
+    pk_fx[at + 1] <- ((u >> 8) & 0xFF) as u8
+end
+
+proc pk_fx_done(k: u64) in any
+    pk_fx_end <- pk_fx_at[k] + pk_fx_len[k]
+    if pk_fx_end > PK_FX_BYTES then pk_fx_end <- PK_FX_BYTES end
+end
+
+-- A bell figure of n notes of the given frequencies, each a share of secs, with a soft octave above.
+proc pk_fx_bells(k: u64, secs: f64, f: @f64, n: u64, last_long: bool) in any
+    rate = PK_RATE as f64
+    m = pk_fx_begin(k, secs)
+    var ph = 0.0
+    var ph2 = 0.0
+    for i in 0 .. m do
+        t = (i as f64) / (m as f64)
+        var part = (t * (n as f64)) as u64
+        if part >= n then part <- n - 1 end
+        local = t * (n as f64) - (part as f64)
+        ph <- ph + PK_TAU * f[part] / rate
+        ph2 <- ph2 + PK_TAU * f[part] * 2.01 / rate
+        var e = (1.0 - local) * (1.0 - local) * pk_minf(1.0, local * 60.0)
+        if last_long and part == n - 1 then e <- (1.0 - local) * pk_minf(1.0, local * 60.0) end
+        pk_fx_put(k, i, (pk_sin(ph) * 0.42 + pk_sin(ph2) * 0.14) * e)
+    end
+    pk_fx_done(k)
+end
+
+-- Builds every effect: the knock of a paddle, the click of a rail, the chimes of goals and ends, a blip, a sparkle and the drums.
+proc pk_fx_make() in any
+    pk_noise <- 0x9E3779B97F4A7C15
+    rate = PK_RATE as f64
+    -- A paddle's hit: a hollow knock at 520 Hz with a click of noise.
+    var n = pk_fx_begin(PK_FX_HIT, 0.12)
+    var ph = 0.0
+    var y = 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        ph <- ph + PK_TAU * (520.0 - 160.0 * t) / rate
+        y <- y + 0.5 * (pk_noise_next() - y)
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        var click = 0.0
+        if i < 60 then click <- y * (1.0 - (i as f64) / 60.0) * 0.5 end
+        pk_fx_put(PK_FX_HIT, i, (pk_sin(ph) * 0.8 + pk_sin(ph * 2.7) * 0.2) * e + click)
+    end
+    pk_fx_done(PK_FX_HIT)
+    -- A rail: a short bright tick at 1400 Hz.
+    n <- pk_fx_begin(PK_FX_RAIL, 0.06)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        ph <- ph + PK_TAU * 1400.0 / rate
+        e = (1.0 - t) * (1.0 - t)
+        pk_fx_put(PK_FX_RAIL, i, (pk_sin(ph) * 0.5 + pk_noise_next() * 0.15) * e)
+    end
+    pk_fx_done(PK_FX_RAIL)
+    var notes: [f64; 6]
+    -- A goal of the player's: bells going up over C.
+    notes[0] <- 1047.0
+    notes[1] <- 1319.0
+    notes[2] <- 1568.0
+    notes[3] <- 2093.0
+    pk_fx_bells(PK_FX_GOAL, 0.7, &notes[0], 4, true)
+    -- A goal against: a buzz falling from 400 to 140 Hz.
+    n <- pk_fx_begin(PK_FX_LOST, 0.55)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        ph <- ph + PK_TAU * (400.0 - 260.0 * t) / rate
+        saw = ph / PK_TAU - pk_floorf(ph / PK_TAU)
+        e = (1.0 - t) * pk_minf(1.0, t * 40.0)
+        pk_fx_put(PK_FX_LOST, i, ((saw - 0.5) * 0.5 + pk_sin(ph) * 0.3) * e)
+    end
+    pk_fx_done(PK_FX_LOST)
+    -- A won match: a fanfare of six bells.
+    notes[0] <- 784.0
+    notes[1] <- 1047.0
+    notes[2] <- 1319.0
+    notes[3] <- 1047.0
+    notes[4] <- 1319.0
+    notes[5] <- 1568.0
+    pk_fx_bells(PK_FX_WIN, 1.5, &notes[0], 6, true)
+    -- A lost match: three slow bells going down.
+    notes[0] <- 659.0
+    notes[1] <- 523.0
+    notes[2] <- 392.0
+    pk_fx_bells(PK_FX_LOSE, 1.3, &notes[0], 3, true)
+    -- A menu's blip.
+    n <- pk_fx_begin(PK_FX_BLIP, 0.05)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        ph <- ph + PK_TAU * 1760.0 / rate
+        pk_fx_put(PK_FX_BLIP, i, pk_sin(ph) * (1.0 - t) * 0.35)
+    end
+    pk_fx_done(PK_FX_BLIP)
+    -- A sparkle for opponents set free: quick high bells.
+    notes[0] <- 2093.0
+    notes[1] <- 2637.0
+    notes[2] <- 3136.0
+    notes[3] <- 2637.0
+    notes[4] <- 3136.0
+    notes[5] <- 4186.0
+    pk_fx_bells(PK_FX_SPARK, 0.9, &notes[0], 6, true)
+    -- The kick: a sine falling from 150 to 45 Hz with a click at its start.
+    n <- pk_fx_begin(PK_FX_KICK, 0.22)
+    ph <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        f = 45.0 + 105.0 * (1.0 - t) * (1.0 - t) * (1.0 - t)
+        ph <- ph + PK_TAU * f / rate
+        e = (1.0 - t) * (1.0 - t)
+        var click = 0.0
+        if i < 40 then click <- pk_noise_next() * (1.0 - (i as f64) / 40.0) * 0.3 end
+        pk_fx_put(PK_FX_KICK, i, pk_sin(ph) * e * 0.95 + click)
+    end
+    pk_fx_done(PK_FX_KICK)
+    -- The snare: bright noise over a short tone at 190 Hz.
+    n <- pk_fx_begin(PK_FX_SNARE, 0.16)
+    ph <- 0.0
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        w = pk_noise_next()
+        y <- y + 0.35 * (w - y)
+        ph <- ph + PK_TAU * 190.0 / rate
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t)
+        pk_fx_put(PK_FX_SNARE, i, ((w - y) * 0.8 + pk_sin(ph) * 0.35 * (1.0 - t)) * e)
+    end
+    pk_fx_done(PK_FX_SNARE)
+    -- The hi-hat: a short tick of the highest noise.
+    n <- pk_fx_begin(PK_FX_HAT, 0.035)
+    y <- 0.0
+    for i in 0 .. n do
+        t = (i as f64) / (n as f64)
+        w = pk_noise_next()
+        y <- y + 0.6 * (w - y)
+        e = (1.0 - t) * (1.0 - t)
+        pk_fx_put(PK_FX_HAT, i, (w - y) * e * 0.6)
+    end
+    pk_fx_done(PK_FX_HAT)
+end
+
+-- Opens the sound: the effects, the mixer for the speakers or the viewers, the synthesizer with the menus' piece; false when nothing plays.
+proc pk_sound_init(now: u64) -> bool in any
+    pk_fx_make()
+    am_init(&pk_mix, 12)
+    pk_place <- sys_place()
+    pk_place_at <- now
+    pk_sound_on <- pk_sound_to(pk_place) != 0
+    pk_music <- true
+    opl_reset(&pk_opl)
+    pk_track <- 0
+    pk_patches()
+    pk_mus_step <- 0
+    pk_mus_left <- 24000
+    return pk_sound_on
+end
+
+-- The instruments of the current piece's set: soft pads and bells, bright synths, or dark pads with a heavy bass.
+proc pk_patches() in any
+    set = pk_trk_set[pk_track]
+    if set == 1 then
+        for c in 0 .. 3 do pk_patch(c, 0x22, 0x2A, 0x62, 0x14, 0x21, 0x0E, 0x53, 0x15, 0x06) end
+        pk_patch(3, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A)
+        pk_patch(4, 0x21, 0x1A, 0xF3, 0x47, 0x21, 0x0C, 0xF4, 0x48, 0x0C)
+        pk_patch(5, 0x21, 0x1A, 0xF3, 0x47, 0x21, 0x0C, 0xF4, 0x48, 0x0C)
+        pk_patch(6, 0x61, 0x1C, 0xD3, 0x25, 0x61, 0x08, 0xD4, 0x26, 0x08)
+        return
+    end
+    if set == 2 then
+        for c in 0 .. 3 do pk_patch(c, 0x21, 0x2E, 0x41, 0x13, 0x21, 0x12, 0x42, 0x14, 0x08) end
+        pk_patch(3, 0x20, 0x10, 0xF7, 0x67, 0x20, 0x04, 0xF6, 0x67, 0x0C)
+        pk_patch(4, 0x01, 0x1E, 0xF4, 0x46, 0x01, 0x10, 0xF4, 0x46, 0x06)
+        pk_patch(5, 0x01, 0x1E, 0xF4, 0x46, 0x01, 0x10, 0xF4, 0x46, 0x06)
+        pk_patch(6, 0x21, 0x1A, 0xB3, 0x24, 0x22, 0x0A, 0xB4, 0x25, 0x0A)
+        return
+    end
+    for c in 0 .. 3 do pk_patch(c, 0x21, 0x24, 0x52, 0x14, 0x61, 0x14, 0x42, 0x15, 0x02) end
+    pk_patch(3, 0x21, 0x14, 0xF6, 0x67, 0x21, 0x06, 0xF6, 0x68, 0x0A)
+    pk_patch(4, 0x21, 0x1A, 0xF5, 0x46, 0x21, 0x0E, 0xF5, 0x47, 0x0C)
+    pk_patch(5, 0x21, 0x1A, 0xF5, 0x46, 0x21, 0x0E, 0xF5, 0x47, 0x0C)
+    pk_patch(6, 0x61, 0x1A, 0xC3, 0x25, 0x61, 0x06, 0xC4, 0x26, 0x0A)
+end
+
+-- Switches to piece t: the old notes let go, the instruments change and the new piece starts from its first step.
+proc pk_music_track(t: u64) in any
+    if t == pk_track or t >= PK_TRACKS then return end
+    pk_mus_quiet()
+    pk_track <- t
+    pk_patches()
+    pk_mus_step <- 0
+    pk_mus_left <- 9600
+end
+
+-- Starts the mixer where the session is shown: the viewers when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
+proc pk_sound_to(place: u64) -> u64 in any
+    if place & SYS_PLACE_VIEWERS != 0 then return am_start(&pk_mix, SYS_AUDIO_VIEWERS) end
+    dest = am_start(&pk_mix, SYS_AUDIO_SPEAKERS)
+    if dest != 0 then return dest end
+    return am_start(&pk_mix, SYS_AUDIO_VIEWERS)
+end
+
+-- Once a second asks where the session is shown and moves the sound there when it changed.
+proc pk_sound_follow(now: u64) in any
+    if now - pk_place_at < 1000 then return end
+    pk_place_at <- now
+    p = sys_place()
+    if p == pk_place then return end
+    pk_place <- p
+    am_stop(&pk_mix)
+    pk_sound_on <- pk_sound_to(p) != 0
+end
+
+proc pk_sound_stop() in any
+    if pk_sound_on then am_stop(&pk_mix) end
+end
+
+-- Sets channel c's two operators and its feedback.
+proc pk_patch(c: u64, m20: u64, m40: u64, m60: u64, m80: u64, c20: u64, c40: u64, c60: u64, c80: u64, fb: u64) in any
+    m = (c / 3) * 8 + c % 3
+    opl_write(&pk_opl, 0x20 + m, m20)
+    opl_write(&pk_opl, 0x40 + m, m40)
+    opl_write(&pk_opl, 0x60 + m, m60)
+    opl_write(&pk_opl, 0x80 + m, m80)
+    opl_write(&pk_opl, 0x23 + m, c20)
+    opl_write(&pk_opl, 0x43 + m, c40)
+    opl_write(&pk_opl, 0x63 + m, c60)
+    opl_write(&pk_opl, 0x83 + m, c80)
+    opl_write(&pk_opl, 0xC0 + c, fb)
+end
+
+-- Plays or lets go of a note, 60 being middle C, on channel c.
+proc pk_note(c: u64, note: u64, on: bool) in any
+    block = note / 12 - 1
+    fnum = pk_fnums[note % 12]
+    opl_write(&pk_opl, 0xA0 + c, fnum & 0xFF)
+    var b = block << 2 | fnum >> 8
+    if on then b <- b | 0x20 end
+    opl_write(&pk_opl, 0xB0 + c, b)
+end
+
+-- Plays or lets go of note n on channel c, remembering it in held, so that the next note on c first lets the old one go.
+proc pk_play(c: u64, held: @u64, n: u64) in any
+    if held[0] != 0 then pk_note(c, held[0], false) end
+    if n != 0 then pk_note(c, n, true) end
+    held[0] <- n
+end
+
+-- One sixteenth of the current piece: pads on each bar, the bass bouncing, the arpeggio from the fifth bar, the lead from the ninth and the drums of its style.
+proc pk_mus_tick() in any
+    t = pk_track
+    step = pk_mus_step % 16
+    bar = (pk_mus_step / 16) % 16
+    chord = bar % 4
+    at = t * 4 + chord
+    if step == 0 then
+        for c in 0 .. 3 do pk_play(c, &pk_pad_notes[c], pk_trk_pad[at * 3 + c]) end
+    end
+    if step % 2 == 0 then
+        var n = pk_trk_bass[at]
+        if (step / 2) % 4 == 2 then n <- n + 12 end
+        pk_play(3, &pk_bass_note, n)
+    elif step % 4 == 3 then
+        pk_play(3, &pk_bass_note, 0)
+    end
+    if bar >= 4 then
+        c = 4 + pk_mus_step % 2
+        pk_play(c, &pk_arp_note[c - 4], pk_trk_arpn[at * 4 + pk_arp_orders[pk_trk_arp[t] * 16 + step]])
+    end
+    if bar >= 8 and step % 2 == 0 then
+        lead = pk_trk_lead[t * 32 + chord * 8 + step / 2]
+        if lead == 1 then
+            pk_play(6, &pk_lead_note, 0)
+        elif lead != 0 then
+            pk_play(6, &pk_lead_note, lead)
+        end
+    end
+    d = pk_trk_drums[t]
+    if d == 1 then
+        if step % 4 == 0 then pk_fx_play(PK_FX_KICK, PK_RATE, 210, 128) end
+        if bar >= 4 and (step == 4 or step == 12) then pk_fx_play(PK_FX_SNARE, PK_RATE, 120, 140) end
+        if step % 4 == 2 then pk_fx_play(PK_FX_HAT, PK_RATE, 70, 150) end
+    elif d == 2 then
+        if step == 0 or step == 10 then pk_fx_play(PK_FX_KICK, PK_RATE, 180, 128) end
+        if step == 4 or step == 12 then pk_fx_play(PK_FX_SNARE, PK_RATE, 110, 140) end
+        if step % 2 == 0 then pk_fx_play(PK_FX_HAT, PK_RATE + 2000, 45, 116) end
+    elif d == 3 then
+        if step == 0 then pk_fx_play(PK_FX_KICK, PK_RATE * 3 / 4, 200, 128) end
+        if step == 8 then pk_fx_play(PK_FX_SNARE, PK_RATE * 3 / 4, 120, 140) end
+        if step % 4 == 2 then pk_fx_play(PK_FX_HAT, PK_RATE - 3000, 40, 110) end
+    else
+        if step % 4 == 2 then pk_fx_play(PK_FX_HAT, PK_RATE + 3000, 35, 116) end
+    end
+    pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
+end
+
+-- Lets every note of the piece go.
+proc pk_mus_quiet() in any
+    for c in 0 .. 3 do
+        if pk_pad_notes[c] != 0 then pk_note(c, pk_pad_notes[c], false) end
+        pk_pad_notes[c] <- 0
+    end
+    if pk_bass_note != 0 then pk_note(3, pk_bass_note, false) end
+    pk_bass_note <- 0
+    for k in 0 .. 2 do
+        if pk_arp_note[k] != 0 then pk_note(4 + k, pk_arp_note[k], false) end
+        pk_arp_note[k] <- 0
+    end
+    if pk_lead_note != 0 then pk_note(6, pk_lead_note, false) end
+    pk_lead_note <- 0
+end
+
+-- Keeps the sound fed: the mixer's frames with the synthesizer added, each sixteenth of the piece played at its frame, so the tempo holds however the frames come.
+proc pk_sound_pump(now: u64) in any
+    pk_sound_follow(now)
+    if not pk_sound_on then return end
+    if pk_pump_last != 0 and now - pk_pump_last > pk_pump_gap then pk_pump_gap <- now - pk_pump_last end
+    pk_pump_last <- now
+    n = am_due(&pk_mix)
+    if n == 0 then return end
+    am_mix(&pk_mix, n)
+    var done: u64 = 0
+    while done < n do
+        var k = n - done
+        if pk_music then
+            if pk_mus_left == 0 then
+                pk_mus_tick()
+                pk_mus_left <- pk_trk_step[pk_track]
+            end
+            if k > pk_mus_left then k <- pk_mus_left end
+            pk_mus_left <- pk_mus_left - k
+        end
+        opl_render(&pk_opl, &pk_mix.acc[done * 2], k, PK_MUSIC_GAIN)
+        done <- done + k
+    end
+    am_send(&pk_mix, n)
+end
+
+proc pk_music_set(on: bool) in any
+    if not on and pk_music then pk_mus_quiet() end
+    pk_music <- on
+end
+
+proc pk_fx_play(k: u64, rate: u64, vol: u64, pan: u64) in any
+    if not pk_sound_on or vol == 0 then return end
+    am_play(&pk_mix, &pk_fx[pk_fx_at[k]], pk_fx_len[k], AM_S16, rate, vol as i32, pan as i32)
+end
+
+-- Plays what the table asked for: a hit higher and louder the harder it was, a rail tick, both placed by where they happened; goals are the game's to sound.
+proc pk_sound_table() in any
+    for i in 0 .. pk_ev_n do
+        kind = pk_ev_kind[i]
+        pan = (128.0 + pk_ev_x[i] / PK_HALF_W * 100.0) as u64
+        v = pk_clampf(pk_ev_v[i] / PK_PUCK_MAX, 0.0, 1.0)
+        if kind == PK_EV_HIT then
+            pk_fx_play(PK_FX_HIT, PK_RATE * 4 / 5 + (v * 9000.0) as u64, 90 + (v * 166.0) as u64, pan)
+        elif kind == PK_EV_RAIL then
+            pk_fx_play(PK_FX_RAIL, PK_RATE + (v * 4000.0) as u64, 40 + (v * 120.0) as u64, pan)
+        end
+    end
+end

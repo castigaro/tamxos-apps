@@ -1,0 +1,841 @@
+-- TamX Puck's picture: the camera over the player's end, steeper on a tall window, and its reverse from the screen onto the table for fingers; lit low-poly boxes, spheres and cylinders for the table, the puck, the paddles and the opponent's figure in its pose; the opponent's sky; glowing lines, the puck's glow and trail and the texts on top. It draws only into the pixels it is given, so puck_test.tmxl can try it on the host.
+
+use "raster.tmxl"
+use "cast.tmxl"
+
+const PK_POSE_IDLE: u64 = 0
+const PK_POSE_CHEER: u64 = 1
+const PK_POSE_ANNOYED: u64 = 2
+const PK_FIGURE_Z: f64 = 122.0
+const PK_SKY_Z: f64 = 6000.0
+const PK_TRAIL: u64 = 12
+const PK_GLOW: f64 = 0.32
+const PK_C_PUCK: u32 = 0xFF3D7F
+const PK_C_SURFACE: u32 = 0x14304C
+const PK_C_RAIL: u32 = 0x3A4A66
+
+-- The camera: its place, where it looks (forward) and its up; its right is always x.
+static pk_cam_x : f64
+static pk_cam_y : f64
+static pk_cam_z : f64
+static pk_fwd_y : f64
+static pk_fwd_z : f64
+static pk_up_y : f64
+static pk_up_z : f64
+static pk_steep : bool
+-- The share of the window's height kept free above the arena, 0 for the usual 6 %.
+static pk_top_share : f64
+-- A point in the camera's view: right, up and ahead; and a point on the screen.
+static pk_vx : f64
+static pk_vy : f64
+static pk_vz : f64
+static pk_sx : f64
+static pk_sy : f64
+-- Where a point of the screen meets the table.
+static pk_hit_x : f64
+static pk_hit_z : f64
+-- The size of texts and lines: 1 on a small window, 2 from 900 x 560 pixels on.
+static pk_ui : u64
+static pk_font : [u8; 1792]
+static pk_blink : u64
+-- The sun and the fill light as directions towards them, in the world and in the view for the sky.
+static pk_sun_x : f64
+static pk_sun_y : f64
+static pk_sun_z : f64
+static pk_fill_x : f64
+static pk_fill_y : f64
+static pk_fill_z : f64
+static pk_star_u : [f64; 300]
+static pk_star_v : [f64; 300]
+static pk_star_b : [u32; 300]
+static pk_sky_ready : bool
+-- The puck's last places, newest at pk_trail_at, and how many are known.
+static pk_trail_x : [f64; 12]
+static pk_trail_z : [f64; 12]
+static pk_trail_at : u64
+static pk_trail_n : u64
+-- The opponent's pose, how long it has held it, and the clock of the figure's sway.
+static pk_pose : u64
+static pk_pose_t : f64
+static pk_anim_t : f64
+
+-- The camera for a window of w x h: low behind the player's end on a wide window, high above it on a tall one.
+proc pk_camera(w: u64, h: u64) in any
+    pk_steep <- h * 10 > w * 11
+    var lz = 20.0
+    if pk_steep then
+        pk_cam_y <- 170.0
+        pk_cam_z <- -170.0
+        lz <- 10.0
+    else
+        pk_cam_y <- 80.0
+        pk_cam_z <- -260.0
+        lz <- 40.0
+    end
+    pk_cam_x <- 0.0
+    dy = -pk_cam_y
+    dz = lz - pk_cam_z
+    d = float.sqrt(dy * dy + dz * dz)
+    pk_fwd_y <- dy / d
+    pk_fwd_z <- dz / d
+    pk_up_y <- pk_fwd_z
+    pk_up_z <- -pk_fwd_y
+end
+
+-- A point of the world in the camera's view, into pk_vx, pk_vy, pk_vz.
+proc pk_view(x: f64, y: f64, z: f64) in any
+    dx = x - pk_cam_x
+    dy = y - pk_cam_y
+    dz = z - pk_cam_z
+    pk_vx <- dx
+    pk_vy <- dy * pk_up_y + dz * pk_up_z
+    pk_vz <- dy * pk_fwd_y + dz * pk_fwd_z
+end
+
+-- A point of the world on the screen, into pk_sx and pk_sy; false when it lies behind the camera.
+proc pk_project(x: f64, y: f64, z: f64) -> bool in any
+    pk_view(x, y, z)
+    if pk_vz < PK_NEAR_Z then return false end
+    pk_sx <- pk_cx0 + pk_vx * pk_focal / pk_vz
+    pk_sy <- pk_cy0 - pk_vy * pk_focal / pk_vz
+    return true
+end
+
+-- Where the point (sx, sy) of the screen meets the table's plane, into pk_hit_x and pk_hit_z; false when it looks above the horizon.
+proc pk_unproject(sx: f64, sy: f64) -> bool in any
+    nx = (sx - pk_cx0) / pk_focal
+    ny = (pk_cy0 - sy) / pk_focal
+    dy = ny * pk_up_y + pk_fwd_y
+    dz = ny * pk_up_z + pk_fwd_z
+    if dy > -0.000001 then return false end
+    t = -pk_cam_y / dy
+    pk_hit_x <- pk_cam_x + nx * t
+    pk_hit_z <- pk_cam_z + dz * t
+    return true
+end
+
+-- Widens the bounds lo/hi of the projected points by the point (x, y, z), normalized to a focal length of 1.
+proc pk_bound(b: @f64, x: f64, y: f64, z: f64) in any
+    pk_view(x, y, z)
+    u = pk_vx / pk_vz
+    v = -pk_vy / pk_vz
+    if u < b[0] then b[0] <- u end
+    if u > b[1] then b[1] <- u end
+    if v < b[2] then b[2] <- v end
+    if v > b[3] then b[3] <- v end
+end
+
+-- Takes the pixels to draw into, w x h, and sets the camera, the focal length and the middle so that the table and the figure fill the window.
+proc pk_frame(px: @u32, w: u64, h: u64) in any
+    pk_fb <- px
+    pk_fw <- w
+    pk_fh <- h
+    pk_ui <- 1
+    if w >= 900 and h >= 560 then pk_ui <- 2 end
+    pk_blink <- pk_blink + 1
+    pk_camera(w, h)
+    var b: [f64; 4]
+    b[0] <- 1.0e9
+    b[1] <- -1.0e9
+    b[2] <- 1.0e9
+    b[3] <- -1.0e9
+    for sx in 0 .. 2 do
+        for sz in 0 .. 2 do
+            x = 55.0 * ((sx * 2) as f64 - 1.0)
+            z = 105.0 * ((sz * 2) as f64 - 1.0)
+            pk_bound(&b[0], x, 3.0, z)
+            pk_bound(&b[0], x, -10.0, z)
+        end
+    end
+    pk_bound(&b[0], -26.0, 66.0, PK_FIGURE_Z)
+    pk_bound(&b[0], 26.0, 66.0, PK_FIGURE_Z)
+    fw = w as f64
+    fh = h as f64
+    var share = pk_top_share
+    if share <= 0.0 then share <- 0.06 end
+    top = fh * share
+    avail = fh * (0.96 - share)
+    var f = fw * 0.96 / (b[1] - b[0])
+    g = avail / (b[3] - b[2])
+    if g < f then f <- g end
+    pk_focal <- f
+    pk_cx0 <- fw * 0.5 - f * (b[0] + b[1]) * 0.5
+    pk_cy0 <- top + (avail - f * (b[3] - b[2])) * 0.5 - f * b[2]
+    pk_layer <- PK_L_SKY
+    pk_fixed <- 0
+    pk_tri_n <- 0
+end
+
+-- The colour of a face of a base colour with outward unit normal (nx, ny, nz) at world point (mx, my, mz): ambient light, a light from the eye, the warm sun, the cool fill light, a rim where the face turns away and its own glow.
+proc pk_shade(base: u32, nx: f64, ny: f64, nz: f64, mx: f64, my: f64, mz: f64, glow: f64) -> u32 in any
+    sun = pk_maxf(0.0, nx * pk_sun_x + ny * pk_sun_y + nz * pk_sun_z)
+    fill = pk_maxf(0.0, nx * pk_fill_x + ny * pk_fill_y + nz * pk_fill_z)
+    ex = pk_cam_x - mx
+    ey = pk_cam_y - my
+    ez = pk_cam_z - mz
+    m = float.sqrt(ex * ex + ey * ey + ez * ez) + 0.000001
+    facing = pk_maxf(0.0, (nx * ex + ny * ey + nz * ez) / m)
+    rim = (1.0 - facing) * (1.0 - facing)
+    kr = 0.20 + facing * 0.30 + sun * 0.80 + fill * 0.18 + rim * 0.22 + glow
+    kg = 0.21 + facing * 0.30 + sun * 0.74 + fill * 0.26 + rim * 0.28 + glow
+    kb = 0.26 + facing * 0.33 + sun * 0.62 + fill * 0.44 + rim * 0.40 + glow
+    var r = (((base >> 16) & 0xFF) as f64) * kr
+    var g = (((base >> 8) & 0xFF) as f64) * kg
+    var b = ((base & 0xFF) as f64) * kb
+    if r > 255.0 then r <- 255.0 end
+    if g > 255.0 then g <- 255.0 end
+    if b > 255.0 then b <- 255.0 end
+    return ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+end
+
+-- A triangle of world corners into the frame's list.
+proc pk_tri_world(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, color: u32) in any
+    pk_view(ax, ay, az)
+    avx = pk_vx
+    avy = pk_vy
+    avz = pk_vz
+    pk_view(bx, by, bz)
+    bvx = pk_vx
+    bvy = pk_vy
+    bvz = pk_vz
+    pk_view(cx, cy, cz)
+    pk_tri_view(avx, avy, avz, bvx, bvy, bvz, pk_vx, pk_vy, pk_vz, color)
+end
+
+-- A face of world corners with the unit normal (nx, ny, nz): dropped when it turns away from the camera, else shaded and added.
+proc pk_face_n(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, nx: f64, ny: f64, nz: f64, base: u32, glow: f64) in any
+    mx = (ax + bx + cx) / 3.0
+    my = (ay + by + cy) / 3.0
+    mz = (az + bz + cz) / 3.0
+    if nx * (mx - pk_cam_x) + ny * (my - pk_cam_y) + nz * (mz - pk_cam_z) >= 0.0 then return end
+    pk_tri_world(ax, ay, az, bx, by, bz, cx, cy, cz, pk_shade(base, nx, ny, nz, mx, my, mz, glow))
+end
+
+-- A face of world corners whose normal points away from the inside point (ox, oy, oz).
+proc pk_face_c(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, ox: f64, oy: f64, oz: f64, base: u32, glow: f64) in any
+    ux = bx - ax
+    uy = by - ay
+    uz = bz - az
+    vx = cx - ax
+    vy = cy - ay
+    vz = cz - az
+    var nx = uy * vz - uz * vy
+    var ny = uz * vx - ux * vz
+    var nz = ux * vy - uy * vx
+    len = float.sqrt(nx * nx + ny * ny + nz * nz)
+    if len < 0.000000001 then return end
+    nx <- nx / len
+    ny <- ny / len
+    nz <- nz / len
+    mx = (ax + bx + cx) / 3.0
+    my = (ay + by + cy) / 3.0
+    mz = (az + bz + cz) / 3.0
+    if nx * (mx - ox) + ny * (my - oy) + nz * (mz - oz) < 0.0 then
+        nx <- -nx
+        ny <- -ny
+        nz <- -nz
+    end
+    pk_face_n(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, base, glow)
+end
+
+-- A flat quad of four world corners in order with the unit normal (nx, ny, nz).
+proc pk_quad_n(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, dx: f64, dy: f64, dz: f64, nx: f64, ny: f64, nz: f64, base: u32, glow: f64) in any
+    pk_face_n(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, base, glow)
+    pk_face_n(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, base, glow)
+end
+
+-- A box around (cx, cy, cz) with half sizes (hx, hy, hz).
+proc pk_box3(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, base: u32, glow: f64) in any
+    x0 = cx - hx
+    x1 = cx + hx
+    y0 = cy - hy
+    y1 = cy + hy
+    z0 = cz - hz
+    z1 = cz + hz
+    pk_quad_n(x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0.0, 1.0, 0.0, base, glow)
+    pk_quad_n(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0.0, -1.0, 0.0, base, glow)
+    pk_quad_n(x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, 0.0, 0.0, -1.0, base, glow)
+    pk_quad_n(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0.0, 0.0, 1.0, base, glow)
+    pk_quad_n(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1.0, 0.0, 0.0, base, glow)
+    pk_quad_n(x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, 1.0, 0.0, 0.0, base, glow)
+end
+
+-- A low-poly ellipsoid around (cx, cy, cz) with radii (rx, ry, rz) of nlon slices and nlat rings.
+proc pk_ball(cx: f64, cy: f64, cz: f64, rx: f64, ry: f64, rz: f64, base: u32, glow: f64, nlon: u64, nlat: u64) in any
+    for j in 0 .. nlat do
+        t0 = PK_PI * (j as f64) / (nlat as f64)
+        t1 = PK_PI * ((j + 1) as f64) / (nlat as f64)
+        s0 = pk_sin(t0)
+        c0 = pk_cos(t0)
+        s1 = pk_sin(t1)
+        c1 = pk_cos(t1)
+        for i in 0 .. nlon do
+            p0 = PK_TAU * (i as f64) / (nlon as f64)
+            p1 = PK_TAU * ((i + 1) as f64) / (nlon as f64)
+            a0 = pk_cos(p0)
+            b0 = pk_sin(p0)
+            a1 = pk_cos(p1)
+            b1 = pk_sin(p1)
+            ax = cx + rx * s0 * a0
+            ay = cy + ry * c0
+            az = cz + rz * s0 * b0
+            bx = cx + rx * s0 * a1
+            bz = cz + rz * s0 * b1
+            ex = cx + rx * s1 * a1
+            ey = cy + ry * c1
+            ez = cz + rz * s1 * b1
+            fx = cx + rx * s1 * a0
+            fz = cz + rz * s1 * b0
+            if j > 0 then pk_face_c(ax, ay, az, bx, ay, bz, ex, ey, ez, cx, cy, cz, base, glow) end
+            if j + 1 < nlat then pk_face_c(ax, ay, az, ex, ey, ez, fx, ey, fz, cx, cy, cz, base, glow) end
+        end
+    end
+end
+
+-- A low-poly frustum around (cx, cy, cz): radii (rx, rz) at the bottom, k times them at the top, half height hy, of n slices, with its caps.
+proc pk_tube(cx: f64, cy: f64, cz: f64, rx: f64, hy: f64, rz: f64, k: f64, base: u32, glow: f64, n: u64) in any
+    y0 = cy - hy
+    y1 = cy + hy
+    for i in 0 .. n do
+        p0 = PK_TAU * (i as f64) / (n as f64)
+        p1 = PK_TAU * ((i + 1) as f64) / (n as f64)
+        a0 = pk_cos(p0)
+        b0 = pk_sin(p0)
+        a1 = pk_cos(p1)
+        b1 = pk_sin(p1)
+        bx0 = cx + rx * a0
+        bz0 = cz + rz * b0
+        bx1 = cx + rx * a1
+        bz1 = cz + rz * b1
+        tx0 = cx + rx * k * a0
+        tz0 = cz + rz * k * b0
+        tx1 = cx + rx * k * a1
+        tz1 = cz + rz * k * b1
+        pk_face_c(bx0, y0, bz0, bx1, y0, bz1, tx1, y1, tz1, cx, cy, cz, base, glow)
+        if k > 0.01 then
+            pk_face_c(bx0, y0, bz0, tx1, y1, tz1, tx0, y1, tz0, cx, cy, cz, base, glow)
+            pk_face_n(cx, y1, cz, tx0, y1, tz0, tx1, y1, tz1, 0.0, 1.0, 0.0, base, glow)
+        end
+        pk_face_n(cx, y0, cz, bx0, y0, bz0, bx1, y0, bz1, 0.0, -1.0, 0.0, base, glow)
+    end
+end
+
+-- The stars of the sky, once, from their own seed: places as shares of the window and their strength.
+proc pk_sky_init() in any
+    if pk_sky_ready then return end
+    var x: u64 = 0x51A2B3C4D5E6F701
+    for i in 0 .. PK_STARS do
+        x <- x xor (x << 13)
+        x <- x xor (x >> 7)
+        x <- x xor (x << 17)
+        pk_star_u[i] <- ((x >> 11) & 0xFFFFF) as f64 / 1048576.0
+        x <- x xor (x << 13)
+        x <- x xor (x >> 7)
+        x <- x xor (x << 17)
+        pk_star_v[i] <- ((x >> 11) & 0xFFFFF) as f64 / 1048576.0
+        x <- x xor (x << 13)
+        x <- x xor (x >> 7)
+        x <- x xor (x << 17)
+        r = ((x >> 11) & 0xFFFFF) as f64 / 1048576.0
+        pk_star_b[i] <- 40 + (r * r * r * 215.0) as u32
+    end
+    pk_sky_ready <- true
+end
+
+-- A sky body in the view's space: an ellipsoid at a place given as shares of the window, lit from the upper left, in bands of two colours.
+proc pk_sky_ball(fx: f64, fy: f64, fr: f64, ca: u32, cb: u32, bands: u64, depth: u64) in any
+    fw = pk_fw as f64
+    fh = pk_fh as f64
+    var s = fw
+    if fh < s then s <- fh end
+    z = PK_SKY_Z
+    cx = (fw * 0.5 + fx * fw * 0.5 - pk_cx0) * z / pk_focal
+    cy = (pk_cy0 - fy * fh) * z / pk_focal
+    r = fr * s * z / pk_focal
+    lx = -0.55
+    ly = 0.55
+    lz = -0.63
+    var nlat: u64 = 8
+    var nlon: u64 = 14
+    if fr > 0.15 then
+        nlat <- 14
+        nlon <- 24
+    end
+    pk_layer <- PK_L_SKY
+    pk_fixed <- depth
+    for j in 0 .. nlat do
+        t0 = PK_PI * (j as f64) / (nlat as f64)
+        t1 = PK_PI * ((j + 1) as f64) / (nlat as f64)
+        var color = ca
+        if bands > 1 and (j * bands / nlat) % 2 == 1 then color <- cb end
+        for i in 0 .. nlon do
+            p0 = PK_TAU * (i as f64) / (nlon as f64)
+            p1 = PK_TAU * ((i + 1) as f64) / (nlon as f64)
+            pm = (p0 + p1) * 0.5
+            tm = (t0 + t1) * 0.5
+            nx = pk_sin(tm) * pk_cos(pm)
+            ny = pk_cos(tm)
+            nz = pk_sin(tm) * pk_sin(pm)
+            if nz > 0.05 then continue end
+            light = pk_maxf(0.0, nx * lx + ny * ly + nz * lz)
+            rim = (1.0 + nz) * (1.0 + nz) * 0.25
+            k = 0.10 + light * 0.95 + rim * 0.35
+            var cr = (((color >> 16) & 0xFF) as f64) * k
+            var cg = (((color >> 8) & 0xFF) as f64) * k
+            var cl = ((color & 0xFF) as f64) * (k + rim * 0.2)
+            if cr > 255.0 then cr <- 255.0 end
+            if cg > 255.0 then cg <- 255.0 end
+            if cl > 255.0 then cl <- 255.0 end
+            shade = ((cr as u32) << 16) | ((cg as u32) << 8) | (cl as u32)
+            ax = cx + r * pk_sin(t0) * pk_cos(p0)
+            ay = cy + r * pk_cos(t0)
+            az = z + r * pk_sin(t0) * pk_sin(p0)
+            bx = cx + r * pk_sin(t0) * pk_cos(p1)
+            bz = z + r * pk_sin(t0) * pk_sin(p1)
+            ex = cx + r * pk_sin(t1) * pk_cos(p1)
+            ey = cy + r * pk_cos(t1)
+            ez = z + r * pk_sin(t1) * pk_sin(p1)
+            gx = cx + r * pk_sin(t1) * pk_cos(p0)
+            gz = z + r * pk_sin(t1) * pk_sin(p0)
+            if j > 0 then pk_tri_view(ax, ay, az, bx, ay, bz, ex, ey, ez, shade) end
+            if j + 1 < nlat then pk_tri_view(ax, ay, az, ex, ey, ez, gx, ey, gz, shade) end
+        end
+    end
+end
+
+-- A planet's ring in the view's space around the planet at the given shares, tilted; its far half behind the planet, its near half in front.
+proc pk_sky_ring(fx: f64, fy: f64, fr: f64, color: u32) in any
+    fw = pk_fw as f64
+    fh = pk_fh as f64
+    var s = fw
+    if fh < s then s <- fh end
+    z = PK_SKY_Z
+    cx = (fw * 0.5 + fx * fw * 0.5 - pk_cx0) * z / pk_focal
+    cy = (pk_cy0 - fy * fh) * z / pk_focal
+    r = fr * s * z / pk_focal
+    r0 = r * 1.35
+    r1 = r * 2.05
+    tc = pk_cos(-0.32)
+    ts = pk_sin(-0.32)
+    pk_layer <- PK_L_SKY
+    n = 36
+    for i in 0 .. n do
+        p0 = PK_TAU * (i as f64) / (n as f64)
+        p1 = PK_TAU * ((i + 1) as f64) / (n as f64)
+        back = pk_sin((p0 + p1) * 0.5) > 0.0
+        if back then pk_fixed <- 250 else pk_fixed <- 60 end
+        var k = 0.75
+        if i % 3 == 0 then k <- 0.55 end
+        shade = pk_mix_c(color, 0x000000, ((1.0 - k) * 256.0) as u32)
+        ax0 = r0 * pk_cos(p0)
+        ay0 = r0 * pk_sin(p0) * 0.22
+        ax1 = r1 * pk_cos(p0)
+        ay1 = r1 * pk_sin(p0) * 0.22
+        bx0 = r0 * pk_cos(p1)
+        by0 = r0 * pk_sin(p1) * 0.22
+        bx1 = r1 * pk_cos(p1)
+        by1 = r1 * pk_sin(p1) * 0.22
+        az0 = z + r0 * pk_sin(p0)
+        az1 = z + r1 * pk_sin(p0)
+        bz0 = z + r0 * pk_sin(p1)
+        bz1 = z + r1 * pk_sin(p1)
+        pk_tri_view(cx + ax0 * tc - ay0 * ts, cy + ax0 * ts + ay0 * tc, az0, cx + ax1 * tc - ay1 * ts, cy + ax1 * ts + ay1 * tc, az1, cx + bx1 * tc - by1 * ts, cy + bx1 * ts + by1 * tc, bz1, shade)
+        pk_tri_view(cx + ax0 * tc - ay0 * ts, cy + ax0 * ts + ay0 * tc, az0, cx + bx1 * tc - by1 * ts, cy + bx1 * ts + by1 * tc, bz1, cx + bx0 * tc - by0 * ts, cy + bx0 * ts + by0 * tc, bz0, shade)
+    end
+end
+
+-- Opponent k's sky: the stars on the screen, the planet, its ring, a second body and drifting rocks.
+proc pk_draw_sky(k: u64) in any
+    pk_sky_init()
+    fw = pk_fw as f64
+    fh = pk_fh as f64
+    var n: u64 = 0
+    count = pk_star_count[k]
+    for i in 0 .. count do
+        sx = (pk_star_u[i] * fw) as u64
+        sy = (pk_star_v[i] * fh) as u64
+        if sx < pk_fw and sy < pk_fh then
+            pk_star_px[n] <- sx | (sy << 32)
+            pk_star_a[n] <- pk_star_b[i]
+            n <- n + 1
+        end
+    end
+    pk_star_n <- n
+    if pk_ring_color[k] != 0 then pk_sky_ring(pk_planet_x[k], pk_planet_y[k], pk_planet_r[k], pk_ring_color[k]) end
+    pk_sky_ball(pk_planet_x[k], pk_planet_y[k], pk_planet_r[k], pk_planet_a[k], pk_planet_b[k], pk_planet_bands[k], 200)
+    if pk_moon_r[k] > 0.0 then pk_sky_ball(pk_moon_x[k], pk_moon_y[k], pk_moon_r[k], pk_moon_color[k], pk_moon_color[k], 1, 210) end
+    if pk_sky_rocks[k] != 0 then
+        for i in 0 .. 9 do
+            u = -0.95 + (i as f64) * 0.22 + pk_star_u[i] * 0.08
+            v = 0.06 + pk_star_v[i + 20] * 0.22
+            pk_sky_ball(u, v, 0.012 + pk_star_u[i + 40] * 0.02, 0x7A7068, 0x5A5048, 2, 180)
+        end
+    end
+    pk_fixed <- 0
+end
+
+-- The table floating in space: its glowing hem, its body, the surface with a grid and the lines, the goal mouths and the rails, the near rail last of all.
+proc pk_draw_table(k: u64) in any
+    accent = pk_foe_colors[k]
+    pk_layer <- PK_L_TABLE
+    pk_fixed <- 255
+    pk_box3(0.0, -6.5, 0.0, 54.6, 1.0, 104.6, accent, 0.7)
+    pk_fixed <- 254
+    pk_box3(0.0, -5.0, 0.0, 54.0, 5.0, 104.0, 0x1C2234, 0.0)
+    pk_fixed <- 250
+    for i in 0 .. 4 do
+        for j in 0 .. 8 do
+            x0 = -PK_HALF_W + (i as f64) * 25.0
+            z0 = -PK_HALF_L + (j as f64) * 25.0
+            pk_quad_n(x0, 0.0, z0, x0 + 25.0, 0.0, z0, x0 + 25.0, 0.0, z0 + 25.0, x0, 0.0, z0 + 25.0, 0.0, 1.0, 0.0, PK_C_SURFACE, 0.0)
+        end
+    end
+    pk_fixed <- 245
+    for s in 0 .. 2 do
+        zs = (s as f64) * 2.0 - 1.0
+        pk_box3(0.0, -2.5, zs * 102.5, PK_GOAL_HALF, 2.5, 2.5, 0x020308, 0.0)
+    end
+    pk_fixed <- 240
+    for i in 1 .. 8 do
+        x = -PK_HALF_W + (i as f64) * 12.5
+        pk_quad_n(x - 0.25, 0.02, -PK_HALF_L, x + 0.25, 0.02, -PK_HALF_L, x + 0.25, 0.02, PK_HALF_L, x - 0.25, 0.02, PK_HALF_L, 0.0, 1.0, 0.0, 0x1E4466, 0.05)
+    end
+    for j in 1 .. 8 do
+        z = -PK_HALF_L + (j as f64) * 25.0
+        if j == 4 then continue end
+        pk_quad_n(-PK_HALF_W, 0.02, z - 0.25, PK_HALF_W, 0.02, z - 0.25, PK_HALF_W, 0.02, z + 0.25, -PK_HALF_W, 0.02, z + 0.25, 0.0, 1.0, 0.0, 0x1E4466, 0.05)
+    end
+    pk_fixed <- 230
+    pk_quad_n(-PK_HALF_W, 0.04, -0.6, PK_HALF_W, 0.04, -0.6, PK_HALF_W, 0.04, 0.6, -PK_HALF_W, 0.04, 0.6, 0.0, 1.0, 0.0, 0x9CDCFF, 0.45)
+    pk_arc(0.0, 0.0, 15.0, 1.0, 0.0, PK_TAU, 0x9CDCFF, 0.45)
+    pk_arc(0.0, -PK_HALF_L, 24.0, 1.0, 0.0, PK_PI, PK_PLAYER_COLOR, 0.5)
+    pk_arc(0.0, PK_HALF_L, 24.0, 1.0, PK_PI, PK_TAU, accent, 0.5)
+    pk_fixed <- 100
+    for s in 0 .. 2 do
+        xs = (s as f64) * 2.0 - 1.0
+        pk_box3(xs * 52.0, 1.5, 0.0, 2.0, 1.5, 104.0, PK_C_RAIL, 0.1)
+        pk_box3(xs * 52.0, 3.1, 0.0, 0.5, 0.1, 104.0, accent, 0.9)
+    end
+    pk_fixed <- 90
+    for s in 0 .. 2 do
+        xs = (s as f64) * 2.0 - 1.0
+        pk_box3(xs * 36.0, 1.5, 102.0, 18.0, 1.5, 2.0, PK_C_RAIL, 0.1)
+        pk_box3(xs * 36.0, 3.1, 102.0, 18.0, 0.1, 0.5, accent, 0.9)
+    end
+    pk_fixed <- 0
+end
+
+-- The near rail, which stands in front of everything on the table.
+proc pk_draw_front() in any
+    pk_layer <- PK_L_FRONT
+    pk_fixed <- 0
+    for s in 0 .. 2 do
+        xs = (s as f64) * 2.0 - 1.0
+        pk_box3(xs * 36.0, 1.5, -102.0, 18.0, 1.5, 2.0, PK_C_RAIL, 0.1)
+        pk_box3(xs * 36.0, 3.1, -102.0, 18.0, 0.1, 0.5, PK_PLAYER_COLOR, 0.9)
+    end
+end
+
+-- A flat band on the table along a circle around (cx, cz) of radius r and width wd from angle a0 to a1.
+proc pk_arc(cx: f64, cz: f64, r: f64, wd: f64, a0: f64, a1: f64, color: u32, glow: f64) in any
+    n = 20
+    r0 = r - wd * 0.5
+    r1 = r + wd * 0.5
+    for i in 0 .. n do
+        p0 = a0 + (a1 - a0) * (i as f64) / (n as f64)
+        p1 = a0 + (a1 - a0) * ((i + 1) as f64) / (n as f64)
+        c0 = pk_cos(p0)
+        s0 = pk_sin(p0)
+        c1 = pk_cos(p1)
+        s1 = pk_sin(p1)
+        pk_quad_n(cx + r0 * c0, 0.04, cz + r0 * s0, cx + r1 * c0, 0.04, cz + r1 * s0, cx + r1 * c1, 0.04, cz + r1 * s1, cx + r0 * c1, 0.04, cz + r0 * s1, 0.0, 1.0, 0.0, color, glow)
+    end
+end
+
+-- A paddle at (x, z) in a colour: a wide base, a knob and a rounded cap.
+proc pk_draw_paddle(x: f64, z: f64, r: f64, color: u32) in any
+    pk_tube(x, 1.2, z, r, 1.2, r, 0.85, color, 0.15, 16)
+    pk_tube(x, 5.0, z, r * 0.4, 2.6, r * 0.4, 1.0, pk_mix_c(color, 0xFFFFFF, 60), 0.2, 10)
+    pk_ball(x, 7.9, z, r * 0.46, r * 0.22, r * 0.46, pk_mix_c(color, 0xFFFFFF, 90), 0.4, 10, 4)
+end
+
+-- The puck and both paddles.
+proc pk_draw_things(foe_color: u32) in any
+    pk_layer <- PK_L_THINGS
+    pk_fixed <- 0
+    pk_tube(pk_puck.x, 0.9, pk_puck.z, PK_PUCK_R, 0.9, PK_PUCK_R, 1.0, PK_C_PUCK, 0.55, 14)
+    pk_draw_paddle(pk_pads[PK_NEAR].x, pk_pads[PK_NEAR].z, pk_pads[PK_NEAR].r, PK_PLAYER_COLOR)
+    pk_draw_paddle(pk_pads[PK_FAR].x, pk_pads[PK_FAR].z, pk_pads[PK_FAR].r, foe_color)
+end
+
+-- Opponent k's figure behind the far end, built of its parts, swaying, following the puck a little and moved by its pose.
+proc pk_draw_figure(k: u64) in any
+    pk_layer <- PK_L_FIGURE
+    pk_fixed <- 0
+    t = pk_anim_t
+    pt = pk_pose_t
+    sway = pk_sin(t * 2.2) * 1.2
+    follow = pk_clampf(pk_pads[PK_FAR].x * 0.25, -8.0, 8.0)
+    look = pk_clampf(pk_puck.x * 0.05, -2.5, 2.5)
+    for i in 0 .. PK_PARTS do
+        p = k * PK_PARTS + i
+        role = pk_part_role[p]
+        var x = pk_part_xyz[p * 3] + follow
+        var y = pk_part_xyz[p * 3 + 1] + sway
+        z = pk_part_xyz[p * 3 + 2] + PK_FIGURE_Z
+        var side = 1.0
+        if role == PK_R_ARM_L then side <- -1.0 end
+        if role == PK_R_HEAD then x <- x + look end
+        if role == PK_R_ARM_L or role == PK_R_ARM_R then y <- y + pk_sin(t * 2.2 + 1.0) * 1.0 end
+        if pk_pose == PK_POSE_CHEER then
+            y <- y + pk_absf(pk_sin(pt * 8.0)) * 4.0
+            if role == PK_R_ARM_L or role == PK_R_ARM_R then
+                y <- y + 14.0
+                x <- x + side * 3.0
+            end
+        elif pk_pose == PK_POSE_ANNOYED then
+            if role == PK_R_HEAD then
+                x <- x + pk_sin(pt * 30.0) * 1.5
+                y <- y - 2.0
+            end
+            if role == PK_R_ARM_L or role == PK_R_ARM_R then y <- y - 3.0 end
+        end
+        sx = pk_part_size[p * 3]
+        sy = pk_part_size[p * 3 + 1]
+        sz = pk_part_size[p * 3 + 2]
+        color = pk_part_color[p]
+        glow = pk_part_glow[p]
+        kind = pk_part_kind[p]
+        if kind == PK_P_SPHERE then
+            var nl: u64 = 10
+            if sx < 4.0 and sy < 4.0 then nl <- 6 end
+            pk_ball(x, y, z, sx, sy, sz, color, glow, nl, nl / 2 + 1)
+        elif kind == PK_P_BOX then
+            pk_box3(x, y, z, sx, sy, sz, color, glow)
+        elif kind == PK_P_CYL then
+            pk_tube(x, y, z, sx, sy, sz, 1.0, color, glow, 10)
+        else
+            pk_tube(x, y, z, sx, sy, sz, 0.08, color, glow, 12)
+        end
+    end
+end
+
+-- The lights for this frame: the sun from the upper left and the fill light from the right.
+proc pk_lights() in any
+    pk_sun_x <- -0.45
+    pk_sun_y <- 0.80
+    pk_sun_z <- -0.40
+    l = float.sqrt(pk_sun_x * pk_sun_x + pk_sun_y * pk_sun_y + pk_sun_z * pk_sun_z)
+    pk_sun_x <- pk_sun_x / l
+    pk_sun_y <- pk_sun_y / l
+    pk_sun_z <- pk_sun_z / l
+    pk_fill_x <- 0.62
+    pk_fill_y <- 0.36
+    pk_fill_z <- 0.30
+    m = float.sqrt(pk_fill_x * pk_fill_x + pk_fill_y * pk_fill_y + pk_fill_z * pk_fill_z)
+    pk_fill_x <- pk_fill_x / m
+    pk_fill_y <- pk_fill_y / m
+    pk_fill_z <- pk_fill_z / m
+end
+
+-- Draws the arena of opponent k into the frame: the sky, the figure, the table, the puck and paddles when things is true, the near rail, and on top the puck's glow and trail.
+proc pk_draw_scene(k: u64, things: bool) in any
+    pk_lights()
+    pk_draw_sky(k)
+    pk_draw_figure(k)
+    pk_draw_table(k)
+    if things then pk_draw_things(pk_foe_colors[k]) end
+    pk_draw_front()
+    pk_raster_all(pk_sky_top[k], pk_sky_bot[k])
+    if things then pk_draw_glow() end
+end
+
+-- Remembers the puck's place for its trail; a jump, as at a serve, starts the trail anew.
+proc pk_trail_push(x: f64, z: f64) in any
+    if pk_trail_n > 0 then
+        dx = x - pk_trail_x[pk_trail_at]
+        dz = z - pk_trail_z[pk_trail_at]
+        if dx * dx + dz * dz > 400.0 then pk_trail_n <- 0 end
+    end
+    pk_trail_at <- (pk_trail_at + 1) % PK_TRAIL
+    pk_trail_x[pk_trail_at] <- x
+    pk_trail_z[pk_trail_at] <- z
+    if pk_trail_n < PK_TRAIL then pk_trail_n <- pk_trail_n + 1 end
+end
+
+-- The puck's trail as fading glowing lines and a soft glow around it.
+proc pk_draw_glow() in any
+    if pk_trail_n > 1 then
+        for i in 0 .. pk_trail_n - 1 do
+            a = (pk_trail_at + PK_TRAIL - i) % PK_TRAIL
+            b = (pk_trail_at + PK_TRAIL - i - 1) % PK_TRAIL
+            if not pk_project(pk_trail_x[a], 1.0, pk_trail_z[a]) then continue end
+            ax = pk_sx
+            ay = pk_sy
+            if not pk_project(pk_trail_x[b], 1.0, pk_trail_z[b]) then continue end
+            alpha = (200 * (pk_trail_n - 1 - i) / pk_trail_n) as u32
+            pk_line(ax, ay, pk_sx, pk_sy, PK_C_PUCK, alpha)
+        end
+    end
+    if pk_project(pk_puck.x, 1.0, pk_puck.z) then
+        r = PK_PUCK_R * 2.6 * pk_focal / pk_vz
+        pk_glow(pk_sx, pk_sy, r, PK_C_PUCK, 70)
+    end
+end
+
+-- Adds a of 256 parts of a colour to a pixel of the frame.
+proc pk_add(x: i64, y: i64, color: u32, a: u32) in any
+    if x < 0 or y < 0 or x >= pk_fw as i64 or y >= pk_fh as i64 or a == 0 then return end
+    pk_px_add(pk_fb, (y as u64) * pk_fw + x as u64, color, a)
+end
+
+-- A soft round glow of radius r: strongest in the middle and fading to its edge.
+proc pk_glow(cx: f64, cy: f64, r: f64, color: u32, a: u32) in any
+    if r < 1.0 then return end
+    x0 = pk_floorf(cx - r) as i64
+    x1 = pk_floorf(cx + r) as i64 + 1
+    y0 = pk_floorf(cy - r) as i64
+    y1 = pk_floorf(cy + r) as i64 + 1
+    var y = y0
+    while y <= y1 do
+        var x = x0
+        while x <= x1 do
+            dx = (x as f64) - cx
+            dy = (y as f64) - cy
+            q = (dx * dx + dy * dy) / (r * r)
+            if q < 1.0 then pk_add(x, y, color, ((1.0 - q) * (1.0 - q) * (a as f64)) as u32) end
+            x <- x + 1
+        end
+        y <- y + 1
+    end
+end
+
+-- Adds a filled rectangle of a colour at a of 256.
+proc pk_rect(x: u64, y: u64, w: u64, h: u64, color: u32, a: u32) in any
+    for yy in y .. y + h do
+        for xx in x .. x + w do
+            pk_add(xx as i64, yy as i64, color, a)
+        end
+    end
+end
+
+-- Darkens a rectangle of the frame to a share of 256, behind a text.
+proc pk_dim(x: u64, y: u64, w: u64, h: u64, keep: u32) in any
+    for yy in y .. y + h do
+        if yy >= pk_fh then break end
+        for xx in x .. x + w do
+            if xx >= pk_fw then break end
+            i = yy * pk_fw + xx
+            pk_fb[i] <- pk_mix_c(pk_fb[i], 0x000000, 256 - keep)
+        end
+    end
+end
+
+-- A glowing line: the two pixels of an antialiased line at full strength and a halo beside them, cut to the window.
+proc pk_line(ax: f64, ay: f64, bx: f64, by: f64, color: u32, a: u32) in any
+    if a == 0 then return end
+    xmax = (pk_fw as f64) + 1.0
+    ymax = (pk_fh as f64) + 1.0
+    if (ax < -2.0 and bx < -2.0) or (ay < -2.0 and by < -2.0) or (ax > xmax and bx > xmax) or (ay > ymax and by > ymax) then return end
+    dx = bx - ax
+    dy = by - ay
+    var n = (pk_maxf(pk_absf(dx), pk_absf(dy))) as u64 + 1
+    if n > 4000 then n <- 4000 end
+    fa = a as f64
+    steep = pk_absf(dy) > pk_absf(dx)
+    for i in 0 .. n + 1 do
+        t = (i as f64) / (n as f64)
+        x = ax + dx * t
+        y = ay + dy * t
+        if steep then
+            xb = pk_floorf(x)
+            f = x - xb
+            xi = xb as i64
+            yi = pk_floorf(y + 0.5) as i64
+            pk_add(xi, yi, color, ((1.0 - f) * fa) as u32)
+            pk_add(xi + 1, yi, color, (f * fa) as u32)
+            pk_add(xi - 1, yi, color, ((1.0 - f) * fa * PK_GLOW) as u32)
+            pk_add(xi + 2, yi, color, (f * fa * PK_GLOW) as u32)
+        else
+            yb = pk_floorf(y)
+            f = y - yb
+            yi = yb as i64
+            xi = pk_floorf(x + 0.5) as i64
+            pk_add(xi, yi, color, ((1.0 - f) * fa) as u32)
+            pk_add(xi, yi + 1, color, (f * fa) as u32)
+            pk_add(xi, yi - 1, color, ((1.0 - f) * fa * PK_GLOW) as u32)
+            pk_add(xi, yi + 2, color, (f * fa * PK_GLOW) as u32)
+        end
+    end
+end
+
+-- A circle of 24 lines.
+proc pk_circle(cx: f64, cy: f64, r: f64, color: u32, a: u32) in any
+    var px = cx + r
+    var py = cy
+    for k in 1 .. 25 do
+        t = (k as f64) * PK_TAU / 24.0
+        nx = cx + r * pk_cos(t)
+        ny = cy + r * pk_sin(t)
+        pk_line(px, py, nx, ny, color, a)
+        px <- nx
+        py <- ny
+    end
+end
+
+-- Texts in the kernel's 8 x 8 font, each pixel a square of scale, added at full strength; the x after them.
+proc pk_text(x: u64, y: u64, p: @u8, n: u64, scale: u64, color: u32) -> u64 in any
+    var at = x
+    for i in 0 .. n do
+        var g = p[i]
+        if g < 32 or (g > 126 and g < 160) then g <- ' ' end
+        base = (g - 32) as u64 * 8
+        for row in 0 .. 8 do
+            bits = pk_font[base + row] as u64
+            for col in 0 .. 8 do
+                if bits & (0x80 >> col) != 0 then pk_rect(at + col * scale, y + row * scale, scale, scale, color, 256) end
+            end
+        end
+        at <- at + 8 * scale
+    end
+    return at
+end
+
+proc pk_str(x: u64, y: u64, s: str, scale: u64, color: u32) -> u64 in any
+    return pk_text(x, y, &s.bytes[0], s.len, scale, color)
+end
+
+-- The x where a text of n letters stands centred across the window.
+proc pk_mid_x(n: u64, scale: u64) -> u64 in any
+    w = n * 8 * scale
+    if pk_fw > w then return (pk_fw - w) / 2 end
+    return 0
+end
+
+-- A text centred across the window.
+proc pk_str_mid(y: u64, s: str, scale: u64, color: u32) in any
+    pk_str(pk_mid_x(s.len, scale), y, s, scale, color)
+end
+
+-- A number without zeros in front; the x after it.
+proc pk_num(x: u64, y: u64, v: u64, scale: u64, color: u32) -> u64 in any
+    var buf: [u8; 20]
+    var n: u64 = 0
+    var left = v
+    loop
+        buf[n] <- '0' + (left % 10) as u8
+        n <- n + 1
+        left <- left / 10
+        if left == 0 or n >= 20 then break end
+    end
+    var out: [u8; 20]
+    for i in 0 .. n do out[i] <- buf[n - 1 - i] end
+    return pk_text(x, y, &out[0], n, scale, color)
+end
+
+-- The largest text scale, at most most, at which n letters fit in the share of the window's width.
+proc pk_fit_scale(n: u64, most: u64, share: u64) -> u64 in any
+    var s = most
+    while s > 1 and n * 8 * s > pk_fw * share / 100 do s <- s - 1 end
+    return s
+end
