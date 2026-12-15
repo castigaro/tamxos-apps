@@ -87,7 +87,9 @@ der Pause verlässt GIVE UP das Match ohne Ergebnis. Alle fünf Sekunden
 schreibt das Spiel seine Bildrate ins Log, `tamxpuck: fps …` in
 `log <id>`, mit den Millisekunden, die ein Bild in den Takten, im
 Zeichnen und im Flush verbringt, und der längsten Lücke beim Füttern
-des Tons.
+des Tons. `start /programs/tamxpuck blind` öffnet kein Fenster und lässt
+Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
+(`tamxpuck: headless …`), wie dort, wo es kein Fenster bekommt.
 
 ## Wie es gebaut ist
 

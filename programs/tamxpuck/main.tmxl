@@ -1,4 +1,4 @@
--- TamX Puck: air hockey in a floating arena against six opponents of a sci-fi world, three free from the start and three more once those are beaten; start /programs/tamxpuck from a desktop session or its icon. The mouse moves the paddle, Esc pauses, F11 switches the full screen, and on a phone a finger drags the paddle.
+-- TamX Puck: air hockey in a floating arena against six opponents of a sci-fi world, three free from the start and three more once those are beaten; start /programs/tamxpuck from a desktop session or its icon. The mouse moves the paddle, Esc pauses, F11 switches the full screen, and on a phone a finger drags the paddle; start /programs/tamxpuck blind plays a match of two opponents into the log.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -75,6 +75,7 @@ static pk_ms_tick : u64
 static pk_ms_draw : u64
 static pk_ms_flush : u64
 static pk_save_buf : [u8; 128]
+static pk_args : [u8; 64]
 static pk_file : FileReq
 
 proc pk_log_num(text: str, v: u64) in any
@@ -665,7 +666,7 @@ proc pk_draw() in any
     end
 end
 
--- Without a window, as under tamxlc run: a match of the first two opponents from a fixed seed, its result in the log.
+-- With the word blind or without a window, as under tamxlc run: a match of the first two opponents from a fixed seed, its result in the log.
 proc pk_headless() -> u64 in any
     ticks = pk_sim_match(0, 1, 1, 120 * 600)
     pk_log_num("tamxpuck: headless ", pk_score[PK_NEAR])
@@ -676,6 +677,8 @@ proc pk_headless() -> u64 in any
 end
 
 proc kmain(u: u64) -> u64 in boot
+    na = sys_args(&pk_args[0], 64)
+    if na >= 5 and pk_args[0] == 'b' and pk_args[1] == 'l' and pk_args[2] == 'i' and pk_args[3] == 'n' and pk_args[4] == 'd' then return pk_headless() end
     title = "TamX Puck"
     sys_font(&pk_font[0], SYS_FONT_BYTES)
     area = ui_win_area(PK_START_W, PK_START_H)

@@ -85,7 +85,9 @@ directory, your home when the icon starts the game. In the pause, GIVE
 UP leaves the match without a result. Every five seconds the game logs
 its frame rate, `tamxpuck: fps …` in `log <id>`, with the milliseconds a
 frame spends in the ticks, the drawing and the flush, and the longest
-gap in feeding the sound.
+gap in feeding the sound. `start /programs/tamxpuck blind` opens no
+window and plays Glimm against Brakk from a fixed seed, its result in
+the log (`tamxpuck: headless …`), as it does where it gets no window.
 
 ## How it is built
 

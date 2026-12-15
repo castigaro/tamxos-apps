@@ -1,4 +1,4 @@
-﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends and plays a match blind from SSH, and their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends and plays a match blind from SSH with the word blind, and their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
@@ -292,9 +292,9 @@ try {
     $done = Ends-Done $pidP
     Check $done.Ok "ps shows tamxpuck done with 0" $done.Output
 
-    # 6: Started from SSH without a window, TamX Puck plays Glimm against Brakk from its fixed seed, which ends 4 to 7 after 32894 ticks as on the developer machine.
-    $blindId = Started (Remote "start /programs/tamxpuck")
-    Check ($blindId -ne "0") "tamxpuck started without a window" ""
+    # 6: Started from SSH with the word blind, TamX Puck plays Glimm against Brakk from its fixed seed without a window, which ends 4 to 7 after 32894 ticks as on the developer machine.
+    $blindId = Started (Remote "start /programs/tamxpuck blind")
+    Check ($blindId -ne "0") "tamxpuck started blind" ""
     $log = Wait-Log $blindId "tamxpuck: headless" 120
     Check ($log -match "tamxpuck: headless 4:7 ticks 32894") "the blind match ended 4:7 after 32894 ticks" $log
 
