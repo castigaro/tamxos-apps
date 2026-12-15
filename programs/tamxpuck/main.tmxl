@@ -78,8 +78,9 @@ static pk_ms_tick : u64
 static pk_ms_draw : u64
 static pk_ms_flush : u64
 static pk_save_buf : [u8; 128]
--- The music's volume before M silenced it.
+-- The music's volume before M silenced it, and the piece the jukebox plays.
 static pk_music_back : u64
+static pk_jukebox : u64
 static pk_banner : u64
 static pk_banner_t : f64
 static pk_args : [u8; 64]
@@ -149,6 +150,7 @@ end
 proc pk_to_title() in any
     pk_set_state(PK_ST_TITLE)
     pk_sel <- 0
+    pk_jukebox <- 0
     pk_take_mouse(false)
     pk_music_track(0)
     pk_title_match()
@@ -256,17 +258,42 @@ proc pk_over_done() in any
     pk_to_select()
 end
 
--- The entries of the menu shown: PLAY, MODE, MUSIC, EFFECTS and QUIT on the title, RESUME, MUSIC, EFFECTS and GIVE UP in the pause.
+-- The entries of the menu shown: PLAY, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT on the title, RESUME, MUSIC, EFFECTS and GIVE UP in the pause.
 proc pk_menu_items() -> u64 in any
-    if pk_state == PK_ST_TITLE then return 5 end
+    if pk_state == PK_ST_TITLE then return 6 end
     return 4
 end
 
--- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music's volume, 3 the effects' volume, 4 quit or give up.
+-- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music's volume, 3 the effects' volume, 4 quit or give up, 5 the jukebox.
 proc pk_menu_role(k: u64) -> u64 in any
-    if pk_state == PK_ST_TITLE then return k end
+    if pk_state == PK_ST_TITLE then
+        if k == 4 then return 5 end
+        if k == 5 then return 4 end
+        return k
+    end
     if k == 0 then return 0 end
     return k + 1
+end
+
+-- The name of piece k: the menus' or an opponent's.
+proc pk_piece_name(k: u64) -> str in any
+    if k == 0 then return "MENU" end
+    return pk_foe_name(k - 1)
+end
+
+-- The jukebox plays the previous or the next of the seven pieces, the opponents' too before they are free.
+proc pk_jukebox_step(up: bool) in any
+    if up then
+        pk_jukebox <- (pk_jukebox + 1) % PK_TRACKS
+    elif pk_jukebox == 0 then
+        pk_jukebox <- PK_TRACKS - 1
+    else
+        pk_jukebox <- pk_jukebox - 1
+    end
+    pk_music_track(pk_jukebox)
+    sys_print("tamxpuck: jukebox ")
+    sys_print(pk_piece_name(pk_jukebox))
+    sys_print("\n")
 end
 
 -- Turns the music's or the effects' volume one step down or up, keeps it and lets the effects be heard at their new volume.
@@ -312,6 +339,8 @@ proc pk_choose(k: u64) in any
         pk_toggle_mode()
     elif r == 2 or r == 3 then
         pk_volume_step(r, true)
+    elif r == 5 then
+        pk_jukebox_step(true)
     elif r == 4 then
         if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
     end
@@ -329,6 +358,7 @@ proc pk_menu_label(k: u64) -> str in any
     end
     if r == 2 then return "MUSIC" end
     if r == 3 then return "EFFECTS" end
+    if r == 5 then return "JUKEBOX" end
     if pk_state == PK_ST_TITLE then return "QUIT" end
     return "GIVE UP"
 end
@@ -358,7 +388,13 @@ proc pk_press(x: u64, y: u64) in any
         if at < pk_menu_items() then
             pk_sel <- at
             r = pk_menu_role(at)
-            if r == 2 or r == 3 then pk_volume_step(r, x >= pk_w / 2) else pk_choose(at) end
+            if r == 2 or r == 3 then
+                pk_volume_step(r, x >= pk_w / 2)
+            elif r == 5 then
+                pk_jukebox_step(x >= pk_w / 2)
+            else
+                pk_choose(at)
+            end
         end
     elif st == PK_ST_SELECT then
         at = pk_list_at(y, pk_h, pk_ui)
@@ -423,7 +459,9 @@ proc pk_on_key(code: u64, down: bool) in any
             pk_music_mute()
         elif code == PK_K_LEFT or code == PK_K_A or code == PK_K_RIGHT or code == PK_K_D then
             r = pk_menu_role(pk_sel)
-            if r == 2 or r == 3 then pk_volume_step(r, code == PK_K_RIGHT or code == PK_K_D) end
+            up = code == PK_K_RIGHT or code == PK_K_D
+            if r == 2 or r == 3 then pk_volume_step(r, up) end
+            if r == 5 then pk_jukebox_step(up) end
         end
     elif st == PK_ST_SELECT then
         if code == PK_K_UP or code == PK_K_W then
@@ -644,6 +682,10 @@ proc pk_draw_menu() in any
             pk_draw_volume(y, label, v, k == pk_sel)
             continue
         end
+        if r == 5 then
+            pk_draw_jukebox(y, k == pk_sel)
+            continue
+        end
         if k == pk_sel then
             x = pk_mid_x(label.len + 4, sc)
             pk_str(x, y, ">", sc, 0xFFE27A)
@@ -672,6 +714,21 @@ proc pk_draw_volume(y: u64, label: str, v: u64, chosen: bool) in any
         pk_rect(x + i * 5 * sc, y + sc, 4 * sc, 6 * sc, color, a)
     end
     pk_str(x + 50 * sc, y, " +", sc, 0xFFE27A)
+end
+
+-- The jukebox's row of the menu: the name of the piece playing between a minus and a plus.
+proc pk_draw_jukebox(y: u64, chosen: bool) in any
+    u = pk_ui
+    name = pk_piece_name(pk_jukebox)
+    n = 2 + 9 + name.len + 2
+    var sc = u + 1
+    if n * 8 * sc > pk_w * 95 / 100 then sc <- u end
+    var color: u32 = 0x8CB4E8
+    if chosen then color <- 0xFFFFFF end
+    var x = pk_str(pk_mid_x(n, sc), y, "- ", sc, 0xFFE27A)
+    x <- pk_str(x, y, "JUKEBOX: ", sc, color)
+    x <- pk_str(x, y, name, sc, color)
+    pk_str(x, y, " +", sc, 0xFFE27A)
 end
 
 -- The help at the bottom, on two lines when one is wider than the window.

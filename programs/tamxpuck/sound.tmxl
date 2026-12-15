@@ -22,12 +22,11 @@ const PK_FX_LOSE: u64 = 5
 const PK_FX_BLIP: u64 = 6
 const PK_FX_SPARK: u64 = 7
 const PK_FX_KICK: u64 = 8
-const PK_FX_RIM: u64 = 9
-const PK_FX_ITEM: u64 = 10
-const PK_FX_TAKE: u64 = 11
-const PK_FX_WARN: u64 = 12
-const PK_FX_PORTAL: u64 = 13
-const PK_FXS: u64 = 14
+const PK_FX_ITEM: u64 = 9
+const PK_FX_TAKE: u64 = 10
+const PK_FX_WARN: u64 = 11
+const PK_FX_PORTAL: u64 = 12
+const PK_FXS: u64 = 13
 const PK_FX_BYTES: u64 = 524288
 
 -- The channels: the pads glide from chord to chord on three, the bass changes between two and the lead goes round four, so that no note starts on a channel that still sounds.
@@ -46,8 +45,8 @@ static pk_place_at : u64
 static pk_pump_last : u64
 static pk_pump_gap : u64
 static pk_fx : [u8; 524288]
-static pk_fx_at : [u64; 14]
-static pk_fx_len : [u64; 14]
+static pk_fx_at : [u64; 13]
+static pk_fx_len : [u64; 13]
 static pk_fx_end : u64
 static pk_noise : u64
 static pk_mus_step : u64
@@ -59,14 +58,13 @@ static pk_bass_at : u64
 static pk_lead_note : u64
 static pk_lead_at : u64
 static pk_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
--- Each piece: the mixer's frames of a sixteenth at 48 kHz, its pads and bass (0 soft, 1 bright, 2 dark), its lead's instrument (flute, bell, brass, reed, pluck, ocarina), its bass's rhythm in eighths (1 root, 2 its octave, 3 its fifth, 4 let go, 0 hold), the eighths of its kick and its rim as bits, and its kick's loudness.
+-- Each piece: the mixer's frames of a sixteenth at 48 kHz, its pads and bass (0 soft, 1 bright, 2 dark), its lead's instrument (flute, bell, brass, reed, pluck, ocarina), its bass's rhythm in eighths (1 root, 2 its octave, 3 its fifth, 4 let go, 0 hold), the eighths of its kick as bits and its kick's loudness; the menus, Glimm, Ix & Ox and Ombra have none.
 static pk_trk_step : [u64; 7] = [7500, 9474, 7826, 5625, 6207, 10000, 6923]
 static pk_trk_set : [u64; 7] = [0, 0, 2, 1, 1, 2, 1]
 static pk_trk_voice : [u64; 7] = [0, 1, 2, 3, 4, 5, 2]
 static pk_trk_bassp : [u64; 56] = [1, 0, 0, 0, 3, 0, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 2, 0, 1, 0, 0, 1, 0, 0, 2, 0, 1, 4, 2, 4, 1, 4, 3, 4, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0]
-static pk_trk_kick : [u64; 7] = [0x11, 0, 0x55, 0x49, 0x11, 0, 0x11]
-static pk_trk_rim : [u64; 7] = [0, 0, 0, 0x44, 0x64, 0, 0]
-static pk_trk_kick_vol : [u64; 7] = [110, 0, 180, 150, 130, 0, 160]
+static pk_trk_kick : [u64; 7] = [0, 0, 0x55, 0x49, 0, 0, 0x11]
+static pk_trk_kick_vol : [u64; 7] = [0, 0, 150, 120, 0, 0, 130]
 -- The pieces' eight chords: the bass's roots and the pads' three notes, seven pieces one after another.
 static pk_trk_bass : [u64; 56] = [38, 35, 43, 45, 38, 42, 43, 45, 40, 40, 37, 45, 40, 44, 45, 47, 40, 40, 36, 38, 40, 43, 45, 47, 45, 46, 45, 43, 45, 46, 38, 45, 36, 45, 41, 43, 36, 40, 41, 43, 38, 34, 43, 45, 38, 39, 43, 45, 38, 34, 41, 36, 38, 34, 43, 45]
 static pk_trk_pad : [u64; 168] = [57, 61, 66, 57, 62, 66, 59, 62, 66, 57, 61, 64, 57, 61, 66, 57, 61, 64, 59, 62, 66, 57, 62, 64, 56, 59, 63, 54, 58, 61, 56, 59, 64, 56, 61, 64, 56, 59, 63, 54, 59, 63, 56, 61, 64, 59, 64, 66, 52, 55, 59, 52, 55, 59, 52, 55, 60, 54, 57, 62, 52, 55, 59, 55, 59, 62, 52, 57, 60, 54, 59, 63, 57, 61, 64, 58, 62, 65, 57, 61, 64, 55, 58, 62, 57, 61, 64, 58, 62, 65, 57, 62, 65, 57, 61, 64, 55, 60, 64, 57, 60, 64, 57, 60, 65, 55, 59, 62, 55, 60, 64, 56, 59, 62, 57, 60, 65, 55, 59, 65, 50, 53, 57, 50, 53, 57, 50, 55, 58, 49, 52, 57, 50, 53, 57, 51, 55, 58, 50, 55, 58, 49, 52, 57, 57, 62, 65, 58, 62, 65, 57, 60, 65, 55, 60, 64, 57, 62, 65, 58, 62, 65, 55, 58, 62, 57, 61, 64]
@@ -136,7 +134,7 @@ proc pk_fx_glide(k: u64, secs: f64, f0: f64, f1: f64, level: f64) in any
     pk_fx_done(k)
 end
 
--- Builds every effect: a paddle's knock, a rail's tick, short tones and chords for goals, ends and the arena, a blip, and the kick and rim of the music.
+-- Builds every effect: a paddle's knock, a rail's tick, short tones and chords for goals, ends and the arena, a blip, and the kick of the music.
 proc pk_fx_make() in any
     pk_noise <- 0x9E3779B97F4A7C15
     rate = PK_RATE as f64
@@ -197,29 +195,18 @@ proc pk_fx_make() in any
     notes[1] <- 1318.5
     notes[2] <- 1568.0
     pk_fx_chord(PK_FX_SPARK, 0.8, &notes[0], 3, 0.02)
-    -- The kick: a sine falling from 150 to 45 Hz that swells in over 3 ms, so that it thumps without a click.
-    n <- pk_fx_begin(PK_FX_KICK, 0.22)
+    -- The kick: a short dull thump at 60 Hz that drops only to 50 Hz in its first 20 ms, so that it does not bubble, swelling in over 3 ms so that it does not click.
+    n <- pk_fx_begin(PK_FX_KICK, 0.14)
     ph <- 0.0
     for i in 0 .. n do
         t = (i as f64) / (n as f64)
-        f = 45.0 + 105.0 * (1.0 - t) * (1.0 - t) * (1.0 - t)
+        var f = 50.0
+        if i < 441 then f <- 60.0 - 10.0 * (i as f64) / 441.0 end
         ph <- ph + PK_TAU * f / rate
-        e = (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 66.0)
-        pk_fx_put(PK_FX_KICK, i, pk_sin(ph) * e * 0.95)
+        e = (1.0 - t) * (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 66.0)
+        pk_fx_put(PK_FX_KICK, i, (pk_sin(ph) * 0.85 + pk_sin(ph * 2.0) * 0.15) * e)
     end
     pk_fx_done(PK_FX_KICK)
-    -- A rim: a short wooden click, a tone at 1650 Hz over a body at 420 Hz.
-    n <- pk_fx_begin(PK_FX_RIM, 0.05)
-    ph <- 0.0
-    ph2 <- 0.0
-    for i in 0 .. n do
-        t = (i as f64) / (n as f64)
-        ph <- ph + PK_TAU * 1650.0 / rate
-        ph2 <- ph2 + PK_TAU * 420.0 / rate
-        e = (1.0 - t) * (1.0 - t) * (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 22.0)
-        pk_fx_put(PK_FX_RIM, i, (pk_sin(ph) * 0.5 + pk_sin(ph2) * 0.45) * e)
-    end
-    pk_fx_done(PK_FX_RIM)
     -- A thing appears: a soft pop.
     pk_fx_glide(PK_FX_ITEM, 0.08, 760.0, 520.0, 0.45)
     -- A thing taken: a quick rise.
@@ -353,7 +340,7 @@ proc pk_stop(c: u64, held: @u64) in any
     held[0] <- 0
 end
 
--- One sixteenth of the current piece: the pads glide to the bar's chord, the bass and the lead play their eighths, each new note on the next of their channels, and the kick and rim from the fifth bar.
+-- One sixteenth of the current piece: the pads glide to the bar's chord, the bass and the lead play their eighths, each new note on the next of their channels, and the kick from the fifth bar.
 proc pk_mus_tick() in any
     t = pk_track
     step = pk_mus_step % 16
@@ -390,9 +377,7 @@ proc pk_mus_tick() in any
             pk_lead_at <- (pk_lead_at + 1) % PK_LEAD_CHANNELS
             pk_start(PK_CH_LEAD + pk_lead_at, &pk_lead_note, lead)
         end
-        bit = 1 << eighth
-        if pk_trk_kick[t] & bit != 0 then pk_music_drum(PK_FX_KICK, pk_trk_kick_vol[t]) end
-        if pk_trk_rim[t] & bit != 0 then pk_music_drum(PK_FX_RIM, 80) end
+        if pk_trk_kick[t] & (1 << eighth) != 0 then pk_music_drum(PK_FX_KICK, pk_trk_kick_vol[t]) end
     end
     pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
 end

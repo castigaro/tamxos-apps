@@ -193,7 +193,7 @@ proc t_places() -> u64 in any
         h = t_hs[i]
         var u: u64 = 1
         if w >= 900 and h >= 560 then u <- 2 end
-        if pk_menu_top(h, u, 5) + 5 * pk_menu_row(u) > h - 20 * u then return 15 end
+        if pk_menu_top(h, u, 6) + 6 * pk_menu_row(u) > h - 20 * u then return 15 end
         top = pk_list_top(h, u)
         row = pk_list_row(h, u)
         if top + 6 * row > h - 14 * u then return 15 end

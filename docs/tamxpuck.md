@@ -97,12 +97,15 @@ chooses. On a tall screen the camera looks down more steeply, so the
 table fills it.
 
 The title shows two opponents playing each other behind the menu:
-PLAY, MODE, MUSIC, EFFECTS and QUIT. PLAY opens the list of opponents;
+PLAY, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT. PLAY opens the list of opponents;
 the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
 MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
 `D` turn them down and up, Enter up, and a click or a tap left of the
 middle down and right of it up; the effects sound at their new volume
-as they change. Beaten opponents are marked; the progress, with the
+as they change. JUKEBOX plays the seven pieces in turn, the menus'
+and each opponent's, also before the opponent is free: right, Enter
+or a click right of the middle goes to the next, left to the one
+before. Beaten opponents are marked; the progress, with the
 mode and the volumes, is kept in `tamxpuck.save` in the working
 directory, your home when the icon starts the game. The pause has
 RESUME, MUSIC, EFFECTS and GIVE UP, which leaves the match without a
@@ -212,7 +215,9 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
   Solenne majestic with brass, the menus calm with a flute. They share
   one sequencer (`pk_mus_tick`): eight chords of pads that glide from
   chord to chord, a bass in the piece's rhythm, the lead from the fifth
-  bar, and in some a soft kick and a rim; none has a snare or hats.
+  bar, and for Brakk, Vessa and Solenne a short dull kick; none has a
+  snare, a rim or hats. The kick drops only from 60 to 50 Hz, since a
+  long fall of its pitch sounds like bubbling.
 - The synthesizer starts a note's wave anew, which clicks on a channel
   that still sounds; so the pads only change pitch, and each new bass
   and lead note starts on the next of their channels, two for the bass

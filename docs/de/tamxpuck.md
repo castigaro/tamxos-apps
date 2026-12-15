@@ -100,12 +100,15 @@ Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
 steiler hinab, damit der Tisch ihn füllt.
 
 Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
-PLAY, MODE, MUSIC, EFFECTS und QUIT. PLAY öffnet die Liste der Gegner;
+PLAY, MODE, MUSIC, EFFECTS, JUKEBOX und QUIT. PLAY öffnet die Liste der Gegner;
 die Pfeile oder `W` und `S`, Enter oder ein Klick wählen, Esc geht
 zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
 rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
 ein Klick oder Tippen links der Mitte leiser, rechts davon lauter; die
-Effekte klingen beim Ändern in ihrer neuen Lautstärke. Besiegte Gegner
+Effekte klingen beim Ändern in ihrer neuen Lautstärke. JUKEBOX spielt
+die sieben Stücke der Reihe nach, das der Menüs und das jedes Gegners,
+auch bevor der Gegner frei ist: rechts, Enter oder ein Klick rechts der
+Mitte geht zum nächsten, links zum vorigen. Besiegte Gegner
 sind markiert; der Fortschritt steht mit dem Modus und den Lautstärken
 in `tamxpuck.save` im Arbeitsverzeichnis, deinem Home, wenn das Symbol
 das Spiel startet. Die Pause hat RESUME, MUSIC, EFFECTS und GIVE UP,
@@ -225,8 +228,9 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
   Menüs ruhig mit einer Flöte. Sie teilen sich einen Sequenzer
   (`pk_mus_tick`): acht Akkorde aus Flächen, die von Akkord zu Akkord
   gleiten, einen Bass im Rhythmus des Stücks, die Melodie ab dem
-  fünften Takt und in manchen einen weichen Kick und einen Rim; keines
-  hat Snare oder Hi-Hats.
+  fünften Takt und bei Brakk, Vessa und Solenne einen kurzen dumpfen
+  Kick; keines hat Snare, Rim oder Hi-Hats. Der Kick fällt nur von 60
+  auf 50 Hz, denn ein langer Fall seiner Tonhöhe klingt wie Blubbern.
 - Der Synthesizer beginnt die Welle eines Tons neu, und das knackt auf
   einem Kanal, der noch klingt; deshalb ändern die Flächen nur ihre
   Tonhöhe, und jeder neue Ton von Bass und Melodie beginnt auf dem
