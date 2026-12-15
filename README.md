@@ -28,7 +28,8 @@ Installing always means copying a folder: a program's to
 with a download has a rolling release `<name>-latest` whose
 `<name>.zip` always holds the newest version; `scripts/release-app.ps1
 -Name <name>` builds that ZIP and with `-Publish` replaces it. TamX
-Invaders has one, `tamxinvaders-latest`.
+Invaders has one, `tamxinvaders-latest`, and TamX Puck,
+`tamxpuck-latest`.
 
 ## Testing and the scripts
 

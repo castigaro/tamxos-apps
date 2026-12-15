@@ -11,9 +11,11 @@ Decision: [ADR 0004](decisions/0004-tamx-puck.md). German:
 The game needs TamXOs 1.4.0 or later; `version` in a shell names the
 running one. It needs nothing else.
 
-1. Get the folder `tamxpuck` as `programs/tamxpuck` of a checkout.
+1. Get the folder `tamxpuck`: from `tamxpuck.zip` of the release
+   `tamxpuck-latest` of this repository, which always carries the
+   newest version, or as `programs/tamxpuck` of a checkout.
 2. Copy it to `/programs/` on the TamXOs, as an admin, since only admins
-   may create entries there. Without a network, put it on a FAT32 or
+   may create entries there. Without a network, unzip it onto a FAT32 or
    exFAT USB stick, plug the stick in and mount it (`mount` lists the
    partitions and asks which one), then copy it:
 

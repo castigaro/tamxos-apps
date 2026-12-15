@@ -11,10 +11,12 @@ Englisch: [tamxpuck.md](../tamxpuck.md).
 Das Spiel braucht TamXOs ab 1.4.0; `version` in einer Shell nennt das
 laufende. Sonst braucht es nichts.
 
-1. Den Ordner `tamxpuck` als `programs/tamxpuck` eines Checkouts holen.
+1. Den Ordner `tamxpuck` besorgen: aus `tamxpuck.zip` des Releases
+   `tamxpuck-latest` dieses Repositorys, das immer die neueste Version
+   führt, oder als `programs/tamxpuck` eines Checkouts.
 2. Ihn nach `/programs/` auf dem TamXOs kopieren, als Admin, denn nur
-   Admins dürfen dort Einträge anlegen. Ohne Netz kommt er auf einen
-   USB-Stick mit FAT32 oder exFAT; den Stick einstecken und einhängen
+   Admins dürfen dort Einträge anlegen. Ohne Netz ihn auf einen
+   USB-Stick mit FAT32 oder exFAT entpacken, den Stick einstecken und einhängen
    (`mount` zeigt die Partitionen und fragt, welche), dann kopieren:
 
    ```

@@ -29,7 +29,8 @@ Programms nach `/programs/<Name>/`, die Dateien eines Gastsets nach
 `/vm/<Name>/`. Ein Programm mit Download hat ein mitlaufendes Release
 `<Name>-latest`, dessen `<Name>.zip` immer die neueste Version enthält;
 `scripts/release-app.ps1 -Name <Name>` baut dieses ZIP und ersetzt es
-mit `-Publish`. TamX Invaders hat eines, `tamxinvaders-latest`.
+mit `-Publish`. TamX Invaders hat eines, `tamxinvaders-latest`, und
+TamX Puck, `tamxpuck-latest`.
 
 ## Testen und die Skripte
 
