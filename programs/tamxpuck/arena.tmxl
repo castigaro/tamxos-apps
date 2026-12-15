@@ -1,0 +1,347 @@
+-- TamX Puck's arena mode: each opponent's own table (stones, a post, lively rails, a narrow middle, a wandering bumper), its special move after a warning (a decoy, a rock, a turbo shot, a second paddle, a hidden puck, a shrunk paddle or a well), and things on the table that the side whose paddle last touched the puck takes with it (a big paddle, an extra puck, a well, a portal, a bar before the own goal). It uses no services, so puck_test.tmxl runs it on the host.
+
+use "cast.tmxl"
+
+const PK_ITEM_BIG: u64 = 0
+const PK_ITEM_MULTI: u64 = 1
+const PK_ITEM_WELL: u64 = 2
+const PK_ITEM_PORTAL: u64 = 3
+const PK_ITEM_BAR: u64 = 4
+const PK_ITEM_KINDS: u64 = 5
+const PK_ITEM_R: f64 = 5.0
+const PK_ITEM_LIFE: f64 = 8.0
+-- Seconds of charge before an opponent's special move, the charge a conceded goal adds, and the seconds of the warning before it.
+const PK_SP_CHARGE: f64 = 14.0
+const PK_SP_GOAL: f64 = 4.0
+const PK_SP_WARN: f64 = 0.8
+-- What the arena tells the game: a thing appeared, a thing was taken, a special move is coming, a special move begins.
+const PK_AE_ITEM: u64 = 1
+const PK_AE_TAKEN: u64 = 2
+const PK_AE_WARN: u64 = 3
+const PK_AE_MOVE: u64 = 4
+
+static pk_arena : bool
+static pk_arena_foe : u64
+-- The thing on the table: whether there is one, its kind, place and time left, and the time until the next.
+static pk_item_on : bool
+static pk_item_kind : u64
+static pk_item_x : f64
+static pk_item_z : f64
+static pk_item_t : f64
+static pk_item_next : f64
+-- The effects' clocks: a big paddle for each side, the player's shrunk paddle, the decoy, the hidden puck, the turbo shot, the rock and the second paddle.
+static pk_big_t : [f64; 2]
+static pk_shrink_t : f64
+static pk_ghost_t : f64
+static pk_hide_t : f64
+static pk_turbo_t : f64
+static pk_rock_t : f64
+static pk_rock_x : f64
+static pk_rock_z : f64
+static pk_pad2_t : f64
+-- The special move: its charge, the warning's time left, and how many came this match.
+static pk_sp_charge : f64
+static pk_sp_warn : f64
+static pk_sp_count : u64
+-- The last thing taken and by whom, and the last special move, for the banner.
+static pk_taken_kind : u64
+static pk_taken_side : u64
+static pk_move_kind : u64
+static pk_ae_n : u64
+static pk_ae_kind : [u64; 8]
+
+proc pk_arena_event(kind: u64) in any
+    if pk_ae_n >= 8 then return end
+    pk_ae_kind[pk_ae_n] <- kind
+    pk_ae_n <- pk_ae_n + 1
+end
+
+-- The special move opponent k makes this time: Solenne shrinks the paddle and opens a well by turns.
+proc pk_move_of(k: u64, count: u64) -> u64 in any
+    if k == 5 and count % 2 == 1 then return 6 end
+    return k
+end
+
+proc pk_move_name(m: u64) -> str in any
+    if m == 0 then return "DECOY" end
+    if m == 1 then return "ROCK" end
+    if m == 2 then return "TURBO SHOT" end
+    if m == 3 then return "TWO PADDLES" end
+    if m == 4 then return "INTO THE DARK" end
+    if m == 5 then return "SHRINK" end
+    return "GRAVITY"
+end
+
+proc pk_item_name(k: u64) -> str in any
+    if k == PK_ITEM_BIG then return "BIG PADDLE" end
+    if k == PK_ITEM_MULTI then return "EXTRA PUCK" end
+    if k == PK_ITEM_WELL then return "GRAVITY WELL" end
+    if k == PK_ITEM_PORTAL then return "PORTAL" end
+    return "GOAL BAR"
+end
+
+-- The sign shown on a thing: B, +, G, P or a bar.
+proc pk_item_sign(k: u64) -> str in any
+    if k == PK_ITEM_BIG then return "B" end
+    if k == PK_ITEM_MULTI then return "+" end
+    if k == PK_ITEM_WELL then return "G" end
+    if k == PK_ITEM_PORTAL then return "P" end
+    return "#"
+end
+
+proc pk_item_color(k: u64) -> u32 in any
+    if k == PK_ITEM_BIG then return 0x5AFF9A end
+    if k == PK_ITEM_MULTI then return 0xFF3D7F end
+    if k == PK_ITEM_WELL then return 0xB070FF end
+    if k == PK_ITEM_PORTAL then return 0x58D8FF end
+    return 0xFFD040
+end
+
+-- The arena for a match against opponent k, or none in the classic mode: the opponent's table, the clocks at zero and the first thing in six seconds.
+proc pk_arena_start(k: u64, on: bool) in any
+    pk_arena <- on
+    pk_arena_foe <- k
+    pk_item_on <- false
+    pk_item_next <- 6.0
+    pk_big_t[0] <- 0.0
+    pk_big_t[1] <- 0.0
+    pk_shrink_t <- 0.0
+    pk_ghost_t <- 0.0
+    pk_hide_t <- 0.0
+    pk_turbo_t <- 0.0
+    pk_rock_t <- 0.0
+    pk_pad2_t <- 0.0
+    pk_sp_charge <- 0.0
+    pk_sp_warn <- 0.0
+    pk_sp_count <- 0
+    pk_ae_n <- 0
+    pk_rail_e <- PK_RAIL_E
+    if on and k == 2 then pk_rail_e <- 1.0 end
+    pk_arena_obstacles()
+end
+
+-- The bumpers of the opponent's table and Brakk's rock while it lies there.
+proc pk_arena_obstacles() in any
+    pk_obs_n <- 0
+    if not pk_arena then return end
+    k = pk_arena_foe
+    if k == 1 then
+        pk_obs_add(-28.0, 0.0, 4.5)
+        pk_obs_add(28.0, 0.0, 4.5)
+    elif k == 3 then
+        pk_obs_add(0.0, 0.0, 5.0)
+    elif k == 4 then
+        pk_obs_add(-48.0, 0.0, 9.0)
+        pk_obs_add(48.0, 0.0, 9.0)
+    elif k == 5 then
+        pk_obs_add(30.0 * pk_sin(pk_time * 0.8), 0.0, 4.5)
+    end
+    if pk_rock_t > 0.0 then pk_obs_add(pk_rock_x, pk_rock_z, 6.0) end
+end
+
+proc pk_obs_add(x: f64, z: f64, r: f64) in any
+    if pk_obs_n >= PK_OBSTACLES then return end
+    pk_obs_x[pk_obs_n] <- x
+    pk_obs_z[pk_obs_n] <- z
+    pk_obs_r[pk_obs_n] <- r
+    pk_obs_n <- pk_obs_n + 1
+end
+
+-- Whether (x, z) keeps clear of every bumper by room.
+proc pk_obs_clear(x: f64, z: f64, room: f64) -> bool in any
+    for k in 0 .. pk_obs_n do
+        dx = x - pk_obs_x[k]
+        dz = z - pk_obs_z[k]
+        rr = pk_obs_r[k] + room
+        if dx * dx + dz * dz < rr * rr then return false end
+    end
+    return true
+end
+
+-- Opponent k's special move begins.
+proc pk_move_start(m: u64) in any
+    pk_move_kind <- m
+    if m == 0 then
+        pk_ghost_t <- 3.0
+    elif m == 1 then
+        pk_rock_x <- pk_rands() * 30.0
+        pk_rock_z <- -30.0 - pk_randf() * 35.0
+        dx = pk_rock_x - pk_puck.x
+        dz = pk_rock_z - pk_puck.z
+        if dx * dx + dz * dz < 196.0 then pk_rock_x <- -pk_rock_x end
+        pk_rock_t <- 6.0
+    elif m == 2 then
+        pk_turbo_t <- 3.0
+    elif m == 3 then
+        pk_pad2_t <- 6.0
+        pk_pad2_on <- true
+        p = &pk_pads[2]
+        p.x <- 22.0
+        p.z <- PK_HALF_L - 12.0
+        p.tx <- p.x
+        p.tz <- p.z
+        p.vx <- 0.0
+        p.vz <- 0.0
+    elif m == 4 then
+        pk_hide_t <- 4.0
+    elif m == 5 then
+        pk_shrink_t <- 6.0
+    else
+        pk_well_x <- 0.0
+        pk_well_z <- -55.0
+        pk_well_t <- 5.0
+    end
+    pk_arena_event(PK_AE_MOVE)
+end
+
+-- The side whose paddle touched the puck last takes thing k at the place of the puck i that ran into it.
+proc pk_item_take(k: u64, side: u64, i: u64) in any
+    pc = pk_puck_at(i)
+    ahead = pk_ahead(side)
+    if k == PK_ITEM_BIG then
+        pk_big_t[side] <- 8.0
+    elif k == PK_ITEM_MULTI then
+        c = pk_cos(0.6)
+        s = pk_sin(0.6)
+        pk_extra_add(pk_item_x, pk_item_z, pc.vx * c - pc.vz * s, pc.vx * s + pc.vz * c)
+    elif k == PK_ITEM_WELL then
+        pk_well_x <- 0.0
+        pk_well_z <- ahead * 55.0
+        pk_well_t <- 6.0
+    elif k == PK_ITEM_PORTAL then
+        pk_portal_ax <- pk_item_x
+        pk_portal_az <- pk_item_z
+        pk_portal_bx <- -pk_item_x * 0.5
+        pk_portal_bz <- ahead * 70.0
+        pk_portal_t <- 8.0
+        pc.cool <- PK_PORTAL_WAIT
+    else
+        pk_bar_t[side] <- 6.0
+    end
+    pk_taken_kind <- k
+    pk_taken_side <- side
+    pk_item_on <- false
+    pk_item_next <- 9.0 + pk_randf() * 4.0
+    pk_arena_event(PK_AE_TAKEN)
+end
+
+-- One tick of the arena before the table's: the clocks, the paddles' sizes, the bumpers, a new thing, the opponent's charge, warning and move.
+proc pk_arena_step() in any
+    if not pk_arena then return end
+    dt = PK_DT
+    for s in 0 .. 2 do
+        if pk_big_t[s] > 0.0 then pk_big_t[s] <- pk_big_t[s] - dt end
+    end
+    if pk_shrink_t > 0.0 then pk_shrink_t <- pk_shrink_t - dt end
+    if pk_ghost_t > 0.0 then pk_ghost_t <- pk_ghost_t - dt end
+    if pk_hide_t > 0.0 then pk_hide_t <- pk_hide_t - dt end
+    if pk_rock_t > 0.0 then pk_rock_t <- pk_rock_t - dt end
+    if pk_turbo_t > 0.0 then
+        pk_turbo_t <- pk_turbo_t - dt
+        pk_cap <- PK_PUCK_MAX * 1.45
+    else
+        pk_cap <- PK_PUCK_MAX
+    end
+    if pk_pad2_t > 0.0 then
+        pk_pad2_t <- pk_pad2_t - dt
+        if pk_pad2_t <= 0.0 then pk_pad2_on <- false end
+    end
+    for s in 0 .. 2 do
+        var r = PK_PADDLE_R
+        if pk_big_t[s] > 0.0 then r <- r * 1.4 end
+        if s == PK_NEAR and pk_shrink_t > 0.0 then r <- r * 0.6 end
+        pk_pads[s].r <- r
+    end
+    pk_arena_obstacles()
+    if pk_item_on then
+        pk_item_t <- pk_item_t - dt
+        if pk_item_t <= 0.0 then
+            pk_item_on <- false
+            pk_item_next <- 9.0 + pk_randf() * 4.0
+        end
+    else
+        pk_item_next <- pk_item_next - dt
+        if pk_item_next <= 0.0 then
+            for t in 0 .. 6 do
+                x = pk_rands() * 35.0
+                z = pk_rands() * 30.0
+                if pk_obs_clear(x, z, PK_ITEM_R + 4.0) and not pk_item_on then
+                    pk_item_on <- true
+                    pk_item_x <- x
+                    pk_item_z <- z
+                end
+            end
+            if pk_item_on then
+                pk_item_kind <- pk_rand() % PK_ITEM_KINDS
+                pk_item_t <- PK_ITEM_LIFE
+                pk_arena_event(PK_AE_ITEM)
+            else
+                pk_item_next <- 1.0
+            end
+        end
+    end
+    if pk_sp_warn > 0.0 then
+        pk_sp_warn <- pk_sp_warn - dt
+        if pk_sp_warn <= 0.0 then
+            pk_move_start(pk_move_of(pk_arena_foe, pk_sp_count))
+            pk_sp_count <- pk_sp_count + 1
+            pk_sp_charge <- 0.0
+        end
+        return
+    end
+    busy = pk_ghost_t > 0.0 or pk_hide_t > 0.0 or pk_turbo_t > 0.0 or pk_rock_t > 0.0 or pk_pad2_t > 0.0 or pk_shrink_t > 0.0
+    if busy then return end
+    pk_sp_charge <- pk_sp_charge + dt
+    if pk_sp_charge >= PK_SP_CHARGE then
+        pk_sp_warn <- PK_SP_WARN
+        pk_move_kind <- pk_move_of(pk_arena_foe, pk_sp_count)
+        pk_arena_event(PK_AE_WARN)
+    end
+end
+
+-- After the table's tick: a puck that ran into the thing on the table gives it to the side whose paddle touched it last, and a goal for the player charges the opponent's move.
+proc pk_arena_after() in any
+    if not pk_arena then return end
+    for e in 0 .. pk_ev_n do
+        if pk_ev_kind[e] == PK_EV_GOAL and (pk_ev_v[e] as u64) == PK_NEAR then pk_sp_charge <- pk_sp_charge + PK_SP_GOAL end
+    end
+    if not pk_item_on or pk_last_hit == PK_NONE then return end
+    for i in 0 .. PK_EXTRAS + 1 do
+        pc = pk_puck_at(i)
+        if not pc.live then continue end
+        dx = pc.x - pk_item_x
+        dz = pc.z - pk_item_z
+        rr = PK_PUCK_R + PK_ITEM_R
+        if dx * dx + dz * dz < rr * rr then
+            pk_item_take(pk_item_kind, pk_last_hit, i)
+            return
+        end
+    end
+end
+
+-- The opponent's play for this tick: twice the strike speed during a turbo shot.
+proc pk_arena_play(a: @PkAi) in any
+    if pk_turbo_t > 0.0 then a.power <- a.power * 2.0 end
+end
+
+-- A match of two opponents against each other in the arena of the far one from a seed; the ticks it took, at most ticks.
+proc pk_sim_arena(near_foe: u64, far_foe: u64, seed: u64, ticks: u64) -> u64 in any
+    pk_table_reset(seed)
+    pk_ai_reset()
+    pk_arena_start(far_foe, true)
+    for t in 0 .. ticks do
+        pk_foe_set(near_foe, &pk_sim_ai[0])
+        pk_foe_set(far_foe, &pk_sim_ai[1])
+        pk_arena_play(&pk_sim_ai[1])
+        pk_arena_step()
+        pk_ai_step(PK_NEAR, &pk_sim_ai[0])
+        pk_ai_step(PK_FAR, &pk_sim_ai[1])
+        if pk_pad2_on then pk_ai_keeper(&pk_sim_ai[1]) end
+        pk_table_step()
+        pk_arena_after()
+        pk_ev_n <- 0
+        pk_ae_n <- 0
+        if pk_over then return t + 1 end
+    end
+    return ticks
+end

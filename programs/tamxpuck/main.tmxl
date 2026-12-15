@@ -28,7 +28,10 @@ const PK_ST_PAUSE: u64 = 5
 const PK_ST_OVER: u64 = 6
 const PK_ST_CHAMPION: u64 = 7
 
-const PK_MENU_ITEMS: u64 = 3
+-- The banner over a match: a special move or a thing taken, and its seconds.
+const PK_BANNER_SECS: f64 = 2.0
+const PK_BANNER_MOVE: u64 = 1
+const PK_BANNER_TAKEN: u64 = 2
 
 -- Scan codes of set 1, the arrows with 0x100 for their E0 prefix.
 const PK_K_ESC: u64 = 0x01
@@ -75,6 +78,8 @@ static pk_ms_tick : u64
 static pk_ms_draw : u64
 static pk_ms_flush : u64
 static pk_save_buf : [u8; 128]
+static pk_banner : u64
+static pk_banner_t : f64
 static pk_args : [u8; 64]
 static pk_file : FileReq
 
@@ -150,6 +155,7 @@ end
 proc pk_title_match() in any
     pk_table_reset(sys_uptime_ms() + pk_title_foe)
     pk_ai_reset()
+    pk_arena_start(pk_title_foe, pk_arena_pref)
     pk_foe_set((pk_title_foe + 2) % PK_FREE, &pk_title_near)
     pk_set_pose(PK_POSE_IDLE)
 end
@@ -167,6 +173,7 @@ proc pk_to_select() in any
         end
     end
     pk_table_reset(1)
+    pk_arena_start(0, false)
     pk_set_pose(PK_POSE_IDLE)
     sys_print("tamxpuck: select\n")
 end
@@ -179,6 +186,8 @@ proc pk_choose_foe(k: u64) in any
     pk_music_track(k + 1)
     pk_table_reset(sys_uptime_ms() xor sys_time(TIME_UTC))
     pk_ai_reset()
+    pk_arena_start(k, pk_arena_pref)
+    pk_banner <- 0
     pk_set_pose(PK_POSE_CHEER)
     pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
     sys_print("tamxpuck: match ")
@@ -245,24 +254,53 @@ proc pk_over_done() in any
     pk_to_select()
 end
 
+-- The entries of the menu shown: PLAY, MODE, MUSIC and QUIT on the title, RESUME, MUSIC and GIVE UP in the pause.
+proc pk_menu_items() -> u64 in any
+    if pk_state == PK_ST_TITLE then return 4 end
+    return 3
+end
+
+-- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music, 3 quit or give up.
+proc pk_menu_role(k: u64) -> u64 in any
+    if pk_state == PK_ST_TITLE then return k end
+    if k == 0 then return 0 end
+    return k + 1
+end
+
+-- Switches between the arena and the classic game and keeps the choice.
+proc pk_toggle_mode() in any
+    pk_arena_pref <- not pk_arena_pref
+    if pk_arena_pref then sys_print("tamxpuck: mode arena\n") else sys_print("tamxpuck: mode classic\n") end
+    pk_progress_save()
+    if pk_state == PK_ST_TITLE then pk_title_match() end
+end
+
 -- Acts on menu entry k of the title or the pause.
 proc pk_choose(k: u64) in any
     pk_fx_play(PK_FX_BLIP, PK_RATE, 120, 128)
-    if k == 0 then
+    r = pk_menu_role(k)
+    if r == 0 then
         if pk_state == PK_ST_TITLE then pk_to_select() else pk_resume() end
-    elif k == 1 then
+    elif r == 1 then
+        pk_toggle_mode()
+    elif r == 2 then
         pk_music_set(not pk_music)
-    elif k == 2 then
+    elif r == 3 then
         if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
     end
 end
 
 proc pk_menu_label(k: u64) -> str in any
-    if k == 0 then
+    r = pk_menu_role(k)
+    if r == 0 then
         if pk_state == PK_ST_TITLE then return "PLAY" end
         return "RESUME"
     end
-    if k == 1 then
+    if r == 1 then
+        if pk_arena_pref then return "MODE: ARENA" end
+        return "MODE: CLASSIC"
+    end
+    if r == 2 then
         if pk_music then return "MUSIC: ON" end
         return "MUSIC: OFF"
     end
@@ -291,8 +329,8 @@ end
 proc pk_press(x: u64, y: u64) in any
     st = pk_state
     if st == PK_ST_TITLE or st == PK_ST_PAUSE then
-        at = pk_menu_at(y, pk_h, pk_ui, PK_MENU_ITEMS)
-        if at < PK_MENU_ITEMS then
+        at = pk_menu_at(y, pk_h, pk_ui, pk_menu_items())
+        if at < pk_menu_items() then
             pk_sel <- at
             pk_choose(at)
         end
@@ -348,9 +386,9 @@ proc pk_on_key(code: u64, down: bool) in any
         if code == PK_K_ESC then pk_pause() end
     elif st == PK_ST_TITLE or st == PK_ST_PAUSE then
         if code == PK_K_UP or code == PK_K_W then
-            if pk_sel == 0 then pk_sel <- PK_MENU_ITEMS - 1 else pk_sel <- pk_sel - 1 end
+            if pk_sel == 0 then pk_sel <- pk_menu_items() - 1 else pk_sel <- pk_sel - 1 end
         elif code == PK_K_DOWN or code == PK_K_S then
-            pk_sel <- (pk_sel + 1) % PK_MENU_ITEMS
+            pk_sel <- (pk_sel + 1) % pk_menu_items()
         elif enter then
             pk_choose(pk_sel)
         elif code == PK_K_ESC and st == PK_ST_PAUSE then
@@ -436,8 +474,8 @@ proc pk_event() -> bool in any
         pk_mdy <- pk_mdy + e.b as i64
     elif k == EV_MOVE then
         if pk_state == PK_ST_TITLE or pk_state == PK_ST_PAUSE then
-            at = pk_menu_at(e.b, pk_h, pk_ui, PK_MENU_ITEMS)
-            if at < PK_MENU_ITEMS then pk_sel <- at end
+            at = pk_menu_at(e.b, pk_h, pk_ui, pk_menu_items())
+            if at < pk_menu_items() then pk_sel <- at end
         elif pk_state == PK_ST_SELECT then
             at = pk_list_at(e.b, pk_h, pk_ui)
             if at < PK_FOES and pk_unlocked(at) then pk_sel <- at end
@@ -446,6 +484,36 @@ proc pk_event() -> bool in any
         pk_press(e.a, e.b)
     end
     return true
+end
+
+-- Answers the arena: a sound for a new thing, a banner and a sound for a thing taken and for a special move's warning, and their lines in the log.
+proc pk_arena_news() in any
+    if pk_banner_t > 0.0 then pk_banner_t <- pk_banner_t - PK_DT end
+    for i in 0 .. pk_ae_n do
+        k = pk_ae_kind[i]
+        if k == PK_AE_ITEM then
+            pk_fx_play(PK_FX_ITEM, PK_RATE, 150, 128)
+            sys_print("tamxpuck: item ")
+            sys_print(pk_item_name(pk_item_kind))
+            sys_print("\n")
+        elif k == PK_AE_TAKEN then
+            pk_fx_play(PK_FX_TAKE, PK_RATE, 200, 128)
+            pk_banner <- PK_BANNER_TAKEN
+            pk_banner_t <- PK_BANNER_SECS
+            sys_print("tamxpuck: taken ")
+            sys_print(pk_item_name(pk_taken_kind))
+            if pk_taken_side == PK_NEAR then sys_print(" by you\n") else sys_print(" by foe\n") end
+        elif k == PK_AE_WARN then
+            pk_fx_play(PK_FX_WARN, PK_RATE, 190, 128)
+            pk_set_pose(PK_POSE_CHEER)
+            pk_banner <- PK_BANNER_MOVE
+            pk_banner_t <- PK_BANNER_SECS
+            sys_print("tamxpuck: move ")
+            sys_print(pk_move_name(pk_move_kind))
+            sys_print("\n")
+        end
+    end
+    pk_ae_n <- 0
 end
 
 -- Plays the table's sounds and answers its goals: the banner, the pose, the log, and the end of the match.
@@ -492,8 +560,14 @@ proc pk_tick() in any
         pk_mdy <- 0
         if dx != 0.0 or dz != 0.0 then pk_pad_nudge(PK_NEAR, dx, dz) end
         pk_pads[PK_NEAR].speed <- PK_PLAYER_SPEED
-        pk_ai_step(PK_FAR, pk_foe_play(pk_foe))
+        ai = pk_foe_play(pk_foe)
+        pk_arena_play(ai)
+        pk_arena_step()
+        pk_ai_step(PK_FAR, ai)
+        if pk_pad2_on then pk_ai_keeper(ai) end
         pk_table_step()
+        pk_arena_after()
+        pk_arena_news()
         pk_after_step()
     elif st == PK_ST_GOAL then
         if pk_state_t >= PK_GOAL_SECS then
@@ -502,10 +576,16 @@ proc pk_tick() in any
     elif st == PK_ST_INTRO then
         if pk_state_t >= PK_INTRO_SECS then pk_start_play() end
     elif st == PK_ST_TITLE then
+        ai = pk_foe_play(pk_title_foe)
+        pk_arena_play(ai)
+        pk_arena_step()
         pk_ai_step(PK_NEAR, &pk_title_near)
-        pk_ai_step(PK_FAR, pk_foe_play(pk_title_foe))
+        pk_ai_step(PK_FAR, ai)
+        if pk_pad2_on then pk_ai_keeper(ai) end
         pk_table_step()
+        pk_arena_after()
         pk_ev_n <- 0
+        pk_ae_n <- 0
         if pk_over or pk_state_t > 60.0 then
             var next = (pk_title_foe + 1) % PK_FOES
             while not pk_unlocked(next) do next <- (next + 1) % PK_FOES end
@@ -520,11 +600,12 @@ end
 -- The menu of the title or the pause, on a dimmed band.
 proc pk_draw_menu() in any
     u = pk_ui
-    top = pk_menu_top(pk_h, u, PK_MENU_ITEMS)
+    items = pk_menu_items()
+    top = pk_menu_top(pk_h, u, items)
     row = pk_menu_row(u)
     sc = u + 1
-    pk_dim(0, top - 6 * u, pk_w, PK_MENU_ITEMS * row + 8 * u, 120)
-    for k in 0 .. PK_MENU_ITEMS do
+    pk_dim(0, top - 6 * u, pk_w, items * row + 8 * u, 120)
+    for k in 0 .. items do
         label = pk_menu_label(k)
         y = top + k * row
         if k == pk_sel then
@@ -606,6 +687,37 @@ proc pk_draw_score() in any
     ny = y + (8 * sc - 8 * ns) / 2
     if x > 3 * 8 * ns + 12 * u then pk_str(x - 3 * 8 * ns - 12 * u, ny, "YOU", ns, PK_PLAYER_COLOR) end
     if x + dw + 12 * u + name.len * 8 * ns < pk_w then pk_str(x + dw + 12 * u, ny, name, ns, pk_foe_colors[pk_foe]) end
+    if pk_arena then pk_draw_charge(y + 8 * sc + 4 * u) end
+end
+
+-- The opponent's charge for its special move as a thin bar under the score, blinking during the warning.
+proc pk_draw_charge(y: u64) in any
+    u = pk_ui
+    bw = 60 * u
+    x = pk_mid_x(0, 1) - bw / 2
+    color = pk_foe_colors[pk_foe]
+    pk_rect(x, y, bw, 2 * u, color, 50)
+    var share = pk_clampf(pk_sp_charge / PK_SP_CHARGE, 0.0, 1.0)
+    if pk_sp_warn > 0.0 then
+        share <- 1.0
+        if (pk_blink / 4) % 2 == 0 then share <- 0.0 end
+    end
+    fill = ((bw as f64) * share) as u64
+    if fill > 0 then pk_rect(x, y, fill, 2 * u, color, 220) end
+end
+
+-- A banner of a name, a colon, a word and an exclamation mark, centred at y.
+proc pk_draw_banner(y: u64, who: str, what: str, color: u32) in any
+    u = pk_ui
+    n = who.len + 2 + what.len + 1
+    var sc = u + 1
+    while sc > 1 and n * 8 * sc > pk_w do sc <- sc - 1 end
+    pk_dim(0, y - 3 * u, pk_w, 8 * sc + 6 * u, 150)
+    var x = pk_mid_x(n, sc)
+    x <- pk_str(x, y, who, sc, color)
+    x <- pk_str(x, y, ": ", sc, 0xFFFFFF)
+    x <- pk_str(x, y, what, sc, 0xFFE27A)
+    pk_str(x, y, "!", sc, 0xFFE27A)
 end
 
 proc pk_draw() in any
@@ -633,10 +745,24 @@ proc pk_draw() in any
         pk_dim(0, h * 58 / 100, pk_w, 8 * ns + 38 * u, 140)
         pk_str_mid(h * 60 / 100, name, ns, pk_foe_colors[k])
         pk_str_mid(h * 60 / 100 + 8 * ns + 8 * u, pk_foe_line(k), u, 0xE8E8F8)
-        pk_str_mid(h * 60 / 100 + 8 * ns + 20 * u, "FIRST TO 7 GOALS WINS", u, 0xFFE27A)
+        if pk_arena then
+            pk_str_mid(h * 60 / 100 + 8 * ns + 20 * u, "FIRST TO 7 WINS  ARENA", u, 0xFFE27A)
+        else
+            pk_str_mid(h * 60 / 100 + 8 * ns + 20 * u, "FIRST TO 7 WINS  CLASSIC", u, 0xFFE27A)
+        end
     elif st == PK_ST_PLAY or st == PK_ST_GOAL then
         pk_draw_score()
         pk_touch_draw(pk_w, h)
+        if pk_banner_t > 0.0 and st == PK_ST_PLAY then
+            by = pk_score_y(u) + 8 * pk_score_scale(pk_w, u) + 14 * u
+            if pk_banner == PK_BANNER_MOVE then
+                pk_draw_banner(by, pk_foe_name(k), pk_move_name(pk_move_kind), pk_foe_colors[k])
+            elif pk_taken_side == PK_NEAR then
+                pk_draw_banner(by, "YOU", pk_item_name(pk_taken_kind), PK_PLAYER_COLOR)
+            else
+                pk_draw_banner(by, pk_foe_name(k), pk_item_name(pk_taken_kind), pk_foe_colors[k])
+            end
+        end
         if st == PK_ST_GOAL then
             if pk_scored == PK_NEAR then
                 pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), 0x5AFF9A)

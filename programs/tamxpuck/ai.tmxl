@@ -1,4 +1,4 @@
--- TamX Puck's opponents at play: each looks at the puck only every so often, guesses where it will cross its line with the rails folded in, defends there, and strikes a puck in its half from behind towards a straight or a banked aim; it uses no services, so puck_test.tmxl runs it on the host.
+-- TamX Puck's opponents at play: each looks at the puck only every so often, the most dangerous one when there are more, guesses where it will cross its line with the rails folded in, defends there, and strikes a puck in its half from behind towards a straight or a banked aim; a second paddle only keeps the goal. It uses no services, so puck_test.tmxl runs it on the host.
 
 use "table.tmxl"
 
@@ -33,6 +33,8 @@ static pk_ai_dx : [f64; 2]
 static pk_ai_dz : [f64; 2]
 static pk_ai_strike_t : [f64; 2]
 static pk_ai_feint_t : [f64; 2]
+-- The puck each side watches since its last look.
+static pk_ai_pi : [u64; 2]
 
 proc pk_ai_reset() in any
     for s in 0 .. 2 do
@@ -42,7 +44,27 @@ proc pk_ai_reset() in any
         pk_ai_tz[s] <- pk_home_z(s)
         pk_ai_strike_t[s] <- 0.0
         pk_ai_feint_t[s] <- 0.0
+        pk_ai_pi[s] <- 0
     end
+end
+
+-- The puck a side should watch: one in its half coming at its goal, the nearest to the goal of those, else the first puck.
+proc pk_ai_choose(side: u64) -> u64 in any
+    ahead = pk_ahead(side)
+    var best: u64 = 0
+    var best_d = 1.0e9
+    for i in 0 .. PK_EXTRAS + 1 do
+        pc = pk_puck_at(i)
+        if not pc.live then continue end
+        if pc.z * ahead < 0.0 and pc.vz * ahead < 0.0 then
+            d = PK_HALF_L + pc.z * ahead
+            if d < best_d then
+                best_d <- d
+                best <- i
+            end
+        end
+    end
+    return best
 end
 
 -- Where the puck's centre is after it travels along x by d, folded back between the rails as they would bounce it.
@@ -78,7 +100,8 @@ end
 
 -- One look at the puck: whether to defend, get behind it or strike, and where to go.
 proc pk_ai_look(side: u64, ai: @PkAi) in any
-    pc = &pk_puck
+    pk_ai_pi[side] <- pk_ai_choose(side)
+    pc = pk_puck_at(pk_ai_pi[side])
     p = &pk_pads[side]
     ahead = pk_ahead(side)
     mine = pc.z * ahead < 0.0
@@ -143,7 +166,11 @@ proc pk_ai_step(side: u64, ai: @PkAi) in any
         pk_ai_wait[side] <- ai.react
         pk_ai_look(side, ai)
     end
-    pc = &pk_puck
+    var pc = pk_puck_at(pk_ai_pi[side])
+    if not pc.live then
+        pk_ai_pi[side] <- 0
+        pc <- &pk_puck
+    end
     ahead = pk_ahead(side)
     mode = pk_ai_mode[side]
     if mode == PK_AI_APPROACH then
@@ -178,4 +205,14 @@ proc pk_ai_step(side: u64, ai: @PkAi) in any
     p.tz <- pk_ai_tz[side]
     p.speed <- ai.speed
     pk_pad_limit(side, p)
+end
+
+-- The opponent's second paddle keeps the goal: it slides across the goal's mouth before its end with the watched puck.
+proc pk_ai_keeper(ai: @PkAi) in any
+    p = &pk_pads[2]
+    pc = pk_puck_at(pk_ai_choose(PK_FAR))
+    p.tx <- pk_clampf(pc.x, -PK_GOAL_HALF - 4.0, PK_GOAL_HALF + 4.0)
+    p.tz <- PK_HALF_L - 12.0
+    p.speed <- ai.speed
+    pk_pad_limit(PK_FAR, p)
 end

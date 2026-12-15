@@ -2,8 +2,8 @@
 
 Air-Hockey für TamXOs ab 1.4.0, in einer schwebenden Arena seiner
 eigenen Sci-Fi-Welt: ein Tisch, der im All schwebt, und sechs Gegner
-von anderen Welten, jeder mit eigenem Himmel, eigener Musik und eigener
-Spielweise. Entscheidung: [ADR 0004](../decisions/0004-tamx-puck.md).
+von anderen Welten, jeder mit eigenem Himmel, eigener Musik, eigenem
+Tisch und eigener Spezialaktion. Entscheidung: [ADR 0004](../decisions/0004-tamx-puck.md).
 Englisch: [tamxpuck.md](../tamxpuck.md).
 
 ## Installieren
@@ -53,14 +53,14 @@ die Schläger gehen nach Hause.
 Drei Gegner sind von Anfang an frei. Wer alle drei besiegt, holt die
 anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
 
-| Gegner | Herkunft | Spielt |
-| --- | --- | --- |
-| Glimm | eine Qualle aus Licht von einem Gasriesen | langsam, mit weichen Schüssen |
-| Brakk | ein Bergmann mit Steinhaut aus dem Gürtel | hart und gerade, aber spät |
-| Vessa | eine Pilotin von einem Wüstenmond | schnell, über die Bande |
-| Ix & Ox | zwei Kleine mit einem Schläger | mal so, mal so |
-| Ombra | ein Schatten aus einem dunklen Nebel | flink, erst mit einer Finte |
-| Solenne | die Meisterin der Arena | stark in allem |
+| Gegner | Herkunft | Spielt | Tisch in der Arena | Spezialaktion |
+| --- | --- | --- | --- | --- |
+| Glimm | eine Qualle aus Licht von einem Gasriesen | langsam, mit weichen Schüssen | schlicht | DECOY: ein zweiter Puck spiegelt den echten 3 s lang |
+| Brakk | ein Bergmann mit Steinhaut aus dem Gürtel | hart und gerade, aber spät | zwei Steine auf der Mittellinie | ROCK: ein Felsbrocken liegt 6 s in deiner Hälfte |
+| Vessa | eine Pilotin von einem Wüstenmond | schnell, über die Bande | lebhafte Banden, die kein Tempo nehmen | TURBO SHOT: 3 s lang schlägt sie doppelt so hart, und der Puck darf schneller laufen |
+| Ix & Ox | zwei Kleine mit einem Schläger | mal so, mal so | ein Pfosten in der Mitte | TWO PADDLES: ein zweiter Schläger hütet 6 s ihr Tor |
+| Ombra | ein Schatten aus einem dunklen Nebel | flink, erst mit einer Finte | eine enge Mitte | INTO THE DARK: der Puck ist 4 s im mittleren Drittel unsichtbar |
+| Solenne | die Meisterin der Arena | stark in allem | ein Bumper, der über die Mitte wandert | SHRINK: dein Schläger ist 6 s kleiner; das nächste Mal GRAVITY: ein Schwerefeld vor deinem Tor zieht 5 s am Puck |
 
 | Taste | Tut |
 | --- | --- |
@@ -71,6 +71,27 @@ anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
 | `M` | Musik an und aus in den Menüs |
 | F11 | Vollbild an und aus |
 
+### Arena und klassisch
+
+MODE im Titel wählt zwischen der Arena, der Voreinstellung, und dem
+klassischen Spiel nur mit Schlägern, Puck und Toren; die Wahl bleibt
+mit dem Fortschritt gespeichert. In der Arena spielt jeder Gegner auf
+seinem eigenen Tisch und spart für seine Spezialaktion: Der dünne
+Balken unter dem Stand füllt sich in 14 Sekunden, schneller, wenn du
+triffst, blinkt kurz, und das Banner des Gegners nennt die Aktion, bevor
+sie kommt. Außerdem erscheinen Dinge auf dem Tisch, eines nach dem
+anderen für acht Sekunden, eine farbige Marke mit ihrem Zeichen. Ein
+Puck, der hineinläuft, gibt es der Seite, deren Schläger ihn zuletzt
+berührt hat:
+
+| Ding | Zeichen | Gibt |
+| --- | --- | --- |
+| BIG PADDLE | B | einen um 40 % größeren Schläger für 8 s |
+| EXTRA PUCK | + | einen zweiten Puck von der Marke aus; sein Tor zählt, das Spiel läuft weiter |
+| GRAVITY WELL | G | ein Schwerefeld in der anderen Hälfte, das 6 s an den Pucks zieht |
+| PORTAL | P | 8 s lang kommt ein Puck, der in die Stelle der Marke läuft, in der anderen Hälfte heraus |
+| GOAL BAR | # | eine Sperre, die 6 s dein eigenes Tor schließt |
+
 Auf dem Handy, im Web-Desktop, spielt ein Finger. Das erste Tippen legt
 das Spiel über den ganzen Bildschirm und tut sonst nichts. Im Match
 folgt der Schläger dem Finger zu der Stelle des Tisches darunter, in
@@ -79,7 +100,7 @@ Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
 steiler hinab, damit der Tisch ihn füllt.
 
 Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
-PLAY, MUSIC und QUIT. PLAY öffnet die Liste der Gegner; die Pfeile oder
+PLAY, MODE, MUSIC und QUIT. PLAY öffnet die Liste der Gegner; die Pfeile oder
 `W` und `S`, Enter oder ein Klick wählen, Esc geht zurück. Besiegte
 Gegner sind markiert; der Fortschritt steht in `tamxpuck.save` im
 Arbeitsverzeichnis, deinem Home, wenn das Symbol das Spiel startet. In
@@ -97,8 +118,9 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 
 | Datei | Enthält |
 | --- | --- |
-| `table.tmxl` | den Tisch: Puck, Schläger, Banden, Tore, Stand, Anstöße, den Takt mit 120 Hz; ohne Dienste |
-| `ai.tmxl` | die Gegner im Spiel: schauen, schätzen, verteidigen, schlagen; ohne Dienste |
+| `table.tmxl` | den Tisch: Pucks, Schläger, Banden, Tore, Bumper, Portale, das Schwerefeld, Sperren, Stand, Anstöße, den Takt mit 120 Hz; ohne Dienste |
+| `ai.tmxl` | die Gegner im Spiel: einen Puck wählen, schauen, schätzen, verteidigen, schlagen, das Tor hüten; ohne Dienste |
+| `arena.tmxl` | die Arena: die Tische der Gegner, ihre Spezialaktionen, die Dinge auf dem Tisch, ein Match in der Arena; ohne Dienste |
 | `cast.tmxl` | die sechs Gegner: Namen, Farben, Spiel, Himmel, Figuren, wer frei ist, den Fortschritt als Text, ein Match zweier Gegner |
 | `raster.tmxl` | die Dreiecke: geschnitten, projiziert, nach Ebene und Tiefe geschlüsselt, sortiert und in Streifen auf allen Kernen gefüllt |
 | `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
@@ -125,6 +147,14 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
   Schläger, der in den Puck fährt, schickt ihn also bis doppelt so
   schnell weg. Die Luft nimmt 12 % des Tempos je Sekunde. Ein Puck, der
   sich sechs Sekunden kaum bewegt, geht zurück zum Anstoß.
+- In der Arena spielen bis zu zwei weitere Pucks neben dem ersten; ein
+  Tor eines weiteren Pucks zählt, nimmt aber nur ihn vom Tisch. Bumper
+  und Felsen sind Kreise, von denen der Puck mit 95 % seines Tempos
+  abprallt und um die die Schläger herumgleiten. Ein Portal setzt einen
+  Puck von seiner Öffnung A knapp hinter B, wo er wie zuvor weiterläuft,
+  und lässt ihn dann 0,4 s in Ruhe. Ein Schwerefeld zieht jeden Puck mit
+  einer Kraft, die mit dem Quadrat des Abstands fällt. Eine Sperre macht
+  ihr Tor zur Bande.
 - `pk_rand` ist xorshift64* über einen Samen, ein Match aus demselben
   Samen und derselben Eingabe läuft also gleich; `pk_sim_match` lässt
   zwei Gegner gegeneinander spielen, wie das Spiel ohne Fenster.
@@ -140,6 +170,10 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
   hindurch. Er zielt gerade aufs Tor oder auf das Spiegelbild des Tores
   hinter einer Bande, sodass der Schuss über die Bande hineingeht; Ombra
   täuscht vorher zur Seite an.
+- Bei mehreren Pucks beobachtet ein Gegner den, der auf sein Tor
+  zukommt und ihm am nächsten ist. Der zweite Schläger von Ix & Ox
+  gleitet nur mit diesem Puck vor der Toröffnung hin und her
+  (`pk_ai_keeper`).
 - Tempo, Schlagtempo, die Zeit zwischen zwei Blicken, der Fehler, wie
   weit vorn er den Puck annimmt und wie oft ein Blick gründlich
   danebengeht, steigen von Glimm bis Solenne. In Matches des Spiels
@@ -193,9 +227,11 @@ ruhenden Puck schlägt, das Freischalten der Gegner und den Text des
 Fortschritts, ein ganzes Match zweimal aus einem Samen, Bildschirm und
 Tisch hin und zurück auf sieben Fenstern, einen Finger am Schläger und
 den Pausenknopf, jede Arena auf einem breiten und einem hohen Fenster
-gezeichnet, die sieben Stücke und die Plätze auf Fenstern von Handys
-und PCs. `scripts/live-test.ps1` installiert das Spiel auf
+gezeichnet, die sieben Stücke, die Plätze auf Fenstern von Handys und
+PCs, die eigenen Tische der Gegner, jedes Ding auf dem Tisch, jede
+Spezialaktion und ein ganzes Match in der Arena zweimal aus einem
+Samen. `scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
 den Anstoß mit der Maus von QEMU, schaltet das Vollbild, spielt weiter,
-pausiert, gibt auf und beendet es, liest das Log und startet es noch
+bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch
 einmal über SSH, wo es sein Blindmatch spielt.
