@@ -51,8 +51,8 @@ static t_save : [u8; 64]
 static t_ai : PkAi
 static t_px : [u32; 655360]
 -- Windows of phones and PCs, w x h, for tests 11, 13 and 15.
-static t_ws : [u64; 7] = [412, 610, 597, 800, 1024, 1280, 1920]
-static t_hs : [u64; 7] = [800, 235, 207, 480, 640, 720, 1080]
+static t_ws : [u64; 8] = [412, 610, 597, 800, 1024, 1280, 1920, 274]
+static t_hs : [u64; 8] = [800, 235, 207, 480, 640, 720, 1080, 571]
 
 -- Whether a table point shows on the screen and comes back from it within a hundredth.
 proc t_round_trip(x: f64, z: f64) -> bool in any
@@ -64,7 +64,7 @@ end
 
 -- 11: on every window the table's corners and middle show and come back from the screen.
 proc t_screen() -> u64 in any
-    for i in 0 .. 7 do
+    for i in 0 .. 8 do
         pk_frame(&t_px[0], t_ws[i], t_hs[i])
         if not t_round_trip(0.0, 0.0) or not t_round_trip(-50.0, -100.0) or not t_round_trip(50.0, 100.0) or not t_round_trip(30.0, -60.0) then return 11 end
         if pk_steep != (t_hs[i] * 10 > t_ws[i] * 11) then return 11 end
@@ -73,7 +73,7 @@ proc t_screen() -> u64 in any
         ny = pk_sy
         pk_project(50.0, 0.0, -100.0)
         pk_project(0.0, 0.0, 100.0)
-        if pk_steep and ny - pk_sy < 0.45 * (t_hs[i] as f64) then return 11 end
+        if pk_steep and t_hs[i] <= 2 * t_ws[i] and ny - pk_sy < 0.45 * (t_hs[i] as f64) then return 11 end
         pk_project(50.0, 0.0, -100.0)
         if not pk_steep and t_ws[i] <= 2 * t_hs[i] and pk_sx - nx < 0.55 * (t_ws[i] as f64) then return 11 end
         if pk_unproject(pk_cx0, 0.0) and pk_hit_z < 150.0 then return 11 end
@@ -154,9 +154,13 @@ proc t_music() -> u64 in any
     return 0
 end
 
--- 15: on every window the menus, the list of opponents and the score stay inside it, the list's rows are found again at their places, and the pause button lies in its top right corner.
+-- 15: on every window the menus, the list of opponents with its longest line, the help and the score stay inside it, the list's rows are found again at their places, and the pause button lies in its top right corner.
 proc t_places() -> u64 in any
-    for i in 0 .. 7 do
+    for k in 0 .. PK_FOES do
+        if pk_foe_line(k).len > PK_LINE_LETTERS then return 15 end
+    end
+    if "LOCKED: BEAT THE FIRST THREE".len > PK_LINE_LETTERS then return 15 end
+    for i in 0 .. 8 do
         w = t_ws[i]
         h = t_hs[i]
         var u: u64 = 1
@@ -165,7 +169,14 @@ proc t_places() -> u64 in any
         top = pk_list_top(h, u)
         row = pk_list_row(h, u)
         if top + 6 * row > h - 14 * u then return 15 end
-        if 30 * 8 * u > w then return 15 end
+        if pk_list_x(w, u) + 16 * u + PK_LINE_LETTERS * 8 * u > w then return 15 end
+        for v in 0 .. 2 do
+            var s = PK_HELP_KEYS
+            if v == 1 then s <- PK_HELP_TOUCH end
+            at = pk_help_split(&s.bytes[0], s.len, w)
+            if at == 0 and s.len * 8 > w then return 15 end
+            if at != 0 and ((at - 2) * 8 > w or (s.len - at) * 8 > w or s.bytes[at - 1] != ' ' or s.bytes[at] == ' ') then return 15 end
+        end
         for k in 0 .. 6 do
             if pk_list_at(top + k * row + row / 2, h, u) != k then return 15 end
         end

@@ -538,13 +538,20 @@ proc pk_draw_menu() in any
     end
 end
 
+-- The help at the bottom, on two lines when one is wider than the window.
 proc pk_draw_help() in any
     u = pk_ui
-    if pk_touch_on then
-        pk_str_mid(pk_h - 14 * u, PK_HELP_TOUCH, 1, 0x8CB4E8)
-    else
-        pk_str_mid(pk_h - 14 * u, PK_HELP_KEYS, 1, 0x8CB4E8)
+    var s = PK_HELP_KEYS
+    if pk_touch_on then s <- PK_HELP_TOUCH end
+    p = &s.bytes[0]
+    at = pk_help_split(p, s.len, pk_w)
+    if at == 0 then
+        pk_str_mid(pk_h - 14 * u, s, 1, 0x8CB4E8)
+        return
     end
+    first = at - 2
+    pk_text(pk_mid_x(first, 1), pk_h - 26 * u, p, first, 1, 0x8CB4E8)
+    pk_text(pk_mid_x(s.len - at, 1), pk_h - 14 * u, &s.bytes[at], s.len - at, 1, 0x8CB4E8)
 end
 
 -- The list of opponents on a dimmed panel: each name in its colour with its line, beaten ones marked, the last three locked until the first three are beaten.
@@ -554,7 +561,8 @@ proc pk_draw_list() in any
     row = pk_list_row(pk_h, u)
     ns = pk_list_name_scale(pk_h, u)
     pk_dim(0, 0, pk_w, pk_h, 110)
-    pk_str_mid(top - 20 * u, "CHOOSE YOUR OPPONENT", u + 1, 0xFFE27A)
+    hs = pk_fit_scale(20, u + 1, 96)
+    pk_str_mid(top - 20 * u, "CHOOSE YOUR OPPONENT", hs, 0xFFE27A)
     for k in 0 .. PK_FOES do
         y = top + k * row
         free = pk_unlocked(k)
@@ -563,16 +571,16 @@ proc pk_draw_list() in any
         name = pk_foe_name(k)
         var line = pk_foe_line(k)
         if not free then line <- "LOCKED: BEAT THE FIRST THREE" end
-        lw = 30 * 8 * u
-        var x: u64 = 0
-        if pk_w > lw then x <- (pk_w - lw) / 2 end
+        lw = PK_LIST_LETTERS * 8 * u
+        x = pk_list_x(pk_w, u)
         if k == pk_sel then
             pk_rect(x, y - 2, lw, row - 4, 0xFFFFFF, 26)
-            pk_str(x + 4, y + 2, ">", ns, 0xFFE27A)
+            pk_str(x, y + 2, ">", ns, 0xFFE27A)
         end
-        if free then pk_str(x + 24 * u, y + 2, name, ns, color) else pk_str(x + 24 * u, y + 2, "? ? ?", ns, color) end
+        nx = x + 8 * ns + 4 * u
+        if free then pk_str(nx, y + 2, name, ns, color) else pk_str(nx, y + 2, "? ? ?", ns, color) end
         if pk_beaten[k] then pk_str(x + lw - 7 * 8 * u, y + 2, "BEATEN", u, 0x5AFF9A) end
-        pk_str(x + 24 * u, y + 2 + 8 * ns + 3, line, u, 0xA8B8D8)
+        pk_str(x + 16 * u, y + 2 + 8 * ns + 3, line, u, 0xA8B8D8)
     end
     if pk_champion then pk_str_mid(pk_h - 30 * u, "CHAMPION OF THE ARENA", u, 0xFFD040) end
     pk_draw_help()

@@ -3,6 +3,28 @@
 const PK_HELP_KEYS: str = "MOUSE MOVES THE PADDLE  ESC PAUSE  F11 FULL SCREEN"
 const PK_HELP_TOUCH: str = "TAP TO CHOOSE  DRAG THE PADDLE WITH A FINGER"
 
+-- The longest line of the list and the list's width, in letters.
+const PK_LINE_LETTERS: u64 = 28
+const PK_LIST_LETTERS: u64 = 30
+
+-- Where a help text of n letters breaks for a window w wide: 0 when it fits on one line, else after the double space nearest its middle.
+proc pk_help_split(p: @u8, n: u64, w: u64) -> u64 in any
+    if n * 8 <= w then return 0 end
+    var best: u64 = 0
+    var dist: u64 = n
+    for i in 1 .. n do
+        if p[i] == ' ' and p[i - 1] == ' ' then
+            var d: u64 = 0
+            if i > n / 2 then d <- i - n / 2 else d <- n / 2 - i end
+            if d < dist then
+                dist <- d
+                best <- i + 1
+            end
+        end
+    end
+    return best
+end
+
 -- The height of a menu row and its first row's top: under the title, about two fifths down.
 proc pk_menu_row(u: u64) -> u64 in any
     return 12 * (u + 1)
@@ -38,6 +60,13 @@ end
 proc pk_list_name_scale(h: u64, u: u64) -> u64 in any
     if pk_list_small(h, u) then return u end
     return 2 * u
+end
+
+-- The left edge of the list, centred when the window is wider than it.
+proc pk_list_x(w: u64, u: u64) -> u64 in any
+    lw = PK_LIST_LETTERS * 8 * u
+    if w > lw then return (w - lw) / 2 end
+    return 0
 end
 
 -- The list's top: its heading and six rows in the middle of the window, below the heading's own row and above the help.

@@ -66,7 +66,7 @@ proc pk_foe_name(k: u64) -> str in any
 end
 
 proc pk_foe_line(k: u64) -> str in any
-    if k == 0 then return "A JELLY OF LIGHT FROM A GAS GIANT" end
+    if k == 0 then return "GLOWING JELLY OF A GAS GIANT" end
     if k == 1 then return "A STONE MINER FROM THE BELT" end
     if k == 2 then return "A PILOT FROM A DESERT MOON" end
     if k == 3 then return "TWO SMALL ONES, ONE PADDLE" end
