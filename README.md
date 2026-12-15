@@ -15,7 +15,7 @@ repository. German: [docs/de/README.md](docs/de/README.md).
 | [Chat](docs/chat.md) | 1.0.0 | 1.1.0 | GPU | a chat with a language model on the graphics card, and `llm.tmxl`, which asks once into its log |
 | [GPU](docs/gpu.md) | 1.0.0 | 1.1.0 | – | a guest set: Debian's Linux with NVIDIA's driver, Ollama with its smallest model and ffmpeg, built on a PC with Docker |
 | [TamX Invaders](docs/tamxinvaders.md) | 1.4.2 | 1.4.0 | – | a 3D space game in glowing vector lines or lit low-poly faces, each with its own music: rocks that split, aliens, scrap for upgrades, the best ten runs |
-| [TamX Puck](docs/tamxpuck.md) | 1.1.0 | 1.4.0 | – | air hockey in a floating arena against six opponents of a sci-fi world, each with its own table and special move, things on the table to take, three opponents freed by beating the first three; playable with a finger on a phone |
+| [TamX Puck](docs/tamxpuck.md) | 1.2.0 | 1.4.0 | – | air hockey in a floating arena against six opponents of a sci-fi world, each with its own table and special move, things on the table to take, three opponents freed by beating the first three; playable with a finger on a phone |
 | [Video](docs/video.md) | 1.0.0 | 1.1.0 | GPU | a video player: the guest decodes on the graphics card, the window shows the pictures with sound |
 | [Videos](docs/videos.md) | 1.1.0 | 1.1.0 | Video, GPU | the list of the videos on the guest's disk; a row plays with Video |
 
@@ -28,7 +28,8 @@ Installing always means copying a folder: a program's to
 with a download has a rolling release `<name>-latest` whose
 `<name>.zip` always holds the newest version; `scripts/release-app.ps1
 -Name <name>` builds that ZIP and with `-Publish` replaces it. TamX
-Invaders has one, `tamxinvaders-latest`.
+Invaders has one, `tamxinvaders-latest`, and TamX Puck,
+`tamxpuck-latest`.
 
 ## Testing and the scripts
 

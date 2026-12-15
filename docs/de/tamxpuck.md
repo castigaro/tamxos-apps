@@ -11,10 +11,12 @@ Englisch: [tamxpuck.md](../tamxpuck.md).
 Das Spiel braucht TamXOs ab 1.4.0; `version` in einer Shell nennt das
 laufende. Sonst braucht es nichts.
 
-1. Den Ordner `tamxpuck` als `programs/tamxpuck` eines Checkouts holen.
+1. Den Ordner `tamxpuck` besorgen: aus `tamxpuck.zip` des Releases
+   `tamxpuck-latest` dieses Repositorys, das immer die neueste Version
+   führt, oder als `programs/tamxpuck` eines Checkouts.
 2. Ihn nach `/programs/` auf dem TamXOs kopieren, als Admin, denn nur
-   Admins dürfen dort Einträge anlegen. Ohne Netz kommt er auf einen
-   USB-Stick mit FAT32 oder exFAT; den Stick einstecken und einhängen
+   Admins dürfen dort Einträge anlegen. Ohne Netz ihn auf einen
+   USB-Stick mit FAT32 oder exFAT entpacken, den Stick einstecken und einhängen
    (`mount` zeigt die Partitionen und fragt, welche), dann kopieren:
 
    ```
@@ -46,7 +48,8 @@ Der Tisch steht zwischen dir und deinem Gegner; du schaust über dein
 eigenes Ende zu seinem, hinter dessen Bande er schwebt. Jede Seite
 hütet ein Tor in ihrer Endbande und darf ihren Schläger nur in der
 eigenen Hälfte bewegen. Ein Puck, der in ein Tor gleitet, zählt; wer
-zuerst 7 Tore hat, gewinnt das Match. Nach einem Tor hat die Seite
+zuerst 7 Tore hat, gewinnt das Match. Ein Match beginnt mit einem
+Countdown 3, 2, 1, je mit einem Piepton, und GO. Nach einem Tor hat die Seite
 Anstoß, die es bekommen hat: Der Puck liegt still in ihrer Hälfte, und
 die Schläger gehen nach Hause.
 
@@ -68,7 +71,7 @@ anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
 | Pfeiltasten, `W` `A` `S` `D` | bewegen den Schläger auch |
 | Klick | nimmt die Maus nach einer Pause wieder |
 | Esc | Pause mit Menü; die Maus ist wieder frei |
-| `M` | Musik an und aus in den Menüs |
+| `M` | schaltet die Musik in den Menüs stumm oder gibt ihr die Lautstärke zurück |
 | F11 | Vollbild an und aus |
 
 ### Arena und klassisch
@@ -100,11 +103,20 @@ Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
 steiler hinab, damit der Tisch ihn füllt.
 
 Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
-PLAY, MODE, MUSIC und QUIT. PLAY öffnet die Liste der Gegner; die Pfeile oder
-`W` und `S`, Enter oder ein Klick wählen, Esc geht zurück. Besiegte
-Gegner sind markiert; der Fortschritt steht in `tamxpuck.save` im
-Arbeitsverzeichnis, deinem Home, wenn das Symbol das Spiel startet. In
-der Pause verlässt GIVE UP das Match ohne Ergebnis. Alle fünf Sekunden
+PLAY, MODE, MUSIC, EFFECTS, JUKEBOX und QUIT. PLAY öffnet die Liste der Gegner;
+die Pfeile oder `W` und `S`, Enter oder ein Klick wählen, Esc geht
+zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
+rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
+ein Klick oder Tippen links der Mitte leiser, rechts davon lauter; die
+Effekte klingen beim Ändern in ihrer neuen Lautstärke. JUKEBOX wählt
+die Musik unter fünf Stücken, IX & OX, SYNTHWAVE, CHIPTUNE,
+AMBIENT und FUNK: rechts, Enter oder ein Klick rechts der Mitte geht zum
+nächsten, links zum vorigen; das gewählte Stück spielt in jedem Match
+weiter. Besiegte Gegner
+sind markiert; der Fortschritt steht mit dem Modus und den Lautstärken
+in `tamxpuck.save` im Arbeitsverzeichnis, deinem Home, wenn das Symbol
+das Spiel startet. Die Pause hat RESUME, MUSIC, EFFECTS und GIVE UP,
+das das Match ohne Ergebnis verlässt. Alle fünf Sekunden
 schreibt das Spiel seine Bildrate ins Log, `tamxpuck: fps …` in
 `log <id>`, mit den Millisekunden, die ein Bild in den Takten, im
 Zeichnen und im Flush verbringt, und der längsten Lücke beim Füttern
@@ -126,7 +138,7 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 | `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
 | `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
 | `layout.tmxl` | die Plätze der Menüs, der Liste, des Stands und des Pausenknopfs für jedes Fenster |
-| `sound.tmxl` | Effekte und Schlagzeug aus Code und die sieben FM-Stücke |
+| `sound.tmxl` | die Geräusche des Tisches und die Effekte aus Code, die fünf FM-Stücke und die Lautstärken |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Fortschrittsdatei |
 | `puck_test.tmxl` | den Host-Test |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
@@ -203,17 +215,49 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 
 ### Ton
 
-- Die Effekte – das Klopfen eines Schlägers, das Ticken einer Bande,
-  die Klänge von Toren, Siegen und Niederlagen, ein Piepen, ein Funkeln
-  und das Schlagzeug – entstehen beim Start im Code und laufen über
-  `lib/audio/mix.tmxl`; ein Schlag klingt höher und lauter, je härter er
-  war, und kommt von seiner Seite.
-- Sieben Stücke für `lib/audio/opl.tmxl`, eines für die Menüs und eines
-  je Gegner, teilen sich einen Sequenzer (`pk_mus_tick`): vier Akkorde,
-  die Flächen ab dem ersten Takt, das Arpeggio ab dem fünften, die
-  Melodie ab dem neunten und das Schlagzeug im Stil des Stücks. Die
-  Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält also
-  bei jeder Bildrate.
+- Der Tisch klingt wie ein echter Air-Hockey-Tisch, und jede Berührung
+  ist zu hören: Der Puck gibt an einem Schläger ein kurzes helles Tock,
+  das binnen 30 ms verklingt und so ein Ton bleibt, und an einer Bande
+  oder einem Bumper ein tieferes, lauter, je härter die
+  Berührung, und von ihrer Seite, und poltert, wenn er ins Tor fällt.
+  Ein schneller Schläger ist schneller als der Puck, den er trifft, und
+  berührt ihn binnen Millisekunden erneut; diese Berührungen bleiben
+  150 ms stumm, sodass ein Schlag einmal klingt (`pk_hit_due`).
+  Die Tocks sind drei gedämpfte Töne über einem kurzen Rauschstoß
+  (`pk_clack`).
+- Ein Tor gibt zudem sein Signal, zwei helle Töne wie an einem
+  Automatentisch, tiefer für ein Gegentor; der Countdown piept bei 3, 2
+  und 1 und höher bei GO.
+- Jeder Gegner hat neben seinem Aussehen vier eigene Laute: für sein
+  Tor, für ein Tor gegen ihn, für seinen Sieg und für seine Niederlage.
+  Glimm gluckert gläsern, Brakk poltert und grollt wie Fels, Vessa
+  röhrt und stottert wie ein Triebwerk, Ix & Ox zwitschern zu zweit,
+  Ombra raunt dunkel, und Solenne bläst ein Horn. Die Laute für Tore
+  setzen 0,4 s nach dem Torsignal ein, damit sie es nicht verdecken
+  (`pk_fx_voices`).
+- In den Menüs und in jedem Match spielt eines von fünf Stücken: das
+  verspielte von Ix & Ox und vier nach ihren Stilen benannte,
+  SYNTHWAVE, CHIPTUNE, AMBIENT und FUNK; JUKEBOX im Titel wählt es, und
+  die Wahl gilt, bis das Spiel endet.
+- Die Stücke teilen sich einen Sequenzer (`pk_mus_tick`) für
+  `lib/audio/opl.tmxl`: acht Akkorde, Flächen, die halten und von
+  Akkord zu Akkord gleiten oder kurze Akkorde auf die Offbeats
+  schlagen, einen Bass im Rhythmus des Stücks, die Melodie ab dem
+  fünften Takt und in manchen einen kurzen dumpfen Kick. Keines hat
+  Snare, Rim, Hi-Hats oder Arpeggio.
+- Der Synthesizer beginnt die Welle eines Tons neu, und das knackt auf
+  einem Kanal, der noch klingt; deshalb ändert eine gehaltene Fläche
+  nur ihre Tonhöhe, und jeder neue Ton von Bass und Melodie beginnt auf
+  dem nächsten ihrer Kanäle, zwei für den Bass und vier für die
+  Melodie.
+- Kurze Effekte zeigen den Rest an: ein Akkord, wenn drei Gegner frei
+  werden, ein Plopp und ein kurzes Aufsteigen für ein
+  Ding, das erscheint und genommen wird, zwei tiefe Pieptöne vor einer
+  Spezialaktion, ein Rauschen für ein Portal und ein Piepen in den
+  Menüs.
+- Die Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält
+  also bei jeder Bildrate. Ihre Lautstärke regelt den Synthesizer und
+  seinen Kick, die der Effekte jeden Effekt.
 - Der Ton geht dorthin, wo die Sitzung gezeigt wird (`sys_place`): an
   die Lautsprecher der Maschine oder in den Browser der Viewer.
 
@@ -227,11 +271,17 @@ ruhenden Puck schlägt, das Freischalten der Gegner und den Text des
 Fortschritts, ein ganzes Match zweimal aus einem Samen, Bildschirm und
 Tisch hin und zurück auf sieben Fenstern, einen Finger am Schläger und
 den Pausenknopf, jede Arena auf einem breiten und einem hohen Fenster
-gezeichnet, die sieben Stücke, die Plätze auf Fenstern von Handys und
+gezeichnet, die fünf Stücke, die Plätze auf Fenstern von Handys und
 PCs, die eigenen Tische der Gegner, jedes Ding auf dem Tisch, jede
 Spezialaktion und ein ganzes Match in der Arena zweimal aus einem
-Samen. `scripts/live-test.ps1` installiert das Spiel auf
+Samen. Test 14 lässt zudem den Synthesizer zwischen den Sechzehnteln laufen
+und prüft, dass keine klingende Fläche neu beginnt und kein Ton von
+Bass oder Melodie auf dem Kanal des vorigen; Test 20 prüft, dass ein
+Tock in 3 ms laut und nach 70 ms verklungen ist, ein Tor mehrmals
+poltert und sein Signal ansteigt und die Laute jedes Gegners zu hören
+sind, die für Tore nach dem Signal, und sich von denen der anderen
+unterscheiden. `scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
-den Anstoß mit der Maus von QEMU, schaltet das Vollbild, spielt weiter,
+den Anstoß mit der Maus von QEMU, wartet den Countdown ab, schaltet das Vollbild, spielt weiter,
 bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch
 einmal über SSH, wo es sein Blindmatch spielt.

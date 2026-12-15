@@ -11,9 +11,11 @@ Decision: [ADR 0004](decisions/0004-tamx-puck.md). German:
 The game needs TamXOs 1.4.0 or later; `version` in a shell names the
 running one. It needs nothing else.
 
-1. Get the folder `tamxpuck` as `programs/tamxpuck` of a checkout.
+1. Get the folder `tamxpuck`: from `tamxpuck.zip` of the release
+   `tamxpuck-latest` of this repository, which always carries the
+   newest version, or as `programs/tamxpuck` of a checkout.
 2. Copy it to `/programs/` on the TamXOs, as an admin, since only admins
-   may create entries there. Without a network, put it on a FAT32 or
+   may create entries there. Without a network, unzip it onto a FAT32 or
    exFAT USB stick, plug the stick in and mount it (`mount` lists the
    partitions and asks which one), then copy it:
 
@@ -46,7 +48,8 @@ The table stands between you and your opponent; you look over your own
 end towards theirs, where they float behind the far rail. Each side
 guards a goal in its end rail and may move its paddle only in its own
 half. A puck that slides into a goal scores; the first to 7 goals wins
-the match. After a goal the side that conceded serves: the puck lies
+the match. A match begins with a countdown of 3, 2 and 1, a beep for
+each, and GO. After a goal the side that conceded serves: the puck lies
 still in its half and the paddles go home.
 
 Three opponents are free from the start. Beat all three and the other
@@ -67,7 +70,7 @@ three arrive. Beat all six and you are the champion of the arena.
 | arrow keys, `W` `A` `S` `D` | move the paddle too |
 | click | takes the mouse again after a pause |
 | Esc | pauses with the menu; the mouse is free again |
-| `M` | music on and off in the menus |
+| `M` | silences the music in the menus, or gives its volume back |
 | F11 | full screen on and off |
 
 ### Arena and classic
@@ -97,11 +100,19 @@ chooses. On a tall screen the camera looks down more steeply, so the
 table fills it.
 
 The title shows two opponents playing each other behind the menu:
-PLAY, MODE, MUSIC and QUIT. PLAY opens the list of opponents; the arrows or
-`W` and `S`, Enter or a click choose, Esc goes back. Beaten opponents
-are marked; the progress is kept in `tamxpuck.save` in the working
-directory, your home when the icon starts the game. In the pause, GIVE
-UP leaves the match without a result. Every five seconds the game logs
+PLAY, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT. PLAY opens the list of opponents;
+the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
+MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
+`D` turn them down and up, Enter up, and a click or a tap left of the
+middle down and right of it up; the effects sound at their new volume
+as they change. JUKEBOX chooses the music among five pieces,
+IX & OX, SYNTHWAVE, CHIPTUNE, AMBIENT and FUNK: right, Enter or a click right
+of the middle goes to the next, left to the one before; the piece
+chosen plays on in every match. Beaten opponents are marked; the progress, with the
+mode and the volumes, is kept in `tamxpuck.save` in the working
+directory, your home when the icon starts the game. The pause has
+RESUME, MUSIC, EFFECTS and GIVE UP, which leaves the match without a
+result. Every five seconds the game logs
 its frame rate, `tamxpuck: fps …` in `log <id>`, with the milliseconds a
 frame spends in the ticks, the drawing and the flush, and the longest
 gap in feeding the sound. `start /programs/tamxpuck blind` opens no
@@ -122,7 +133,7 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 | `render.tmxl` | the camera and its reverse, the lights, boxes, spheres and tubes, the sky, the table, the figures, glowing lines, glow and texts |
 | `touch.tmxl` | a finger on the paddle and the pause button |
 | `layout.tmxl` | the places of the menus, the list, the score and the pause button for any window |
-| `sound.tmxl` | effects and drums made in code and the seven FM pieces |
+| `sound.tmxl` | the table's sounds and the effects made in code, the five FM pieces and the volumes |
 | `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the progress file |
 | `puck_test.tmxl` | the host test |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
@@ -192,15 +203,43 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 
 ### Sound
 
-- The effects – a paddle's knock, a rail's tick, the chimes of goals,
-  wins and losses, a blip, a sparkle and the drums – are made in code
-  at the start and played through `lib/audio/mix.tmxl`; a hit sounds
-  higher and louder the harder it was and comes from its side.
-- Seven pieces for `lib/audio/opl.tmxl`, one for the menus and one for
-  each opponent, share one sequencer (`pk_mus_tick`): four chords, the
-  pads from the first bar, the arpeggio from the fifth, the lead from
-  the ninth, and the drums of the piece's style. The music runs by the
-  frames it made, so its tempo holds at any frame rate.
+- The table sounds as a real air hockey table does, with every touch
+  heard: the puck gives a short bright tock at a paddle, gone within
+  30 ms so that it is one tone, and a lower one at a rail or a bumper, louder the harder the touch and from its side, and
+  rattles when it drops into a goal. A fast paddle is quicker than the
+  puck it strikes and touches it again within milliseconds; those
+  touches stay silent for 150 ms, so a strike sounds once
+  (`pk_hit_due`). The tocks are three damped
+  tones over a short burst of noise (`pk_clack`).
+- A goal also sounds its signal, two bright tones as on an arcade
+  table, lower for a goal against; the countdown beeps for 3, 2 and 1
+  and higher for GO.
+- Every opponent has its own four sounds besides its looks: for its
+  goal, for a goal against it, for its win and for its loss. Glimm
+  bubbles like glass, Brakk thuds and grumbles like rock, Vessa roars
+  and stalls like an engine, Ix & Ox chirp as two, Ombra murmurs darkly
+  and Solenne sounds a horn. The sounds for goals start 0.4 s after the
+  goal's signal, so that they do not cover it (`pk_fx_voices`).
+- One of five pieces plays in the menus and in every match: Ix & Ox's
+  playful one, and four named after their styles, SYNTHWAVE, CHIPTUNE,
+  AMBIENT and FUNK; the title's JUKEBOX chooses it, and the choice holds
+  until the game ends.
+- The pieces share one sequencer (`pk_mus_tick`) for
+  `lib/audio/opl.tmxl`: eight chords, pads that hold and glide from
+  chord to chord or strike short chords on the off-beats, a bass in the
+  piece's rhythm, the lead from the fifth bar, and in some a short dull
+  kick. None has a snare, a rim, hats or an arpeggio.
+- The synthesizer starts a note's wave anew, which clicks on a channel
+  that still sounds; so a held pad only changes pitch, and each new bass
+  and lead note starts on the next of their channels, two for the bass
+  and four for the lead.
+- Short effects mark the rest: a chord when three opponents are set
+  free, a pop and a quick rise for a thing that appears and is taken, two low
+  beeps before a special move, a whoosh for a portal and a blip in the
+  menus.
+- The music runs by the frames it made, so its tempo holds at any frame
+  rate. Its volume scales the synthesizer and its kick, the effects'
+  volume every effect.
 - The sound goes where the session is shown (`sys_place`), the machine's
   speakers or the viewers' browser.
 
@@ -212,12 +251,17 @@ goal and its serve, the end of a match, that Solenne keeps a fast shot
 out and Brakk strikes a still puck, the freeing of opponents and the
 progress text, a whole match twice from one seed, the screen and the
 table back and forth on seven windows, a finger on the paddle and the
-pause button, every arena drawn on a wide and a tall window, the seven
+pause button, every arena drawn on a wide and a tall window, the five
 pieces, the places on phones' and PCs' windows, the opponents' own
 tables, every thing on the table, every special move and a whole match
 in the arena twice from one seed.
-`scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
+Test 14 also lets the synthesizer run between the sixteenths and
+checks that no sounding pad starts anew and no bass or lead note
+starts on the channel of the one before; test 20 checks that a tock is
+loud within 3 ms and gone after 70 ms, that a goal rattles several
+times and that its signal rises, and that every opponent's sounds are
+heard, those for goals after the signal, and differ from the others'. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
-the full screen, plays on until the arena's first thing appears,
+waits for the countdown, the full screen, plays on until the arena's first thing appears,
 pauses, gives up and quits, reads the log,
 and starts it once more from SSH, where it plays its blind match.
