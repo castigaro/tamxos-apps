@@ -51,6 +51,7 @@ end
 static t_save : [u8; 64]
 static t_ai : PkAi
 static t_px : [u32; 655360]
+static t_acc : [i32; 128]
 -- Windows of phones and PCs, w x h, for tests 11, 13 and 15.
 static t_ws : [u64; 8] = [412, 610, 597, 800, 1024, 1280, 1920, 274]
 static t_hs : [u64; 8] = [800, 235, 207, 480, 640, 720, 1080, 571]
@@ -123,35 +124,61 @@ proc t_draw() -> u64 in any
     return 0
 end
 
--- 14: each piece's notes lie in the synthesizer's range, its leads hold only notes, holds and releases, and a whole cycle of each plays.
+-- How many of the channels from c to c + n are keyed.
+proc t_keyed(c: u64, n: u64) -> u64 in any
+    var k: u64 = 0
+    for i in c .. c + n do
+        if pk_opl.ch[i].key then k <- k + 1 end
+    end
+    return k
+end
+
+-- 14: each piece's notes lie in the synthesizer's range, its leads hold only notes, holds and releases, every piece has its own chords and lead; a whole cycle of each plays with the pads held and gliding to each chord without a new start, at most one bass and one lead note keyed, and every new bass or lead note on a channel other than the last one's.
 proc t_music() -> u64 in any
     for t in 0 .. PK_TRACKS do
-        for i in 0 .. 4 do
-            b = pk_trk_bass[t * 4 + i]
-            if b < 28 or b > 60 then return 14 end
+        for i in 0 .. 8 do
+            b = pk_trk_bass[t * 8 + i]
+            if b < 28 or b > 48 then return 14 end
+            if pk_trk_bassp[t * 8 + i] > 4 then return 14 end
             for c in 0 .. 3 do
-                n = pk_trk_pad[(t * 4 + i) * 3 + c]
+                n = pk_trk_pad[(t * 8 + i) * 3 + c]
                 if n < 48 or n > 72 then return 14 end
             end
-            for c in 0 .. 4 do
-                n = pk_trk_arpn[(t * 4 + i) * 4 + c]
-                if n < 52 or n > 96 then return 14 end
-            end
         end
-        for i in 0 .. 32 do
-            n = pk_trk_lead[t * 32 + i]
+        for i in 0 .. 64 do
+            n = pk_trk_lead[t * 64 + i]
             if n > 1 and (n < 60 or n > 96) then return 14 end
         end
-        if pk_trk_step[t] < 4000 or pk_trk_step[t] > 9000 then return 14 end
+        if pk_trk_lead[t * 64] < 60 or pk_trk_lead[t * 64 + 32] < 60 then return 14 end
+        if pk_trk_step[t] < 5000 or pk_trk_step[t] > 10500 or pk_trk_voice[t] >= 6 then return 14 end
+        for u in 0 .. t do
+            if pk_trk_lead[u * 64 + 32] == pk_trk_lead[t * 64 + 32] and pk_trk_lead[u * 64 + 33] == pk_trk_lead[t * 64 + 33] and pk_trk_bass[u * 8 + 5] == pk_trk_bass[t * 8 + 5] then return 14 end
+        end
     end
     opl_reset(&pk_opl)
     for t in 0 .. PK_TRACKS do
         pk_music_track(t)
-        for s in 0 .. PK_CYCLE do pk_mus_tick() end
+        for s in 0 .. PK_CYCLE do
+            lead_was = pk_lead_at
+            bass_was = pk_bass_at
+            lead_note = pk_lead_note
+            bass_note = pk_bass_note
+            opl_render(&pk_opl, &t_acc[0], 64, 256)
+            pk_mus_tick()
+            if t_keyed(0, 3) != 3 then return 14 end
+            if s % 16 == 0 and s > 0 then
+                for c in 0 .. 3 do
+                    if pk_opl.ch[c].op[1].phase == 0 then return 14 end
+                end
+            end
+            if t_keyed(PK_CH_BASS, 2) > 1 or t_keyed(PK_CH_LEAD, PK_LEAD_CHANNELS) > 1 then return 14 end
+            if pk_lead_note != 0 and pk_lead_note != lead_note and pk_lead_at == lead_was then return 14 end
+            if pk_bass_note != 0 and pk_bass_note != bass_note and pk_bass_at == bass_was then return 14 end
+        end
         if pk_mus_step != 0 then return 14 end
     end
     pk_mus_quiet()
-    if pk_lead_note != 0 or pk_bass_note != 0 then return 14 end
+    if pk_lead_note != 0 or pk_bass_note != 0 or t_keyed(0, 9) != 0 then return 14 end
     return 0
 end
 
@@ -305,21 +332,26 @@ proc t_puck() -> u64 in any
     if pk_beat(0) != 0 or pk_beat(1) != 0 or pk_unlocked(3) then return 9 end
     if pk_beat(2) != 1 or not pk_unlocked(3) or not pk_unlocked(5) then return 9 end
     if pk_beat(3) != 0 or pk_beat(5) != 0 or pk_beat(5) != 0 or pk_champion then return 9 end
+    pk_music_vol <- 10
+    pk_fx_vol <- 3
     n = pk_save_text(&t_save[0])
-    if n != 7 + 6 + 1 + 9 + 1 + 1 + 6 + 1 + 1 or t_save[7] != '1' or t_save[11] != '0' or t_save[12] != '1' or t_save[n - 2] != '1' then return 9 end
+    if n != 7 + 6 + 1 + 9 + 1 + 1 + 6 + 1 + 1 + 6 + 2 + 1 + 8 + 1 + 1 or t_save[7] != '1' or t_save[11] != '0' or t_save[12] != '1' or t_save[31] != '1' then return 9 end
     if pk_beat(4) != 2 or not pk_champion then return 9 end
     n2 = pk_save_text(&t_save[0])
     for i in 0 .. PK_FOES do pk_beaten[i] <- false end
     pk_champion <- false
+    pk_music_vol <- 0
+    pk_fx_vol <- 0
     pk_save_parse(&t_save[0], n2)
-    if not pk_all_beaten() or not pk_champion then return 9 end
+    if not pk_all_beaten() or not pk_champion or pk_music_vol != 10 or pk_fx_vol != 3 then return 9 end
     t_save[8] <- '0'
-    t_save[n2 - 10] <- 'x'
-    t_save[n2 - 2] <- '0'
+    t_save[23] <- 'x'
+    t_save[31] <- '0'
+    t_save[39] <- '9'
     pk_save_parse(&t_save[0], n2)
-    if pk_beaten[1] or not pk_beaten[0] or pk_champion or pk_unlocked(3) or pk_arena_pref then return 9 end
+    if pk_beaten[1] or not pk_beaten[0] or pk_champion or pk_unlocked(3) or pk_arena_pref or pk_music_vol != 10 then return 9 end
     pk_save_parse(&t_save[0], 3)
-    if pk_beaten[0] or not pk_arena_pref then return 9 end
+    if pk_beaten[0] or not pk_arena_pref or pk_music_vol != PK_VOL_UNITY or pk_fx_vol != PK_VOL_UNITY then return 9 end
     -- 10: a match of two opponents runs to seven the same way twice.
     ticks = pk_sim_match(1, 4, 42, 120 * 900)
     a0 = pk_score[0]

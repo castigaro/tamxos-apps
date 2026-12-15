@@ -68,7 +68,7 @@ anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
 | Pfeiltasten, `W` `A` `S` `D` | bewegen den Schläger auch |
 | Klick | nimmt die Maus nach einer Pause wieder |
 | Esc | Pause mit Menü; die Maus ist wieder frei |
-| `M` | Musik an und aus in den Menüs |
+| `M` | schaltet die Musik in den Menüs stumm oder gibt ihr die Lautstärke zurück |
 | F11 | Vollbild an und aus |
 
 ### Arena und klassisch
@@ -100,11 +100,16 @@ Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
 steiler hinab, damit der Tisch ihn füllt.
 
 Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
-PLAY, MODE, MUSIC und QUIT. PLAY öffnet die Liste der Gegner; die Pfeile oder
-`W` und `S`, Enter oder ein Klick wählen, Esc geht zurück. Besiegte
-Gegner sind markiert; der Fortschritt steht in `tamxpuck.save` im
-Arbeitsverzeichnis, deinem Home, wenn das Symbol das Spiel startet. In
-der Pause verlässt GIVE UP das Match ohne Ergebnis. Alle fünf Sekunden
+PLAY, MODE, MUSIC, EFFECTS und QUIT. PLAY öffnet die Liste der Gegner;
+die Pfeile oder `W` und `S`, Enter oder ein Klick wählen, Esc geht
+zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
+rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
+ein Klick oder Tippen links der Mitte leiser, rechts davon lauter; die
+Effekte klingen beim Ändern in ihrer neuen Lautstärke. Besiegte Gegner
+sind markiert; der Fortschritt steht mit dem Modus und den Lautstärken
+in `tamxpuck.save` im Arbeitsverzeichnis, deinem Home, wenn das Symbol
+das Spiel startet. Die Pause hat RESUME, MUSIC, EFFECTS und GIVE UP,
+das das Match ohne Ergebnis verlässt. Alle fünf Sekunden
 schreibt das Spiel seine Bildrate ins Log, `tamxpuck: fps …` in
 `log <id>`, mit den Millisekunden, die ein Bild in den Takten, im
 Zeichnen und im Flush verbringt, und der längsten Lücke beim Füttern
@@ -126,7 +131,7 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 | `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
 | `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
 | `layout.tmxl` | die Plätze der Menüs, der Liste, des Stands und des Pausenknopfs für jedes Fenster |
-| `sound.tmxl` | Effekte und Schlagzeug aus Code und die sieben FM-Stücke |
+| `sound.tmxl` | Effekte und Schlagzeug aus Code, die sieben FM-Stücke und die Lautstärken |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Fortschrittsdatei |
 | `puck_test.tmxl` | den Host-Test |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
@@ -203,17 +208,32 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 
 ### Ton
 
-- Die Effekte – das Klopfen eines Schlägers, das Ticken einer Bande,
-  die Klänge von Toren, Siegen und Niederlagen, ein Piepen, ein Funkeln
-  und das Schlagzeug – entstehen beim Start im Code und laufen über
-  `lib/audio/mix.tmxl`; ein Schlag klingt höher und lauter, je härter er
-  war, und kommt von seiner Seite.
+- Die Effekte entstehen beim Start im Code und laufen über
+  `lib/audio/mix.tmxl`: das Klopfen eines Schlägers, das Ticken einer
+  Bande, ein dumpfer Schlag unter einem hellen Ton für dein Tor, ein
+  weicher fallender Ton für ein Gegentor, ein Akkord für ein gewonnenes
+  und für ein verlorenes Match, ein Plopp und ein kurzes Aufsteigen für
+  ein Ding, das erscheint und genommen wird, zwei tiefe Pieptöne vor
+  einer Spezialaktion, ein Rauschen für ein Portal und ein kurzes Piepen
+  in den Menüs. Ein Schlag klingt höher und lauter, je härter er war,
+  und kommt von seiner Seite.
 - Sieben Stücke für `lib/audio/opl.tmxl`, eines für die Menüs und eines
-  je Gegner, teilen sich einen Sequenzer (`pk_mus_tick`): vier Akkorde,
-  die Flächen ab dem ersten Takt, das Arpeggio ab dem fünften, die
-  Melodie ab dem neunten und das Schlagzeug im Stil des Stücks. Die
-  Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält also
-  bei jeder Bildrate.
+  je Gegner nach seinem Charakter: Glimm verträumt mit einer Glocke,
+  Brakk schwer und stampfend mit tiefem Blech, Vessa ein Ritt durch die
+  Wüste mit einem Rohrblatt, Ix & Ox verspielt mit einem Zupfklang,
+  Ombra mystisch mit einer Okarina, Solenne majestätisch mit Blech, die
+  Menüs ruhig mit einer Flöte. Sie teilen sich einen Sequenzer
+  (`pk_mus_tick`): acht Akkorde aus Flächen, die von Akkord zu Akkord
+  gleiten, einen Bass im Rhythmus des Stücks, die Melodie ab dem
+  fünften Takt und in manchen einen weichen Kick und einen Rim; keines
+  hat Snare oder Hi-Hats.
+- Der Synthesizer beginnt die Welle eines Tons neu, und das knackt auf
+  einem Kanal, der noch klingt; deshalb ändern die Flächen nur ihre
+  Tonhöhe, und jeder neue Ton von Bass und Melodie beginnt auf dem
+  nächsten ihrer Kanäle, zwei für den Bass und vier für die Melodie.
+- Die Musik läuft nach den Frames, die sie erzeugt hat, ihr Tempo hält
+  also bei jeder Bildrate. Ihre Lautstärke regelt den Synthesizer und
+  ihr Schlagzeug, die der Effekte jeden Effekt.
 - Der Ton geht dorthin, wo die Sitzung gezeigt wird (`sys_place`): an
   die Lautsprecher der Maschine oder in den Browser der Viewer.
 
@@ -230,7 +250,9 @@ den Pausenknopf, jede Arena auf einem breiten und einem hohen Fenster
 gezeichnet, die sieben Stücke, die Plätze auf Fenstern von Handys und
 PCs, die eigenen Tische der Gegner, jedes Ding auf dem Tisch, jede
 Spezialaktion und ein ganzes Match in der Arena zweimal aus einem
-Samen. `scripts/live-test.ps1` installiert das Spiel auf
+Samen. Test 14 lässt zudem den Synthesizer zwischen den Sechzehnteln laufen
+und prüft, dass keine Fläche neu beginnt und kein Ton von Bass oder
+Melodie auf dem Kanal des vorigen. `scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
 den Anstoß mit der Maus von QEMU, schaltet das Vollbild, spielt weiter,
 bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch

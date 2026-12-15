@@ -67,7 +67,7 @@ three arrive. Beat all six and you are the champion of the arena.
 | arrow keys, `W` `A` `S` `D` | move the paddle too |
 | click | takes the mouse again after a pause |
 | Esc | pauses with the menu; the mouse is free again |
-| `M` | music on and off in the menus |
+| `M` | silences the music in the menus, or gives its volume back |
 | F11 | full screen on and off |
 
 ### Arena and classic
@@ -97,11 +97,16 @@ chooses. On a tall screen the camera looks down more steeply, so the
 table fills it.
 
 The title shows two opponents playing each other behind the menu:
-PLAY, MODE, MUSIC and QUIT. PLAY opens the list of opponents; the arrows or
-`W` and `S`, Enter or a click choose, Esc goes back. Beaten opponents
-are marked; the progress is kept in `tamxpuck.save` in the working
-directory, your home when the icon starts the game. In the pause, GIVE
-UP leaves the match without a result. Every five seconds the game logs
+PLAY, MODE, MUSIC, EFFECTS and QUIT. PLAY opens the list of opponents;
+the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
+MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
+`D` turn them down and up, Enter up, and a click or a tap left of the
+middle down and right of it up; the effects sound at their new volume
+as they change. Beaten opponents are marked; the progress, with the
+mode and the volumes, is kept in `tamxpuck.save` in the working
+directory, your home when the icon starts the game. The pause has
+RESUME, MUSIC, EFFECTS and GIVE UP, which leaves the match without a
+result. Every five seconds the game logs
 its frame rate, `tamxpuck: fps …` in `log <id>`, with the milliseconds a
 frame spends in the ticks, the drawing and the flush, and the longest
 gap in feeding the sound. `start /programs/tamxpuck blind` opens no
@@ -122,7 +127,7 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 | `render.tmxl` | the camera and its reverse, the lights, boxes, spheres and tubes, the sky, the table, the figures, glowing lines, glow and texts |
 | `touch.tmxl` | a finger on the paddle and the pause button |
 | `layout.tmxl` | the places of the menus, the list, the score and the pause button for any window |
-| `sound.tmxl` | effects and drums made in code and the seven FM pieces |
+| `sound.tmxl` | effects and drums made in code, the seven FM pieces and the volumes |
 | `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the progress file |
 | `puck_test.tmxl` | the host test |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
@@ -192,15 +197,29 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 
 ### Sound
 
-- The effects – a paddle's knock, a rail's tick, the chimes of goals,
-  wins and losses, a blip, a sparkle and the drums – are made in code
-  at the start and played through `lib/audio/mix.tmxl`; a hit sounds
-  higher and louder the harder it was and comes from its side.
+- The effects are made in code at the start and played through
+  `lib/audio/mix.tmxl`: a paddle's knock, a rail's tick, a thump under
+  one bright tone for a goal of yours, a soft falling tone for one
+  against, a chord for a won and for a lost match, a pop and a quick
+  rise for a thing that appears and is taken, two low beeps before a
+  special move, a whoosh for a portal and a short blip in the menus. A
+  hit sounds higher and louder the harder it was and comes from its
+  side.
 - Seven pieces for `lib/audio/opl.tmxl`, one for the menus and one for
-  each opponent, share one sequencer (`pk_mus_tick`): four chords, the
-  pads from the first bar, the arpeggio from the fifth, the lead from
-  the ninth, and the drums of the piece's style. The music runs by the
-  frames it made, so its tempo holds at any frame rate.
+  each opponent in its character: Glimm dreamy with a bell, Brakk heavy
+  and stamping with low brass, Vessa a ride through the desert with a
+  reed, Ix & Ox playful with a pluck, Ombra mystical with an ocarina,
+  Solenne majestic with brass, the menus calm with a flute. They share
+  one sequencer (`pk_mus_tick`): eight chords of pads that glide from
+  chord to chord, a bass in the piece's rhythm, the lead from the fifth
+  bar, and in some a soft kick and a rim; none has a snare or hats.
+- The synthesizer starts a note's wave anew, which clicks on a channel
+  that still sounds; so the pads only change pitch, and each new bass
+  and lead note starts on the next of their channels, two for the bass
+  and four for the lead.
+- The music runs by the frames it made, so its tempo holds at any frame
+  rate. Its volume scales the synthesizer and its drums, the effects'
+  volume every effect.
 - The sound goes where the session is shown (`sys_place`), the machine's
   speakers or the viewers' browser.
 
@@ -216,7 +235,9 @@ pause button, every arena drawn on a wide and a tall window, the seven
 pieces, the places on phones' and PCs' windows, the opponents' own
 tables, every thing on the table, every special move and a whole match
 in the arena twice from one seed.
-`scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
+Test 14 also lets the synthesizer run between the sixteenths and
+checks that no pad starts anew and no bass or lead note starts on the
+channel of the one before. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
 the full screen, plays on until the arena's first thing appears,
 pauses, gives up and quits, reads the log,

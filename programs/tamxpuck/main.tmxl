@@ -78,6 +78,8 @@ static pk_ms_tick : u64
 static pk_ms_draw : u64
 static pk_ms_flush : u64
 static pk_save_buf : [u8; 128]
+-- The music's volume before M silenced it.
+static pk_music_back : u64
 static pk_banner : u64
 static pk_banner_t : f64
 static pk_args : [u8; 64]
@@ -254,23 +256,42 @@ proc pk_over_done() in any
     pk_to_select()
 end
 
--- The entries of the menu shown: PLAY, MODE, MUSIC, SOUND and QUIT on the title, RESUME, MUSIC, SOUND and GIVE UP in the pause.
+-- The entries of the menu shown: PLAY, MODE, MUSIC, EFFECTS and QUIT on the title, RESUME, MUSIC, EFFECTS and GIVE UP in the pause.
 proc pk_menu_items() -> u64 in any
     if pk_state == PK_ST_TITLE then return 5 end
     return 4
 end
 
--- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music, 3 the sound's style, 4 quit or give up.
+-- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music's volume, 3 the effects' volume, 4 quit or give up.
 proc pk_menu_role(k: u64) -> u64 in any
     if pk_state == PK_ST_TITLE then return k end
     if k == 0 then return 0 end
     return k + 1
 end
 
-proc pk_style_name(k: u64) -> str in any
-    if k == 1 then return "MARIMBA" end
-    if k == 2 then return "CALM" end
-    return "SOFT"
+-- Turns the music's or the effects' volume one step down or up, keeps it and lets the effects be heard at their new volume.
+proc pk_volume_step(role: u64, up: bool) in any
+    var v = pk_music_vol
+    if role == 3 then v <- pk_fx_vol end
+    if up and v < PK_VOL_MAX then v <- v + 1 end
+    if not up and v > 0 then v <- v - 1 end
+    if role == 3 then pk_fx_vol <- v else pk_music_vol <- v end
+    pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
+    if role == 3 then pk_log_num("tamxpuck: effects ", v) else pk_log_num("tamxpuck: music ", v) end
+    sys_print("\n")
+    pk_progress_save()
+end
+
+-- M silences the music or gives back its volume.
+proc pk_music_mute() in any
+    if pk_music_vol > 0 then
+        pk_music_back <- pk_music_vol
+        pk_music_vol <- 0
+    else
+        pk_music_vol <- pk_music_back
+        if pk_music_vol == 0 then pk_music_vol <- PK_VOL_UNITY end
+    end
+    pk_progress_save()
 end
 
 -- Switches between the arena and the classic game and keeps the choice.
@@ -289,13 +310,8 @@ proc pk_choose(k: u64) in any
         if pk_state == PK_ST_TITLE then pk_to_select() else pk_resume() end
     elif r == 1 then
         pk_toggle_mode()
-    elif r == 2 then
-        pk_music_set(not pk_music)
-    elif r == 3 then
-        pk_style_set((pk_style + 1) % PK_STYLES)
-        sys_print("tamxpuck: sound ")
-        sys_print(pk_style_name(pk_style))
-        sys_print("\n")
+    elif r == 2 or r == 3 then
+        pk_volume_step(r, true)
     elif r == 4 then
         if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
     end
@@ -311,15 +327,8 @@ proc pk_menu_label(k: u64) -> str in any
         if pk_arena_pref then return "MODE: ARENA" end
         return "MODE: CLASSIC"
     end
-    if r == 2 then
-        if pk_music then return "MUSIC: ON" end
-        return "MUSIC: OFF"
-    end
-    if r == 3 then
-        if pk_style == 1 then return "SOUND: MARIMBA" end
-        if pk_style == 2 then return "SOUND: CALM" end
-        return "SOUND: SOFT"
-    end
+    if r == 2 then return "MUSIC" end
+    if r == 3 then return "EFFECTS" end
     if pk_state == PK_ST_TITLE then return "QUIT" end
     return "GIVE UP"
 end
@@ -348,7 +357,8 @@ proc pk_press(x: u64, y: u64) in any
         at = pk_menu_at(y, pk_h, pk_ui, pk_menu_items())
         if at < pk_menu_items() then
             pk_sel <- at
-            pk_choose(at)
+            r = pk_menu_role(at)
+            if r == 2 or r == 3 then pk_volume_step(r, x >= pk_w / 2) else pk_choose(at) end
         end
     elif st == PK_ST_SELECT then
         at = pk_list_at(y, pk_h, pk_ui)
@@ -410,7 +420,10 @@ proc pk_on_key(code: u64, down: bool) in any
         elif code == PK_K_ESC and st == PK_ST_PAUSE then
             pk_resume()
         elif code == PK_K_M then
-            pk_music_set(not pk_music)
+            pk_music_mute()
+        elif code == PK_K_LEFT or code == PK_K_A or code == PK_K_RIGHT or code == PK_K_D then
+            r = pk_menu_role(pk_sel)
+            if r == 2 or r == 3 then pk_volume_step(r, code == PK_K_RIGHT or code == PK_K_D) end
         end
     elif st == PK_ST_SELECT then
         if code == PK_K_UP or code == PK_K_W then
@@ -624,6 +637,13 @@ proc pk_draw_menu() in any
     for k in 0 .. items do
         label = pk_menu_label(k)
         y = top + k * row
+        r = pk_menu_role(k)
+        if r == 2 or r == 3 then
+            var v = pk_music_vol
+            if r == 3 then v <- pk_fx_vol end
+            pk_draw_volume(y, label, v, k == pk_sel)
+            continue
+        end
         if k == pk_sel then
             x = pk_mid_x(label.len + 4, sc)
             pk_str(x, y, ">", sc, 0xFFE27A)
@@ -633,6 +653,25 @@ proc pk_draw_menu() in any
             pk_str_mid(y, label, sc, 0x8CB4E8)
         end
     end
+end
+
+-- A volume row of the menu: a minus, the name, ten boxes of which v are lit, and a plus; a click left of the middle turns it down, right of it up.
+proc pk_draw_volume(y: u64, label: str, v: u64, chosen: bool) in any
+    u = pk_ui
+    var sc = u + 1
+    if 146 * sc > pk_w * 95 / 100 then sc <- u end
+    x0 = pk_mid_x(0, 1) - 73 * sc
+    var color: u32 = 0x8CB4E8
+    if chosen then color <- 0xFFFFFF end
+    var x = pk_str(x0, y, "- ", sc, 0xFFE27A)
+    x <- pk_str(x, y, label, sc, color)
+    x <- x0 + 10 * 8 * sc
+    for i in 0 .. PK_VOL_MAX do
+        var a: u32 = 60
+        if i < v then a <- 230 end
+        pk_rect(x + i * 5 * sc, y + sc, 4 * sc, 6 * sc, color, a)
+    end
+    pk_str(x + 50 * sc, y, " +", sc, 0xFFE27A)
 end
 
 -- The help at the bottom, on two lines when one is wider than the window.
