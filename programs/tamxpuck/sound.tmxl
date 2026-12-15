@@ -47,6 +47,8 @@ static pk_sound_on : bool
 static pk_track : u64
 -- Whether the music plays: in the menus, not in a match.
 static pk_mus_on : bool
+-- The table's clock when a paddle's touch last sounded.
+static pk_hit_sounded : f64
 -- Where the session was shown when the sound last looked, and when.
 static pk_place : u64
 static pk_place_at : u64
@@ -179,10 +181,10 @@ proc pk_fx_make() in any
     var n = pk_fx_begin(PK_FX_HIT, 0.09)
     for i in 0 .. n do pk_fx_put(PK_FX_HIT, i, pk_clack(i, &a[0], &d[0], 0.5)) end
     pk_fx_done(PK_FX_HIT)
-    -- The puck on a rail: a lower, drier tock at 1.25 kHz, 640 Hz and 2.6 kHz.
-    a[0] <- 1250.0
-    a[1] <- 640.0
-    a[2] <- 2600.0
+    -- The puck on a rail: the paddle's tock a little lower, at 1.2 kHz, 610 Hz and 2.4 kHz, as it sounded when a fast paddle touched the puck again.
+    a[0] <- 1190.0
+    a[1] <- 612.0
+    a[2] <- 2380.0
     d[0] <- 0.016
     d[1] <- 0.024
     d[2] <- 0.006
@@ -648,14 +650,21 @@ proc pk_music_drum(k: u64, vol: u64) in any
     am_play(&pk_mix, &pk_fx[pk_fx_at[k]], pk_fx_len[k], AM_S16, PK_RATE, v as i32, 128)
 end
 
--- Plays what the table asked for, every touch: the puck's tock for a paddle, a rail and a bumper, louder the harder it was and a little higher, placed by where it happened, a rattle for a goal and a whoosh for a portal.
+-- Whether a paddle's touch at the table's clock now sounds: once for a strike, not again while a fast paddle keeps touching the puck it pushes, within 150 ms.
+proc pk_hit_due(now: f64) -> bool in any
+    if now >= pk_hit_sounded and now - pk_hit_sounded < 0.15 then return false end
+    pk_hit_sounded <- now
+    return true
+end
+
+-- Plays what the table asked for: the puck's tock once for a paddle's strike, its lower tock for every rail and bumper, louder the harder it was and a little higher, placed by where it happened, a rattle for a goal and a whoosh for a portal.
 proc pk_sound_table() in any
     for i in 0 .. pk_ev_n do
         kind = pk_ev_kind[i]
         pan = (128.0 + pk_ev_x[i] / PK_HALF_W * 100.0) as u64
         v = pk_clampf(pk_ev_v[i] / PK_PUCK_MAX, 0.0, 1.0)
         if kind == PK_EV_HIT then
-            pk_fx_play(PK_FX_HIT, PK_RATE + (v * 1500.0) as u64, 140 + (v * 116.0) as u64, pan)
+            if pk_hit_due(pk_time) then pk_fx_play(PK_FX_HIT, PK_RATE + (v * 1500.0) as u64, 140 + (v * 116.0) as u64, pan) end
         elif kind == PK_EV_RAIL then
             pk_fx_play(PK_FX_RAIL, PK_RATE + (v * 1500.0) as u64, 90 + (v * 166.0) as u64, pan)
         elif kind == PK_EV_BUMP then

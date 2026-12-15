@@ -214,9 +214,12 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 ### Ton
 
 - Der Tisch klingt wie ein echter Air-Hockey-Tisch, und jede Berührung
-  ist zu hören: Der Puck gibt an einem Schläger, einer Bande oder einem
-  Bumper ein trockenes Tock, am Schläger heller, lauter, je härter die
+  ist zu hören: Der Puck gibt an einem Schläger ein trockenes Tock und
+  an einer Bande oder einem Bumper ein tieferes, lauter, je härter die
   Berührung, und von ihrer Seite, und poltert, wenn er ins Tor fällt.
+  Ein schneller Schläger ist schneller als der Puck, den er trifft, und
+  berührt ihn binnen Millisekunden erneut; diese Berührungen bleiben
+  150 ms stumm, sodass ein Schlag einmal klingt (`pk_hit_due`).
   Die Tocks sind drei gedämpfte Töne über einem kurzen Rauschstoß
   (`pk_clack`).
 - Ein Tor gibt zudem sein Signal, zwei helle Töne wie an einem

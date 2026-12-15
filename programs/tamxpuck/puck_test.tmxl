@@ -567,7 +567,7 @@ proc t_peak(k: u64, a: u64, b: u64) -> f64 in any
     return m
 end
 
--- 20: every effect fits the buffer; the puck's tock at a paddle and at a rail is loud within its first 3 ms and gone after 70 ms, the drop into a goal knocks three times or more after silence, a goal's signal is two tones, the second higher; every opponent's four sounds are heard, those for goals only after the goal's signal, and no two opponents sound alike for the same event.
+-- 20: every effect fits the buffer; the puck's tock at a paddle and at a rail is loud within its first 3 ms and gone after 70 ms, the drop into a goal knocks three times or more after silence, a goal's signal is two tones, the second higher; a paddle's strike sounds once though a fast paddle touches the puck again and again, and the next strike sounds; every opponent's four sounds are heard, those for goals only after the goal's signal, and no two opponents sound alike for the same event.
 proc t_sounds() -> u64 in any
     pk_fx_end <- 0
     pk_fx_make()
@@ -594,6 +594,25 @@ proc t_sounds() -> u64 in any
     if knocks < 3 then return 20 end
     g = pk_fx_len[PK_FX_GOAL] / 2
     if t_crossings(PK_FX_GOAL, g / 2, g) < t_crossings(PK_FX_GOAL, 0, g / 2) * 5 / 4 or t_peak(PK_FX_GOAL, 0, g) < 0.2 then return 20 end
+    pk_table_reset(20)
+    pk_puck.z <- -40.0
+    pk_pads[0].z <- -70.0
+    pk_pads[0].speed <- 900.0
+    pk_pad_aim(PK_NEAR, 0.0, -5.0)
+    pk_hit_sounded <- -1.0
+    var hits: u64 = 0
+    var sounded: u64 = 0
+    for t in 0 .. 30 do
+        pk_ev_n <- 0
+        pk_table_step()
+        for e in 0 .. pk_ev_n do
+            if pk_ev_kind[e] == PK_EV_HIT then
+                hits <- hits + 1
+                if pk_hit_due(pk_time) then sounded <- sounded + 1 end
+            end
+        end
+    end
+    if hits < 3 or sounded != 1 or not pk_hit_due(pk_time + 0.2) then return 20 end
     wait = (PK_VOICE_WAIT * (PK_RATE as f64)) as u64
     var marks: [u64; 24]
     for f in 0 .. PK_FOES do

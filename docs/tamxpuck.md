@@ -202,9 +202,12 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 ### Sound
 
 - The table sounds as a real air hockey table does, with every touch
-  heard: the puck gives a dry tock at a paddle, a rail or a bumper,
-  brighter at a paddle, louder the harder the touch and from its side,
-  and rattles when it drops into a goal. The tocks are three damped
+  heard: the puck gives a dry tock at a paddle and a lower one at a
+  rail or a bumper, louder the harder the touch and from its side, and
+  rattles when it drops into a goal. A fast paddle is quicker than the
+  puck it strikes and touches it again within milliseconds; those
+  touches stay silent for 150 ms, so a strike sounds once
+  (`pk_hit_due`). The tocks are three damped
   tones over a short burst of noise (`pk_clack`).
 - A goal also sounds its signal, two bright tones as on an arcade
   table, lower for a goal against; the countdown beeps for 3, 2 and 1
