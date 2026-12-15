@@ -204,17 +204,15 @@ proc pk_fx_make() in any
     notes[4] <- 3136.0
     notes[5] <- 4186.0
     pk_fx_bells(PK_FX_SPARK, 0.9, &notes[0], 6, true)
-    -- The kick: a sine falling from 150 to 45 Hz with a click at its start.
+    -- The kick: a sine falling from 150 to 45 Hz that swells in over 3 ms, so that it thumps without a click.
     n <- pk_fx_begin(PK_FX_KICK, 0.22)
     ph <- 0.0
     for i in 0 .. n do
         t = (i as f64) / (n as f64)
         f = 45.0 + 105.0 * (1.0 - t) * (1.0 - t) * (1.0 - t)
         ph <- ph + PK_TAU * f / rate
-        e = (1.0 - t) * (1.0 - t)
-        var click = 0.0
-        if i < 40 then click <- pk_noise_next() * (1.0 - (i as f64) / 40.0) * 0.3 end
-        pk_fx_put(PK_FX_KICK, i, pk_sin(ph) * e * 0.95 + click)
+        e = (1.0 - t) * (1.0 - t) * pk_minf(1.0, (i as f64) / 66.0)
+        pk_fx_put(PK_FX_KICK, i, pk_sin(ph) * e * 0.95)
     end
     pk_fx_done(PK_FX_KICK)
     -- The snare: bright noise over a short tone at 190 Hz.
@@ -481,7 +479,7 @@ proc pk_mus_tick() in any
     pk_mus_step <- (pk_mus_step + 1) % PK_CYCLE
 end
 
--- Plays a drum of the piece in the style's kit: a softer kick and a shaker for the hat, the snare left out, or a rim in its place, or only a quiet shaker.
+-- Plays a drum of the piece in the style's kit: a softer kick without a snare, or a kick with a rim in the snare's place, or no drums at all; the hats are left out, since a tick on every eighth sounds like a fault.
 proc pk_drum(k: u64, rate: u64, vol: u64, pan: u64) in any
     st = pk_style
     if k == PK_FX_KICK then
@@ -489,12 +487,6 @@ proc pk_drum(k: u64, rate: u64, vol: u64, pan: u64) in any
         if st == 1 then pk_fx_play(PK_FX_KICK, rate, vol * 4 / 5, pan) end
     elif k == PK_FX_SNARE then
         if st == 1 then pk_fx_play(PK_FX_RIM, PK_RATE, vol * 3 / 4, pan) end
-    else
-        if st == 2 then
-            pk_fx_play(PK_FX_SHAKER, PK_RATE, vol, pan)
-        else
-            pk_fx_play(PK_FX_SHAKER, PK_RATE, vol * 3 / 2, pan)
-        end
     end
 end
 
