@@ -146,9 +146,10 @@ Menü des Duells:
 - **Gastgeber und Gast.** Der Gastgeber spielt das Match auf seinem
   Tisch; der Gast schickt seinen Schläger und zeigt den Tisch des
   Gastgebers gedreht, sodass jeder sein eigenes Ende vorn sieht. HOST
-  zeigt `HOSTING ON <adresse> PORT 7300`; Esc oder ein Tippen bricht
-  ab. Sobald ein Gast beigetreten ist, hört der Gastgeber nicht mehr
-  zu, und ein dritter wird abgewiesen.
+  zeigt `HOSTING ON <adresse> PORT 7300`; Esc oder ein Klick oder
+  Tippen auf CANCEL bricht ab, wie beim Beitreten. Sobald ein Gast
+  beigetreten ist, hört der Gastgeber nicht mehr zu, und ein dritter
+  wird abgewiesen.
 - **Die Adresse.** JOIN bietet die zuletzt genutzte Adresse an, im
   Fortschritt gespeichert; die erste getippte Taste ersetzt sie. Die
   Ziffern beider Tastenreihen, der Punkt und die Rücktaste bearbeiten

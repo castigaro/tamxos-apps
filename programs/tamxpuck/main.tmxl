@@ -551,7 +551,7 @@ proc pk_press(x: u64, y: u64) in any
         k = pk_keypad_at(x, y, pk_w, pk_h)
         if k != PK_NONE then pk_addr_press(k) end
     elif st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT then
-        pk_duel_cancel()
+        if pk_cancel_at(x, y, pk_w, pk_h, pk_ui) then pk_duel_cancel() end
     elif st == PK_ST_DUEL_MSG then
         if pk_state_t > 0.5 then pk_to_duel_menu() end
     elif pk_in_duel() then
@@ -1719,7 +1719,18 @@ proc pk_draw_wait() in any
     x <- pk_str(x, h * 36 / 100, " PORT ", u, 0xC8D8FF)
     pk_num(x, h * 36 / 100, pk_duel.port, u, 0xFFFFFF)
     pk_str_mid(h * 36 / 100 + 14 * u, "WAITING FOR A RIVAL", u + 1, 0xFFE27A)
-    pk_str_mid(h * 36 / 100 + 34 * u, "ESC OR TAP TO CANCEL", u, 0x8CB4E8)
+    pk_str_mid(h * 36 / 100 + 34 * u, "ESC OR CANCEL GOES BACK", u, 0x8CB4E8)
+    pk_draw_cancel()
+end
+
+-- The CANCEL button under the waiting and connecting screens' band.
+proc pk_draw_cancel() in any
+    u = pk_ui
+    sc = u + 1
+    var r: PkRect
+    pk_cancel_rect(pk_w, pk_h, u, &r)
+    pk_rect(r.x, r.y, r.w, r.h, 0x9CC8FF, 40)
+    pk_str(r.x + (r.w - 6 * 8 * sc) / 2, r.y + (r.h - 8 * sc) / 2, "CANCEL", sc, 0xFFFFFF)
 end
 
 -- The guest's connecting screen: the host's address and how to cancel.
@@ -1730,7 +1741,8 @@ proc pk_draw_connect() in any
     n = 14 + sys_ip_text(pk_duel.peer_ip, &pk_ip_buf[0])
     x = pk_str(pk_mid_x(n, u + 1), h * 36 / 100, "CONNECTING TO ", u + 1, 0xFFE27A)
     pk_draw_ip(x, h * 36 / 100, pk_duel.peer_ip, u + 1, 0xFFFFFF)
-    pk_str_mid(h * 36 / 100 + 30 * u, "ESC OR TAP TO CANCEL", u, 0x8CB4E8)
+    pk_str_mid(h * 36 / 100 + 30 * u, "ESC OR CANCEL GOES BACK", u, 0x8CB4E8)
+    pk_draw_cancel()
 end
 
 -- The message at a duel's end; a taken port names its number.

@@ -139,7 +139,8 @@ two windows of one machine. DUEL in the title opens the duel's menu:
 - **Host and guest.** The host plays the match on its table; the guest
   sends its paddle and shows the host's table turned round, so that
   each sees their own end in front. HOST shows `HOSTING ON <address>
-  PORT 7300`; Esc or a tap cancels. Once a guest joined, the host
+  PORT 7300`; Esc or a click or tap on CANCEL goes back, as
+  while joining. Once a guest joined, the host
   stops listening, and a third one is refused.
 - **The address.** JOIN offers the last address joined, kept with the
   progress; the first key typed replaces it. Digits of either key row,

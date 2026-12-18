@@ -188,6 +188,23 @@ proc pk_keypad_key(k: u64, w: u64, h: u64, r: @PkRect) in any
     if k == PK_KEY_OK then r.w <- 3 * kw + 2 * gap end
 end
 
+-- The CANCEL button of the screens that wait for a rival or connect to a host, centred under their band.
+proc pk_cancel_rect(w: u64, h: u64, u: u64, r: @PkRect) in any
+    sc = u + 1
+    r.w <- 10 * 8 * sc
+    if r.w > w then r.w <- w end
+    r.h <- 8 * sc + 8 * u
+    r.x <- (w - r.w) / 2
+    r.y <- h * 34 / 100 + 54 * u
+end
+
+-- Whether (x, y) lies on the CANCEL button.
+proc pk_cancel_at(x: u64, y: u64, w: u64, h: u64, u: u64) -> bool in any
+    var r: PkRect
+    pk_cancel_rect(w, h, u, &r)
+    return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
+end
+
 -- The key under (x, y), PK_NONE for none.
 proc pk_keypad_at(x: u64, y: u64, w: u64, h: u64) -> u64 in any
     var r: PkRect
