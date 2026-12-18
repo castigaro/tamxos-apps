@@ -1723,13 +1723,19 @@ proc pk_draw_wait() in any
     pk_draw_cancel()
 end
 
--- The CANCEL button under the waiting and connecting screens' band.
+-- The CANCEL button of the waiting and connecting screens: a dark, nearly opaque box with a bright frame, so the table does not show through.
 proc pk_draw_cancel() in any
     u = pk_ui
     sc = u + 1
     var r: PkRect
     pk_cancel_rect(pk_w, pk_h, u, &r)
-    pk_rect(r.x, r.y, r.w, r.h, 0x9CC8FF, 40)
+    pk_dim(r.x, r.y, r.w, r.h, 24)
+    pk_rect(r.x, r.y, r.w, r.h, 0x3060A0, 90)
+    b = u
+    pk_rect(r.x, r.y, r.w, b, 0x9CC8FF, 230)
+    pk_rect(r.x, r.y + r.h - b, r.w, b, 0x9CC8FF, 230)
+    pk_rect(r.x, r.y, b, r.h, 0x9CC8FF, 230)
+    pk_rect(r.x + r.w - b, r.y, b, r.h, 0x9CC8FF, 230)
     pk_str(r.x + (r.w - 6 * 8 * sc) / 2, r.y + (r.h - 8 * sc) / 2, "CANCEL", sc, 0xFFFFFF)
 end
 
