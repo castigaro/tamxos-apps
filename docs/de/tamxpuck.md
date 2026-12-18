@@ -1,15 +1,20 @@
 # TamX Puck
 
-Air-Hockey für TamXOs ab 1.4.0, in einer schwebenden Arena seiner
+Air-Hockey für TamXOs ab 1.25.0, in einer schwebenden Arena seiner
 eigenen Sci-Fi-Welt: ein Tisch, der im All schwebt, und sechs Gegner
 von anderen Welten, jeder mit eigenem Himmel, eigener Musik, eigenem
-Tisch und eigener Spezialaktion. Entscheidung: [ADR 0004](../decisions/0004-tamx-puck.md).
+Tisch und eigener Spezialaktion, oder ein Duell zweier Spieler über das
+Netz. Entscheidungen: [ADR 0004](../decisions/0004-tamx-puck.md),
+[ADR 0005](../decisions/0005-tamx-puck-duel.md) für das Duell.
 Englisch: [tamxpuck.md](../tamxpuck.md).
 
 ## Installieren
 
-Das Spiel braucht TamXOs ab 1.4.0; `version` in einer Shell nennt das
-laufende. Sonst braucht es nichts.
+Das Spiel braucht TamXOs ab 1.25.0; `version` in einer Shell nennt das
+laufende. Sonst braucht es nichts. Für ein Duell stehen beide Rechner
+im selben Netz und erreichen einander über TCP-Port 7300; ein TamXOs in
+Docker ist von außen nur über den Port erreichbar, den sein Container
+auf 7300 weiterleitet.
 
 1. Den Ordner `tamxpuck` besorgen: aus `tamxpuck.zip` des Releases
    `tamxpuck-latest` dieses Repositorys, das immer die neueste Version
@@ -103,7 +108,7 @@ Liste wählt ein Tippen. Auf einem hohen Bildschirm schaut die Kamera
 steiler hinab, damit der Tisch ihn füllt.
 
 Der Titel zeigt hinter dem Menü zwei Gegner im Spiel gegeneinander:
-PLAY, MODE, MUSIC, EFFECTS, JUKEBOX und QUIT. PLAY öffnet die Liste der Gegner;
+PLAY, DUEL, MODE, MUSIC, EFFECTS, JUKEBOX und QUIT. PLAY öffnet die Liste der Gegner;
 die Pfeile oder `W` und `S`, Enter oder ein Klick wählen, Esc geht
 zurück. MUSIC und EFFECTS sind Lautstärken in zehn Stufen: links und
 rechts oder `A` und `D` drehen sie leiser und lauter, Enter lauter, und
@@ -124,6 +129,83 @@ des Tons. `start /programs/tamxpuck blind` öffnet kein Fenster und lässt
 Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 (`tamxpuck: headless …`), wie dort, wo es kein Fenster bekommt.
 
+### Duell
+
+Zwei Spieler treffen sich über das Netz, jeder an seinem eigenen
+TamXOs, oder in zwei Fenstern einer Maschine. DUEL im Titel öffnet das
+Menü des Duells:
+
+| Eintrag | Tut |
+| --- | --- |
+| HOST | wartet auf Port 7300 auf einen Rivalen und zeigt die Adresse dieser Maschine |
+| JOIN | fragt nach der Adresse des Gastgebers und tritt bei |
+| MODE | die Arena oder das klassische Spiel, wie im Titel und mit ihm gespeichert |
+| STAGE | wessen Himmel und Tisch das Duell nimmt: links und rechts gehen durch die freien Gegner |
+| BACK | der Titel |
+
+- **Gastgeber und Gast.** Der Gastgeber spielt das Match auf seinem
+  Tisch; der Gast schickt seinen Schläger und zeigt den Tisch des
+  Gastgebers gedreht, sodass jeder sein eigenes Ende vorn sieht. HOST
+  zeigt `HOSTING ON <adresse> PORT 7300`; Esc oder ein Klick oder
+  Tippen auf CANCEL bricht ab, wie beim Beitreten. Sobald ein Gast
+  beigetreten ist, hört der Gastgeber nicht mehr zu, und ein dritter
+  wird abgewiesen.
+- **Die Adresse.** JOIN bietet die zuletzt genutzte Adresse an, im
+  Fortschritt gespeichert; die erste getippte Taste ersetzt sie. Die
+  Ziffern beider Tastenreihen, der Punkt und die Rücktaste bearbeiten
+  sie, Enter tritt bei, Esc geht zurück; ein Ziffernblock für Finger
+  und Maus hat 0 bis 9, den Punkt, `<` und OK. Eine Adresse, die nicht
+  aus vier Zahlen von 0 bis 255 besteht, blinkt rot.
+- **Das Match.** MODE und STAGE des Gastgebers gelten für beide. In der
+  Arena liegen Dinge auf dem Tisch, aber niemand macht eine
+  Spezialaktion, keine Figur steht hinter dem Tisch, und der Stand
+  lautet YOU gegen RIVAL, der Schläger des Rivalen in Orange. Wer
+  zuerst 7 Tore hat, gewinnt.
+- **Keine Pause.** Ein Duell kann nicht einseitig anhalten: Esc oder II
+  fragt LEAVE DUEL? mit LEAVE und BACK, während das Match weiterläuft
+  und die Maus frei ist; ein Fenster, das den Fokus verliert, spielt
+  weiter.
+- **Revanche.** Nach dem Match wünscht Enter oder ein Tippen das
+  nächste, das beginnt, sobald beide es wünschen; bis dahin steht
+  `WAITING FOR THE RIVAL` da. Esc verlässt das Duell.
+- **Der kleine Vorteil des Gastgebers.** Der Gastgeber sieht den Tisch,
+  wie es geschieht; der Gast zeigt ihn eine Umlaufzeit und 33 ms später,
+  damit das Bild ruhig läuft. Sein eigener Schläger folgt seiner Maus
+  sofort. Im Netz eines Hauses sind das wenige Millisekunden.
+- **Das Ende.** Ein Rivale, der geht, eine Verbindung, die zwei Sekunden
+  schweigt, ein Gastgeber, der binnen fünf Sekunden nicht antwortet,
+  eine andere Version des Spiels oder ein besetzter Gastgeber beenden
+  das Duell mit einer Meldung, dann folgt das Menü des Duells. Ein
+  Duell schaltet nichts frei und speichert nichts außer der Adresse.
+
+Startworte beginnen ein Duell sofort:
+
+```
+start /programs/tamxpuck duel host [port] [bot] [blind] [goals <n>]
+start /programs/tamxpuck duel join <adresse> [port] [bot] [blind]
+```
+
+`bot` lässt das Spiel selbst deinen Schläger führen, für einen
+Gastgeber wie Vessa und für einen Gast wie Brakk, sodass ein Mensch
+gegen eine Maschine spielen kann; `blind` öffnet kein Fenster, nimmt
+den Bot, spielt ein Match ins Log und endet drei Sekunden später, damit
+sein Log noch lesbar ist, das Match eines blinden Gastgebers spätestens
+nach 180 Sekunden. `goals` von 1 bis 7 verkürzt
+ein Match, für Tests. Ein Duell schreibt neben der Bildrate diese Zeilen
+in `log <id>`:
+
+| Zeile | Wann |
+| --- | --- |
+| `tamxpuck: duel host <port> at <adresse>` | der Gastgeber hört zu |
+| `tamxpuck: duel guest from <adresse>` | ein Gast ist dem Gastgeber beigetreten |
+| `tamxpuck: duel join <adresse> <port>` | der Gast verbindet sich |
+| `tamxpuck: duel joined arena\|classic stage <k> goals <n>` | der Gastgeber hat den Gast begrüßt |
+| `tamxpuck: duel start` | ein Match beginnt |
+| `tamxpuck: duel goal you\|rival <deine>:<die des rivalen>` | ein Tor |
+| `tamxpuck: duel over win\|lose\|draw <deine>:<die des rivalen> ticks <n>` | das Match ist vorbei |
+| `tamxpuck: duel net rtt <ms> gap <ms> records <n>` | alle fünf Sekunden: die mittlere Umlaufzeit des Gasts, die längste Lücke zwischen Sätzen und die angekommenen Sätze; die Zeile des Gastgebers hat keine Umlaufzeit |
+| `tamxpuck: duel bye`, `left`, `lost`, `protocol`, `no answer`, `refused …` | das Duell ist zu Ende: du bist gegangen, der Rivale ist gegangen, die Verbindung ging verloren oder war kaputt, niemand antwortete, oder der Gastgeber, der Port oder das Netz hat abgewiesen |
+
 ## Wie es gebaut ist
 
 ### Dateien
@@ -136,10 +218,12 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 | `cast.tmxl` | die sechs Gegner: Namen, Farben, Spiel, Himmel, Figuren, wer frei ist, den Fortschritt als Text, ein Match zweier Gegner |
 | `raster.tmxl` | die Dreiecke: geschnitten, projiziert, nach Ebene und Tiefe geschlüsselt, sortiert und in Streifen auf allen Kernen gefüllt |
 | `render.tmxl` | die Kamera und ihre Umkehrung, die Lichter, Quader, Kugeln und Röhren, den Himmel, den Tisch, die Figuren, leuchtende Linien, Leuchten und Texte |
+| `net.tmxl` | das Protokoll des Duells: die Sätze, den Stand des Gastgebers als Momentaufnahme, den Leser des Bytestroms, die gedrehte Sicht des Gasts; ohne Dienste |
+| `duel.tmxl` | die Sitzung des Duells: das Match des Gastgebers, die weiche Sicht des Gasts, Handschlag, Revanche, Fristen, die getippte Adresse; ohne Dienste |
 | `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
-| `layout.tmxl` | die Plätze der Menüs, der Liste, des Stands und des Pausenknopfs für jedes Fenster |
+| `layout.tmxl` | die Plätze des Titels, der Menüs, der Liste, des Stands, des Pausenknopfs und des Ziffernblocks für jedes Fenster |
 | `sound.tmxl` | die Geräusche des Tisches und die Effekte aus Code, die fünf FM-Stücke und die Lautstärken |
-| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Fortschrittsdatei |
+| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Sockets des Duells, die Fortschrittsdatei |
 | `puck_test.tmxl` | den Host-Test |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
 | `app.txt` | Name, Version und das TamXOs, das es braucht |
@@ -261,6 +345,40 @@ Glimm gegen Brakk aus einem festen Samen spielen, das Ergebnis im Log
 - Der Ton geht dorthin, wo die Sitzung gezeigt wird (`sys_place`): an
   die Lautsprecher der Maschine oder in den Browser der Viewer.
 
+### Das Duell
+
+- Der Gastgeber spielt das Match auf seinem Tisch wie gegen einen
+  Gegner, mit seinem eigenen Schläger von Maus, Tasten, Finger oder
+  seinem Bot und dem Schläger des Gasts, der auf das zuletzt geschickte
+  Ziel des Gasts zufährt, gedreht (`pk_duel_host_tick`).
+  Spezialaktionen sind aus (`pk_moves_on`); die Tore eines Duells
+  setzen `pk_to_win`.
+- Jeder Satz hat einen Kopf von acht Bytes, `TP`, die Version, seine
+  Art und einen Takt, und eine feste Länge; Zahlen sind little-endian,
+  Orte, Tempo und Radien Tausendstel in einem `i32`. Der STATE des
+  Gastgebers mit 264 Bytes enthält die Phase, die Tore, die Pucks,
+  beide Schläger, Ding, Schwerefeld, Portal, große Schläger, Sperren
+  und Bumper der Arena, die Ereignisse seit dem letzten STATE, die
+  beantwortete Zeit des Gasts und die Zeit des Tisches. Das INPUT des
+  Gasts mit 24 Bytes enthält sein Ziel, seinen Wunsch nach Revanche
+  und seine Zeit.
+- `pk_net_next` nimmt ganze Sätze aus dem Bytestrom, wie auch immer TCP
+  sie schneidet und zusammenklebt; `pk_net_read_state` hält jeden Wert
+  in seinem Bereich, und ein Satz, der nicht das Protokoll ist, beendet
+  das Duell.
+- Der Gast behält die drei neuesten Stände. Seine Uhr der Takte des
+  Gastgebers folgt ihrer Ankunft weich; er zeigt den Stand vier Takte
+  hinter dieser Uhr, zwischen den beiden Ständen um ihn herum,
+  höchstens zwei Takte über den neuesten hinaus (`pk_duel_view`), in
+  die Statics des Tisches gedreht (`pk_snap_apply_guest`). Sein eigener
+  Schläger bewegt sich auf seinem eigenen Record mit demselben Tempo
+  wie die Kopie des Gastgebers.
+- Ereignisse kommen einmal mit dem STATE, der sie trägt; der Gast
+  spielt ihre Klänge und schreibt ihre Tore ins Log, wenn sie kommen,
+  wenige Millisekunden bevor das Bild sie zeigt.
+- Die Umlaufzeit ist die Zeit des Gasts in seinem INPUT, die der
+  nächste STATE des Gastgebers zurückgibt.
+
 ### Tests
 
 `puck_test.tmxl` prüft den Sinus und die Faltung, einen Abpraller von
@@ -280,8 +398,31 @@ Bass oder Melodie auf dem Kanal des vorigen; Test 20 prüft, dass ein
 Tock in 3 ms laut und nach 70 ms verklungen ist, ein Tor mehrmals
 poltert und sein Signal ansteigt und die Laute jedes Gegners zu hören
 sind, die für Tore nach dem Signal, und sich von denen der anderen
-unterscheiden. `scripts/live-test.ps1` installiert das Spiel auf
+unterscheiden. Die Tests 21 bis 28 prüfen das Duell: Länge und Kopf
+jedes Satzes, einen STATE hin und zurück bis auf ein Tausendstel, den
+Leser mit Sätzen, die an jedem Byte geschnitten und zusammengeklebt
+sind, und mit falscher Kennung, Art oder Version; den für den Gast
+gedrehten Stand des Gastgebers; die Sicht des Gasts auf halbem Weg
+zwischen zwei Ständen, den Sprung eines Anstoßes, die Grenze ihrer
+Vorhersage und ihre Uhr; ein ganzes Duell im Speicher, der Gastgeber
+auf dem Tisch und der Gast nur über seine Sitzung, dazwischen zwei
+Rohre drei Takte lang, die jeden fünften Takt liefern, das auf beiden
+Seiten mit denselben Toren endet, der Gast hat jedes Tor einmal
+gesehen, und der Schläger des Gasts bewegte sich beim Gastgeber, wie er
+sich bewegte, zweimal gleich; die Fristen; den Handschlag, eine Absage
+und die Revanche; eine Minute Arena ohne Spezialaktionen und die Tische
+der Bühnen; die sieben Einträge des Titels und das Menü des Duells auf
+jedem Fenster, den Ziffernblock, die Adresse und ihre Zeile im
+Fortschritt; und zehntausend Zufallsstücke für den Leser.
+`scripts/live-test.ps1` installiert das Spiel auf
 `tamxos-next`, startet es auf dessen Bildschirm, wählt Glimm, trifft
 den Anstoß mit der Maus von QEMU, wartet den Countdown ab, schaltet das Vollbild, spielt weiter,
 bis das erste Ding der Arena erscheint, pausiert, gibt auf und beendet es, liest das Log und startet es noch
-einmal über SSH, wo es sein Blindmatch spielt.
+einmal über SSH, wo es sein Blindmatch spielt. Danach spielen zwei
+blinde Bots ein Duell über die Schleife, das Fenster tritt über DUEL,
+JOIN und die getippte Adresse einem blinden Gastgeber bei und spielt
+mit der Maus von QEMU, und das Fenster ist Gastgeber mit seinem Bot,
+während ein blinder Gast beitritt; jede Seite muss dasselbe Match
+loggen. Mit `-Peer <adresse>` kopiert es das Spiel auch auf eine
+andere Maschine und lässt einen blinden Gast von `tamxos-next` gegen
+einen blinden Gastgeber dort spielen.

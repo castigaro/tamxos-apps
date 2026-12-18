@@ -1,6 +1,7 @@
 -- TamX Puck's six opponents of the floating arena: their names, lines, colours, play, the sky each brings and the parts their figures are built of, and which of them are free; three are free from the start, the other three once the first three are beaten. It uses no services, so puck_test.tmxl tries it on the host.
 
 use "ai.tmxl"
+use "duel.tmxl"
 
 const PK_FOES: u64 = 6
 const PK_FREE: u64 = 3
@@ -147,7 +148,7 @@ proc pk_put_str(out: @u8, at: u64, s: str) -> u64 in any
     return at + s.len
 end
 
--- The progress as text: a line "beaten" with a 0 or 1 for each opponent, a line "champion" and a line "arena", each with 0 or 1, and the lines "music" and "effects" with the volumes; the bytes written.
+-- The progress as text: a line "beaten" with a 0 or 1 for each opponent, a line "champion" and a line "arena", each with 0 or 1, the lines "music" and "effects" with the volumes, and a line "duel" with the address JOIN offers once one was joined; the bytes written.
 proc pk_save_text(out: @u8) -> u64 in any
     var n = pk_put_str(out, 0, "beaten ")
     for i in 0 .. PK_FOES do
@@ -167,7 +168,15 @@ proc pk_save_text(out: @u8) -> u64 in any
     n <- pk_put_str(out, n + 1, "effects ")
     n <- pk_put_num(out, n, pk_fx_vol)
     out[n] <- 10
-    return n + 1
+    n <- n + 1
+    if pk_duel_addr.n > 0 then
+        n <- pk_put_str(out, n, "duel ")
+        for i in 0 .. pk_duel_addr.n do out[n + i] <- pk_duel_addr.text[i] end
+        n <- n + pk_duel_addr.n
+        out[n] <- 10
+        n <- n + 1
+    end
+    return n
 end
 
 -- A number of at most two digits; the place after it.
@@ -205,13 +214,14 @@ proc pk_line_is(p: @u8, at: u64, e: u64, word: str) -> bool in any
     return p[at + word.len] == ' '
 end
 
--- Reads the progress as pk_save_text writes it; what does not fit the form counts as not beaten, and the arena is on unless the file says 0.
+-- Reads the progress as pk_save_text writes it; what does not fit the form counts as not beaten, the arena is on unless the file says 0, and the duel's address keeps its digits and dots.
 proc pk_save_parse(p: @u8, n: u64) in any
     for i in 0 .. PK_FOES do pk_beaten[i] <- false end
     pk_champion <- false
     pk_arena_pref <- true
     pk_music_vol <- 8
     pk_fx_vol <- 8
+    pk_addr_clear(&pk_duel_addr)
     var at: u64 = 0
     while at < n do
         var e = at
@@ -231,6 +241,10 @@ proc pk_save_parse(p: @u8, n: u64) in any
             pk_music_vol <- pk_get_vol(p, at + 6, e, 8)
         elif pk_line_is(p, at, e, "effects") then
             pk_fx_vol <- pk_get_vol(p, at + 8, e, 8)
+        elif pk_line_is(p, at, e, "duel") then
+            for i in at + 5 .. e do
+                if not pk_addr_key(&pk_duel_addr, p[i]) then break end
+            end
         end
         at <- e + 1
     end

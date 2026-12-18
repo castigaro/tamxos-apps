@@ -20,6 +20,10 @@ const PK_PUCK_MAX: f64 = 330.0
 -- The player's paddle follows its target at most this fast.
 const PK_PLAYER_SPEED: f64 = 900.0
 const PK_GOALS: u64 = 7
+-- Seconds of the countdown before a match, of its GO after it, and of the banner after a goal.
+const PK_COUNT_SECS: f64 = 3.0
+const PK_GO_SECS: f64 = 0.7
+const PK_GOAL_SECS: f64 = 1.4
 -- A puck slower than this for PK_STILL_SECS goes back to a serve.
 const PK_STILL_SPEED: f64 = 4.0
 const PK_STILL_SECS: f64 = 6.0
@@ -89,6 +93,8 @@ static pk_well_t : f64
 static pk_well_x : f64
 static pk_well_z : f64
 static pk_score : [u64; 2]
+-- The goals that win a match: PK_GOALS, fewer in a duel started for a test.
+static pk_to_win : u64 = 7
 static pk_time : f64
 -- The side whose paddle touched the puck last, the side that scored last, and whether the match ended.
 static pk_last_hit : u64
@@ -320,13 +326,13 @@ proc pk_rails(i: u64) in any
     end
 end
 
--- A goal for side by puck i: the score, the end of the match at PK_GOALS; the first puck brings a serve for the side that conceded, an extra one only leaves the table.
+-- A goal for side by puck i: the score, the end of the match at pk_to_win; the first puck brings a serve for the side that conceded, an extra one only leaves the table.
 proc pk_goal(side: u64, i: u64) in any
     pc = pk_puck_at(i)
     pk_score[side] <- pk_score[side] + 1
     pk_scored <- side
     pk_table_event(PK_EV_GOAL, pc.x, side as f64)
-    if pk_score[side] >= PK_GOALS then
+    if pk_score[side] >= pk_to_win then
         pk_over <- true
         pk_winner <- side
     end
@@ -567,4 +573,24 @@ proc pk_pad_aim(side: u64, x: f64, z: f64) in any
     p.tx <- x
     p.tz <- z
     pk_pad_limit(side, p)
+end
+
+-- Moves a paddle off the table's tick, as a duel's guest moves its own, towards its target at its top speed for dt seconds, kept in its half, its speed set from the move.
+proc pk_pad_follow(p: @PkPaddle, side: u64, dt: f64) in any
+    if dt <= 0.0 then return end
+    pk_pad_limit(side, p)
+    dx = p.tx - p.x
+    dz = p.tz - p.z
+    d = float.sqrt(dx * dx + dz * dz)
+    step = p.speed * dt
+    var nx = p.tx
+    var nz = p.tz
+    if d > step then
+        nx <- p.x + dx * step / d
+        nz <- p.z + dz * step / d
+    end
+    p.vx <- (nx - p.x) / dt
+    p.vz <- (nz - p.z) / dt
+    p.x <- nx
+    p.z <- nz
 end

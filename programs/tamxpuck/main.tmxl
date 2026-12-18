@@ -1,4 +1,4 @@
--- TamX Puck: air hockey in a floating arena against six opponents of a sci-fi world, three free from the start and three more once those are beaten; start /programs/tamxpuck from a desktop session or its icon. The mouse moves the paddle, Esc pauses, F11 switches the full screen, and on a phone a finger drags the paddle; start /programs/tamxpuck blind plays a match of two opponents into the log.
+-- TamX Puck: air hockey in a floating arena against six opponents of a sci-fi world, three free from the start and three more once those are beaten, or a duel of two players over the network; start /programs/tamxpuck from a desktop session or its icon. The mouse moves the paddle, Esc pauses, F11 switches the full screen, and on a phone a finger drags the paddle; start /programs/tamxpuck blind plays a match of two opponents into the log, and duel host [port] [bot] [blind] [goals <n>] or duel join <ip> [port] [bot] [blind] start a duel.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -15,9 +15,8 @@ const PK_TICK_MS: f64 = 1000.0 / 120.0
 -- Table units the paddle moves per count of the mouse, and per second on the keys.
 const PK_MOUSE: f64 = 0.3
 const PK_KEY_SPEED: f64 = 140.0
--- Seconds of the opponent's introduction and of the banner after a goal.
+-- Seconds of the opponent's introduction.
 const PK_INTRO_SECS: f64 = 2.2
-const PK_GOAL_SECS: f64 = 1.4
 
 const PK_ST_TITLE: u64 = 0
 const PK_ST_SELECT: u64 = 1
@@ -28,9 +27,21 @@ const PK_ST_PAUSE: u64 = 5
 const PK_ST_OVER: u64 = 6
 const PK_ST_CHAMPION: u64 = 7
 const PK_ST_COUNT: u64 = 8
--- Seconds of the countdown before a match, and of its GO after it.
-const PK_COUNT_SECS: f64 = 3.0
-const PK_GO_SECS: f64 = 0.7
+-- The duel's screens: its menu, the address of JOIN, waiting for a rival, connecting, and the message at its end; its match takes COUNT, PLAY, GOAL and OVER.
+const PK_ST_DUEL_MENU: u64 = 9
+const PK_ST_DUEL_ADDR: u64 = 10
+const PK_ST_DUEL_WAIT: u64 = 11
+const PK_ST_DUEL_CONNECT: u64 = 12
+const PK_ST_DUEL_MSG: u64 = 13
+-- Seconds the message at a duel's end shows, a bot waits before it asks for a rematch, and a blind host waits for the guest to leave.
+const PK_MSG_SECS: f64 = 3.0
+const PK_BOT_READY_SECS: f64 = 2.0
+const PK_BLIND_WAIT_MS: u64 = 30000
+-- Milliseconds a blind duel stays after its end, since an ended process's log goes with the next process started, as a window's threads are.
+const PK_BLIND_LINGER_MS: u64 = 3000
+-- The opponents whose play a duel's bot takes: Vessa for the host, Brakk for the guest.
+const PK_BOT_HOST: u64 = 2
+const PK_BOT_GUEST: u64 = 1
 
 -- The banner over a match: a special move or a thing taken, and its seconds.
 const PK_BANNER_SECS: f64 = 2.0
@@ -39,12 +50,15 @@ const PK_BANNER_TAKEN: u64 = 2
 
 -- Scan codes of set 1, the arrows with 0x100 for their E0 prefix.
 const PK_K_ESC: u64 = 0x01
+const PK_K_BACKSPACE: u64 = 0x0E
 const PK_K_W: u64 = 0x11
 const PK_K_ENTER: u64 = 0x1C
+const PK_K_PAD_ENTER: u64 = 0x11C
 const PK_K_A: u64 = 0x1E
 const PK_K_S: u64 = 0x1F
 const PK_K_D: u64 = 0x20
 const PK_K_M: u64 = 0x32
+const PK_K_DOT: u64 = 0x34
 const PK_K_F11: u64 = 0x57
 const PK_K_SPACE: u64 = 0x39
 const PK_K_UP: u64 = 0x148
@@ -90,8 +104,45 @@ static pk_count_shown : u64
 static pk_go_t : f64
 static pk_banner : u64
 static pk_banner_t : f64
-static pk_args : [u8; 64]
+static pk_args : [u8; 128]
 static pk_file : FileReq
+-- The start words: their length, where the next word starts, and the word read last.
+static pk_args_n : u64
+static pk_args_at : u64
+static pk_word : [u8; 32]
+static pk_word_n : u64
+-- What the start words asked for: a duel as host or guest, the duel's menu, the address, port and goals, the bot, no window, the classic blind match.
+static pk_go_role : u64
+static pk_go_menu : bool
+static pk_go_ip : u64
+static pk_go_port : u64
+static pk_go_goals : u64
+static pk_go_bot : bool
+static pk_go_blind : bool
+-- The duel: its session, its bot's play, the state shown, the sockets, the bytes read, a refusal for a second guest.
+static pk_duel : PkDuel
+static pk_duel_ai : PkAi
+static pk_seen : PkSnap
+static pk_listen_h : u64
+static pk_conn_h : u64
+static pk_netinfo : NetInfo
+static pk_rx : [u8; 4096]
+static pk_refuse_buf : PkNetBuf
+-- The duel's screens: the stage chosen, the overlay that asks to leave, the wish for a rematch, the address typed and whether the next key replaces it, its blink when it is not one, this machine's address and the reason and port of the last message.
+static pk_duel_stage : u64
+static pk_leave_ask : bool
+static pk_rematch : bool
+static pk_addr_work : PkAddr
+static pk_addr_fresh : bool
+static pk_addr_bad_t : f64
+static pk_host_ip : u64
+static pk_msg_reason : u64
+static pk_msg_port : u64
+static pk_ip_buf : [u8; 16]
+-- The time of this round of the loop, of the last net line and when a blind host's match ended.
+static pk_now : u64
+static pk_net_log_at : u64
+static pk_end_at : u64
 
 proc pk_log_num(text: str, v: u64) in any
     sys_print(text)
@@ -102,6 +153,11 @@ proc pk_log_score() in any
     pk_log_num(" ", pk_score[PK_NEAR])
     pk_log_num(":", pk_score[PK_FAR])
     sys_print("\n")
+end
+
+proc pk_log_ip(ip: u64) in any
+    n = sys_ip_text(ip, &pk_ip_buf[0])
+    sys.write(&pk_ip_buf[0], n)
 end
 
 -- Reads the progress from the file in the working directory, the home when the icon started the game.
@@ -274,18 +330,42 @@ proc pk_over_done() in any
     pk_to_select()
 end
 
--- The entries of the menu shown: PLAY, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT on the title, RESUME, MUSIC, EFFECTS and GIVE UP in the pause.
+-- Whether a duel's match is shown: its countdown, play, goal or end.
+proc pk_in_duel() -> bool in any
+    if pk_duel.role == PK_DUEL_OFF then return false end
+    st = pk_state
+    return st == PK_ST_COUNT or st == PK_ST_PLAY or st == PK_ST_GOAL or st == PK_ST_OVER
+end
+
+-- The entries of the menu shown: PLAY, DUEL, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT on the title, HOST, JOIN, MODE, STAGE and BACK in the duel's menu, LEAVE and BACK over a duel, RESUME, MUSIC, EFFECTS and GIVE UP in the pause.
 proc pk_menu_items() -> u64 in any
-    if pk_state == PK_ST_TITLE then return 6 end
+    if pk_leave_ask then return 2 end
+    if pk_state == PK_ST_TITLE then return 7 end
+    if pk_state == PK_ST_DUEL_MENU then return 5 end
     return 4
 end
 
--- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music's volume, 3 the effects' volume, 4 quit or give up, 5 the jukebox.
+-- What entry k of the menu shown does: 0 play or resume, 1 the mode, 2 the music's volume, 3 the effects' volume, 4 quit or give up, 5 the jukebox, 6 the duel, 7 host, 8 join, 9 the stage, 10 back, 11 leave the duel.
 proc pk_menu_role(k: u64) -> u64 in any
+    if pk_leave_ask then
+        if k == 0 then return 11 end
+        return 10
+    end
     if pk_state == PK_ST_TITLE then
-        if k == 4 then return 5 end
-        if k == 5 then return 4 end
-        return k
+        if k == 0 then return 0 end
+        if k == 1 then return 6 end
+        if k == 2 then return 1 end
+        if k == 3 then return 2 end
+        if k == 4 then return 3 end
+        if k == 5 then return 5 end
+        return 4
+    end
+    if pk_state == PK_ST_DUEL_MENU then
+        if k == 0 then return 7 end
+        if k == 1 then return 8 end
+        if k == 2 then return 1 end
+        if k == 3 then return 9 end
+        return 10
     end
     if k == 0 then return 0 end
     return k + 1
@@ -312,6 +392,27 @@ proc pk_jukebox_step(up: bool) in any
     pk_music_start(pk_jukebox)
     sys_print("tamxpuck: jukebox ")
     sys_print(pk_piece_name(pk_jukebox))
+    sys_print("\n")
+end
+
+-- The duel's stage steps to the previous or the next free opponent's sky and table.
+proc pk_stage_step(up: bool) in any
+    var k = pk_duel_stage
+    for i in 0 .. PK_FOES do
+        if up then
+            k <- (k + 1) % PK_FOES
+        elif k == 0 then
+            k <- PK_FOES - 1
+        else
+            k <- k - 1
+        end
+        if pk_unlocked(k) then break end
+    end
+    pk_duel_stage <- k
+    pk_arena_start(k, false)
+    pk_fx_play(PK_FX_BLIP, PK_RATE, 160, 128)
+    sys_print("tamxpuck: stage ")
+    sys_print(pk_foe_name(k))
     sys_print("\n")
 end
 
@@ -348,7 +449,7 @@ proc pk_toggle_mode() in any
     if pk_state == PK_ST_TITLE then pk_title_match() end
 end
 
--- Acts on menu entry k of the title or the pause.
+-- Acts on menu entry k of the title, the pause, the duel's menu or the overlay over a duel.
 proc pk_choose(k: u64) in any
     pk_fx_play(PK_FX_BLIP, PK_RATE, 120, 128)
     r = pk_menu_role(k)
@@ -362,6 +463,19 @@ proc pk_choose(k: u64) in any
         pk_jukebox_step(true)
     elif r == 4 then
         if pk_state == PK_ST_TITLE then pk_quit <- true else pk_to_select() end
+    elif r == 6 then
+        pk_to_duel_menu()
+    elif r == 7 then
+        pk_go_host(PK_NET_PORT, false, PK_GOALS, false)
+    elif r == 8 then
+        pk_to_addr()
+    elif r == 9 then
+        pk_stage_step(true)
+    elif r == 10 then
+        if pk_leave_ask then pk_leave_close() else pk_to_title() end
+    elif r == 11 then
+        pk_leave_ask <- false
+        pk_duel_leave(&pk_duel)
     end
 end
 
@@ -378,6 +492,12 @@ proc pk_menu_label(k: u64) -> str in any
     if r == 2 then return "MUSIC" end
     if r == 3 then return "EFFECTS" end
     if r == 5 then return "JUKEBOX" end
+    if r == 6 then return "DUEL" end
+    if r == 7 then return "HOST" end
+    if r == 8 then return "JOIN" end
+    if r == 9 then return "STAGE" end
+    if r == 10 then return "BACK" end
+    if r == 11 then return "LEAVE" end
     if pk_state == PK_ST_TITLE then return "QUIT" end
     return "GIVE UP"
 end
@@ -399,21 +519,46 @@ proc pk_list_move(up: bool) in any
     end
 end
 
--- A press at (x, y) in the menus: a menu entry, an opponent of the list, or going on after a match.
+-- Whether a menu is shown: the title's, the pause's, the duel's or the overlay over a duel.
+proc pk_menu_shown() -> bool in any
+    st = pk_state
+    return pk_leave_ask or st == PK_ST_TITLE or st == PK_ST_PAUSE or st == PK_ST_DUEL_MENU
+end
+
+-- A press on menu entry at, x telling left from right for the volumes, the jukebox and the stage.
+proc pk_menu_press(at: u64, x: u64) in any
+    pk_sel <- at
+    r = pk_menu_role(at)
+    if r == 2 or r == 3 then
+        pk_volume_step(r, x >= pk_w / 2)
+    elif r == 5 then
+        pk_jukebox_step(x >= pk_w / 2)
+    elif r == 9 then
+        pk_stage_step(x >= pk_w / 2)
+    else
+        pk_choose(at)
+    end
+end
+
+-- A press at (x, y) in the menus: a menu entry, an opponent of the list, going on after a match, a key of the keypad, or a duel's screens.
 proc pk_press(x: u64, y: u64) in any
     st = pk_state
-    if st == PK_ST_TITLE or st == PK_ST_PAUSE then
-        at = pk_menu_at(y, pk_h, pk_ui, pk_menu_items())
-        if at < pk_menu_items() then
-            pk_sel <- at
-            r = pk_menu_role(at)
-            if r == 2 or r == 3 then
-                pk_volume_step(r, x >= pk_w / 2)
-            elif r == 5 then
-                pk_jukebox_step(x >= pk_w / 2)
-            else
-                pk_choose(at)
-            end
+    if pk_menu_shown() then
+        u = pk_ui
+        at = pk_menu_at(y, pk_w, pk_h, u, pk_menu_items())
+        if at < pk_menu_items() then pk_menu_press(at, x) end
+    elif st == PK_ST_DUEL_ADDR then
+        k = pk_keypad_at(x, y, pk_w, pk_h)
+        if k != PK_NONE then pk_addr_press(k) end
+    elif st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT then
+        if pk_cancel_at(x, y, pk_w, pk_h, pk_ui) then pk_duel_cancel() end
+    elif st == PK_ST_DUEL_MSG then
+        if pk_state_t > 0.5 then pk_to_duel_menu() end
+    elif pk_in_duel() then
+        if st == PK_ST_OVER then
+            pk_rematch <- true
+        elif not pk_mouse_taken and not pk_touch_on and not pk_duel.bot then
+            pk_take_mouse(true)
         end
     elif st == PK_ST_SELECT then
         at = pk_list_at(y, pk_h, pk_ui)
@@ -432,7 +577,7 @@ proc pk_press(x: u64, y: u64) in any
     end
 end
 
--- A finger of the web desktop: the first press of a start only puts the game on the whole screen, unless F11 chose; during a match it drags the paddle or pauses, elsewhere a tap presses.
+-- A finger of the web desktop: the first press of a start only puts the game on the whole screen, unless F11 chose; during a match it drags the paddle or pauses, over a duel the button asks to leave, elsewhere a tap presses.
 proc pk_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
     if phase == TOUCH_DOWN and not pk_full_chosen then
         pk_full_chosen <- true
@@ -442,13 +587,134 @@ proc pk_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
             return
         end
     end
-    if pk_state == PK_ST_PLAY then
+    if pk_in_duel() and not pk_leave_ask then
+        st = pk_state
+        if st == PK_ST_COUNT or st == PK_ST_PLAY or st == PK_ST_GOAL then
+            if pk_touch_play(n, phase, x, y, pk_w, pk_h) == PK_TOUCH_PAUSE then pk_leave_open() end
+            return
+        end
+        pk_touch_on <- true
+        if phase != TOUCH_DOWN or x < 0 or y < 0 then return end
+        if pk_on_pause(x, y, pk_w, pk_h) then
+            pk_leave_open()
+            return
+        end
+        pk_press(x as u64, y as u64)
+        return
+    end
+    if pk_state == PK_ST_PLAY and pk_duel.role == PK_DUEL_OFF then
         if pk_touch_play(n, phase, x, y, pk_w, pk_h) == PK_TOUCH_PAUSE then pk_pause() end
         return
     end
     pk_touch_on <- true
     if phase != TOUCH_DOWN or x < 0 or y < 0 then return end
     pk_press(x as u64, y as u64)
+end
+
+-- Opens the overlay that asks to leave the duel; the match runs on and the mouse is free.
+proc pk_leave_open() in any
+    pk_leave_ask <- true
+    pk_sel <- 1
+    pk_keys_clear()
+    pk_touch_clear()
+    pk_take_mouse(false)
+end
+
+proc pk_leave_close() in any
+    pk_leave_ask <- false
+    pk_keys_clear()
+    st = pk_state
+    if (st == PK_ST_PLAY or st == PK_ST_GOAL) and not pk_touch_on and not pk_duel.bot then pk_take_mouse(true) end
+end
+
+-- A key in a duel's match: the overlay's menu, a rematch or leaving after the match, the overlay on Esc during it.
+proc pk_duel_key(code: u64) in any
+    enter = code == PK_K_ENTER or code == PK_K_SPACE or code == PK_K_PAD_ENTER
+    if pk_leave_ask then
+        if code == PK_K_UP or code == PK_K_W or code == PK_K_DOWN or code == PK_K_S then
+            pk_sel <- 1 - pk_sel
+        elif enter then
+            pk_choose(pk_sel)
+        elif code == PK_K_ESC then
+            pk_leave_close()
+        end
+        return
+    end
+    if pk_state == PK_ST_OVER then
+        if enter then
+            pk_rematch <- true
+        elif code == PK_K_ESC then
+            pk_duel_leave(&pk_duel)
+        end
+        return
+    end
+    if code == PK_K_ESC then pk_leave_open() end
+end
+
+-- The character a key types into the address: a digit or a dot of the main keys or the number block, 0 for none.
+proc pk_key_char(code: u64) -> u8 in any
+    if code >= 0x02 and code <= 0x0A then return '1' + (code - 0x02) as u8 end
+    if code == 0x0B or code == 0x52 then return '0' end
+    if code == PK_K_DOT or code == 0x53 then return '.' end
+    if code == 0x47 then return '7' end
+    if code == 0x48 then return '8' end
+    if code == 0x49 then return '9' end
+    if code == 0x4B then return '4' end
+    if code == 0x4C then return '5' end
+    if code == 0x4D then return '6' end
+    if code == 0x4F then return '1' end
+    if code == 0x50 then return '2' end
+    if code == 0x51 then return '3' end
+    return 0
+end
+
+-- JOIN asks for the host's address, offering the last one; the first key typed replaces it.
+proc pk_to_addr() in any
+    pk_set_state(PK_ST_DUEL_ADDR)
+    pk_addr_clear(&pk_addr_work)
+    for i in 0 .. pk_duel_addr.n do pk_addr_key(&pk_addr_work, pk_duel_addr.text[i]) end
+    pk_addr_fresh <- pk_addr_work.n > 0
+    pk_addr_bad_t <- 0.0
+    sys_print("tamxpuck: duel address\n")
+end
+
+proc pk_addr_type(ch: u8) in any
+    if pk_addr_fresh then pk_addr_clear(&pk_addr_work) end
+    pk_addr_fresh <- false
+    pk_addr_key(&pk_addr_work, ch)
+end
+
+proc pk_addr_erase() in any
+    pk_addr_fresh <- false
+    pk_addr_back(&pk_addr_work)
+end
+
+-- Joins the address typed, or lets the field blink red when it is none.
+proc pk_addr_submit() in any
+    ip = pk_addr_ip(&pk_addr_work)
+    if ip == SYS_FAIL then
+        pk_addr_bad_t <- 1.0
+        pk_fx_play(PK_FX_BLIP, PK_RATE / 2, 160, 128)
+        return
+    end
+    pk_addr_clear(&pk_duel_addr)
+    for i in 0 .. pk_addr_work.n do pk_addr_key(&pk_duel_addr, pk_addr_work.text[i]) end
+    pk_progress_save()
+    pk_go_join(ip, PK_NET_PORT, false, false)
+end
+
+-- A key of the keypad for fingers and the mouse.
+proc pk_addr_press(k: u64) in any
+    pk_fx_play(PK_FX_BLIP, PK_RATE, 120, 128)
+    if k <= 9 then
+        pk_addr_type('0' + k as u8)
+    elif k == PK_KEY_DOT then
+        pk_addr_type('.')
+    elif k == PK_KEY_BACK then
+        pk_addr_erase()
+    else
+        pk_addr_submit()
+    end
 end
 
 -- A key went down or up.
@@ -463,17 +729,21 @@ proc pk_on_key(code: u64, down: bool) in any
     end
     st = pk_state
     enter = code == PK_K_ENTER or code == PK_K_SPACE
-    if st == PK_ST_PLAY then
+    if pk_in_duel() then
+        pk_duel_key(code)
+    elif st == PK_ST_PLAY then
         if code == PK_K_ESC then pk_pause() end
-    elif st == PK_ST_TITLE or st == PK_ST_PAUSE then
+    elif st == PK_ST_TITLE or st == PK_ST_PAUSE or st == PK_ST_DUEL_MENU then
         if code == PK_K_UP or code == PK_K_W then
             if pk_sel == 0 then pk_sel <- pk_menu_items() - 1 else pk_sel <- pk_sel - 1 end
         elif code == PK_K_DOWN or code == PK_K_S then
             pk_sel <- (pk_sel + 1) % pk_menu_items()
-        elif enter then
+        elif enter or code == PK_K_PAD_ENTER then
             pk_choose(pk_sel)
         elif code == PK_K_ESC and st == PK_ST_PAUSE then
             pk_resume()
+        elif code == PK_K_ESC and st == PK_ST_DUEL_MENU then
+            pk_to_title()
         elif code == PK_K_M then
             pk_music_mute()
         elif code == PK_K_LEFT or code == PK_K_A or code == PK_K_RIGHT or code == PK_K_D then
@@ -481,7 +751,23 @@ proc pk_on_key(code: u64, down: bool) in any
             up = code == PK_K_RIGHT or code == PK_K_D
             if r == 2 or r == 3 then pk_volume_step(r, up) end
             if r == 5 then pk_jukebox_step(up) end
+            if r == 9 then pk_stage_step(up) end
         end
+    elif st == PK_ST_DUEL_ADDR then
+        ch = pk_key_char(code)
+        if ch != 0 then
+            pk_addr_type(ch)
+        elif code == PK_K_BACKSPACE then
+            pk_addr_erase()
+        elif code == PK_K_ENTER or code == PK_K_PAD_ENTER then
+            pk_addr_submit()
+        elif code == PK_K_ESC then
+            pk_to_duel_menu()
+        end
+    elif st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT then
+        if code == PK_K_ESC then pk_duel_cancel() end
+    elif st == PK_ST_DUEL_MSG then
+        if (enter or code == PK_K_ESC) and pk_state_t > 0.5 then pk_to_duel_menu() end
     elif st == PK_ST_SELECT then
         if code == PK_K_UP or code == PK_K_W then
             pk_list_move(true)
@@ -534,6 +820,7 @@ proc pk_resize(w: u64, h: u64) in any
     pk_w <- w
     pk_h <- h
     pk_sound_pump(sys_uptime_ms())
+    pk_duel_draw_prep()
     pk_draw()
     pk_sound_pump(sys_uptime_ms())
     sys_resize(w, h)
@@ -550,7 +837,7 @@ proc pk_event() -> bool in any
         pk_resize(e.a, e.b)
     elif k == EV_FOCUS and e.a == 0 then
         pk_keys_clear()
-        if pk_state == PK_ST_PLAY then pk_pause() end
+        if pk_state == PK_ST_PLAY and pk_duel.role == PK_DUEL_OFF then pk_pause() end
     elif k == EV_KEYCODE then
         pk_on_key(e.a, e.b != 0)
     elif k == EV_TOUCH then
@@ -559,8 +846,8 @@ proc pk_event() -> bool in any
         pk_mdx <- pk_mdx + e.a as i64
         pk_mdy <- pk_mdy + e.b as i64
     elif k == EV_MOVE then
-        if pk_state == PK_ST_TITLE or pk_state == PK_ST_PAUSE then
-            at = pk_menu_at(e.b, pk_h, pk_ui, pk_menu_items())
+        if pk_menu_shown() then
+            at = pk_menu_at(e.b, pk_w, pk_h, pk_ui, pk_menu_items())
             if at < pk_menu_items() then pk_sel <- at end
         elif pk_state == PK_ST_SELECT then
             at = pk_list_at(e.b, pk_h, pk_ui)
@@ -631,8 +918,15 @@ proc pk_after_step() in any
     pk_ev_n <- 0
 end
 
--- One tick: the paddle from the mouse, the keys and a finger, the opponent, the table; the title plays a match of two opponents.
+-- One tick: the paddle from the mouse, the keys and a finger, the opponent, the table; the title plays a match of two opponents; a duel ticks its own way.
 proc pk_tick() in any
+    if pk_duel.role != PK_DUEL_OFF then
+        pk_ticks <- pk_ticks + 1
+        pk_anim_t <- pk_anim_t + PK_DT
+        pk_duel_tick()
+        if pk_ticks % 3 == 0 then pk_trail_push(pk_puck.x, pk_puck.z) end
+        return
+    end
     st = pk_state
     pk_state_t <- pk_state_t + PK_DT
     pk_anim_t <- pk_anim_t + PK_DT
@@ -689,16 +983,481 @@ proc pk_tick() in any
             pk_state_t <- 0.0
             pk_title_match()
         end
+    elif st == PK_ST_DUEL_ADDR then
+        if pk_addr_bad_t > 0.0 then pk_addr_bad_t <- pk_addr_bad_t - PK_DT end
+    elif st == PK_ST_DUEL_MSG then
+        if pk_state_t >= PK_MSG_SECS then pk_to_duel_menu() end
     end
     if pk_ticks % 3 == 0 then pk_trail_push(pk_puck.x, pk_puck.z) end
 end
 
--- The menu of the title or the pause, on a dimmed band.
+-- The duel off: no session, the classic table's goals and special moves back, no overlay.
+proc pk_duel_off() in any
+    pk_duel.role <- PK_DUEL_OFF
+    pk_duel.step <- PK_DS_IDLE
+    pk_duel_look <- false
+    pk_to_win <- PK_GOALS
+    pk_moves_on <- true
+    pk_leave_ask <- false
+    pk_rematch <- false
+end
+
+-- The duel's menu: HOST, JOIN, MODE, STAGE and BACK over the stage's sky and table.
+proc pk_to_duel_menu() in any
+    pk_duel_off()
+    pk_set_state(PK_ST_DUEL_MENU)
+    pk_sel <- 0
+    pk_take_mouse(false)
+    pk_music_start(pk_jukebox)
+    if not pk_unlocked(pk_duel_stage) then pk_duel_stage <- 0 end
+    pk_table_reset(1)
+    pk_arena_start(pk_duel_stage, false)
+    pk_set_pose(PK_POSE_IDLE)
+    sys_print("tamxpuck: duel menu\n")
+end
+
+-- A fresh table for a duel, special moves off, the bot's play: Vessa's for a host, Brakk's for a guest.
+proc pk_duel_prepare(bot: bool) in any
+    pk_table_reset(sys_uptime_ms() + 1)
+    pk_ai_reset()
+    pk_arena_start(pk_duel_stage, false)
+    pk_moves_on <- false
+    pk_rematch <- false
+    pk_leave_ask <- false
+    pk_end_at <- 0
+    pk_net_log_at <- sys_uptime_ms()
+    if pk_duel.role == PK_DUEL_HOST then pk_foe_set(PK_BOT_HOST, &pk_duel_ai) else pk_foe_set(PK_BOT_GUEST, &pk_duel_ai) end
+end
+
+-- Hosts a duel on a port: the network's address, a listener and the waiting screen; the session ends at once when the network or the port refuses.
+proc pk_go_host(port: u64, bot: bool, goals: u64, blind: bool) in any
+    now = sys_uptime_ms()
+    var limit: u64 = 0
+    if blind then limit <- PK_DUEL_LIMIT_S end
+    var mode: u64 = 0
+    if pk_arena_pref then mode <- 1 end
+    pk_duel_host_begin(&pk_duel, port, mode, pk_duel_stage, goals, limit, bot, now)
+    pk_duel.blind <- blind
+    pk_duel_prepare(bot)
+    pk_msg_port <- port
+    pk_set_state(PK_ST_DUEL_WAIT)
+    pk_take_mouse(false)
+    pk_host_ip <- sys_net_addr()
+    if pk_host_ip == 0 then
+        pk_duel_end(&pk_duel, PK_DE_NO_NET)
+        return
+    end
+    h = sys_net_listen(port)
+    if h == SYS_FAIL then
+        e = sys_errno()
+        if e == SYS_E_LIMIT then
+            pk_duel_end(&pk_duel, PK_DE_LIMIT)
+        elif e == SYS_E_NO_NET then
+            pk_duel_end(&pk_duel, PK_DE_NO_NET)
+        else
+            pk_duel_end(&pk_duel, PK_DE_PORT)
+        end
+        return
+    end
+    pk_listen_h <- h
+    pk_log_num("tamxpuck: duel host ", port)
+    sys_print(" at ")
+    pk_log_ip(pk_host_ip)
+    sys_print("\n")
+end
+
+-- Joins a duel at ip and port: the connection and the connecting screen; the session ends at once when the network refuses.
+proc pk_go_join(ip: u64, port: u64, bot: bool, blind: bool) in any
+    now = sys_uptime_ms()
+    pk_duel_guest_begin(&pk_duel, ip, port, bot, now)
+    pk_duel.blind <- blind
+    pk_duel_prepare(bot)
+    pk_msg_port <- port
+    pk_set_state(PK_ST_DUEL_CONNECT)
+    pk_take_mouse(false)
+    sys_print("tamxpuck: duel join ")
+    pk_log_ip(ip)
+    pk_log_num(" ", port)
+    sys_print("\n")
+    h = sys_net_connect(ip, port)
+    if h == SYS_FAIL then
+        e = sys_errno()
+        if e == SYS_E_NO_NET then
+            pk_duel_end(&pk_duel, PK_DE_NO_NET)
+        elif e == SYS_E_LIMIT then
+            pk_duel_end(&pk_duel, PK_DE_LIMIT)
+        else
+            pk_duel_end(&pk_duel, PK_DE_REFUSED)
+        end
+        return
+    end
+    pk_conn_h <- h
+end
+
+-- Gives up waiting or connecting.
+proc pk_duel_cancel() in any
+    pk_duel_leave(&pk_duel)
+end
+
+-- Turns a second guest away with a REFUSE, busy, and closes its connection.
+proc pk_refuse_busy(h: u64) in any
+    pk_refuse_buf.n <- 0
+    pk_net_refuse(&pk_refuse_buf, PK_RF_BUSY)
+    sys_net_send(h, &pk_refuse_buf.data[0], pk_refuse_buf.n)
+    sys_net_close(h)
+end
+
+-- The network's part of a round before the ticks: a guest taken while hosting, the connection's opening while joining, the bytes that came read record by record, a connection gone, the deadlines, and listening again after a handshake that never came.
+proc pk_duel_recv(now: u64) in any
+    d = &pk_duel
+    if d.role == PK_DUEL_OFF or d.step == PK_DS_DONE then return end
+    if d.step == PK_DS_LISTEN and pk_listen_h != 0 then
+        c = sys_net_accept(pk_listen_h)
+        if c != 0 and c != SYS_FAIL then
+            var ip: u64 = 0
+            if sys_net_info(c, &pk_netinfo) then ip <- pk_netinfo.remote_ip end
+            loop
+                c2 = sys_net_accept(pk_listen_h)
+                if c2 == 0 or c2 == SYS_FAIL then break end
+                pk_refuse_busy(c2)
+            end
+            sys_net_close(pk_listen_h)
+            pk_listen_h <- 0
+            pk_conn_h <- c
+            pk_duel_host_guest(d, ip, now)
+            sys_print("tamxpuck: duel guest from ")
+            pk_log_ip(ip)
+            sys_print("\n")
+        end
+    elif d.step == PK_DS_CONNECT and pk_conn_h != 0 then
+        st = sys_net_state(pk_conn_h)
+        if st == NET_OPEN then
+            pk_duel_on_open(d, now)
+        elif st != NET_CONNECTING then
+            pk_duel_end(d, PK_DE_REFUSED)
+        end
+    end
+    if (d.step == PK_DS_HELLO or d.step == PK_DS_MATCH) and pk_conn_h != 0 then
+        loop
+            r = sys_net_recv(pk_conn_h, &pk_rx[0], 4096)
+            if r == 0 or r == SYS_FAIL then break end
+            pk_duel_feed(d, &pk_rx[0], r, now)
+            if d.step == PK_DS_DONE then break end
+        end
+        if d.step != PK_DS_DONE then
+            st = sys_net_state(pk_conn_h)
+            if st == NET_CLOSED or st == SYS_FAIL then
+                pk_duel_end(d, PK_DE_LOST)
+            elif st == NET_PEER_CLOSED then
+                if not sys_net_info(pk_conn_h, &pk_netinfo) or pk_netinfo.readable == 0 then pk_duel_end(d, PK_DE_LOST) end
+            end
+        end
+    end
+    pk_duel_check(d, now)
+    if d.relisten then
+        d.relisten <- false
+        if pk_conn_h != 0 then
+            sys_net_abort(pk_conn_h)
+            pk_conn_h <- 0
+        end
+        h = sys_net_listen(d.port)
+        if h == SYS_FAIL then pk_duel_end(d, PK_DE_PORT) else pk_listen_h <- h end
+        sys_print("tamxpuck: duel no hello\n")
+    end
+end
+
+-- Sends what the duel has queued, as much as the connection takes.
+proc pk_duel_send() in any
+    d = &pk_duel
+    if d.role == PK_DUEL_OFF or pk_conn_h == 0 or d.outb.n == 0 then return end
+    if d.step != PK_DS_HELLO and d.step != PK_DS_MATCH then return end
+    w = sys_net_send(pk_conn_h, &d.outb.data[0], d.outb.n)
+    if w != SYS_FAIL and w > 0 then pk_duel_sent(d, w) end
+end
+
+-- The message at a duel's end for a reason, as shown.
+proc pk_duel_end_text(r: u64) -> str in any
+    if r == PK_DE_LOST then return "CONNECTION LOST" end
+    if r == PK_DE_LEFT then return "THE RIVAL LEFT" end
+    if r == PK_DE_VERSION then return "ANOTHER VERSION OF TAMX PUCK" end
+    if r == PK_DE_BUSY then return "THE HOST IS BUSY" end
+    if r == PK_DE_NO_ANSWER then return "NO ANSWER" end
+    if r == PK_DE_REFUSED then return "REFUSED" end
+    if r == PK_DE_PORT then return "IS TAKEN" end
+    if r == PK_DE_NO_NET then return "NO NETWORK" end
+    if r == PK_DE_LIMIT then return "TOO MANY SOCKETS" end
+    if r == PK_DE_PROTOCOL then return "PROTOCOL ERROR" end
+    return "YOU LEFT THE DUEL"
+end
+
+-- The log's line at a duel's end for a reason.
+proc pk_duel_end_log(r: u64) -> str in any
+    if r == PK_DE_LOST then return "tamxpuck: duel lost\n" end
+    if r == PK_DE_LEFT then return "tamxpuck: duel left\n" end
+    if r == PK_DE_VERSION then return "tamxpuck: duel refused version\n" end
+    if r == PK_DE_BUSY then return "tamxpuck: duel refused busy\n" end
+    if r == PK_DE_NO_ANSWER then return "tamxpuck: duel no answer\n" end
+    if r == PK_DE_REFUSED then return "tamxpuck: duel refused\n" end
+    if r == PK_DE_PORT then return "tamxpuck: duel refused port\n" end
+    if r == PK_DE_NO_NET then return "tamxpuck: duel refused no net\n" end
+    if r == PK_DE_LIMIT then return "tamxpuck: duel refused limit\n" end
+    if r == PK_DE_PROTOCOL then return "tamxpuck: duel protocol\n" end
+    return "tamxpuck: duel bye\n"
+end
+
+-- The session ended: a lost or broken connection is dropped at once, any other sends what is left and closes in order; the listener closes, the log names the reason and the message shows it.
+proc pk_duel_finish() in any
+    d = &pk_duel
+    r = d.reason
+    if pk_conn_h != 0 then
+        if r == PK_DE_LOST or r == PK_DE_PROTOCOL or r == PK_DE_NO_ANSWER then
+            sys_net_abort(pk_conn_h)
+        else
+            if d.outb.n > 0 then sys_net_send(pk_conn_h, &d.outb.data[0], d.outb.n) end
+            sys_net_close(pk_conn_h)
+        end
+        pk_conn_h <- 0
+    end
+    if pk_listen_h != 0 then
+        sys_net_close(pk_listen_h)
+        pk_listen_h <- 0
+    end
+    sys_print(pk_duel_end_log(r))
+    pk_msg_reason <- r
+    pk_duel_off()
+    pk_keys_clear()
+    pk_take_mouse(false)
+    pk_set_state(PK_ST_DUEL_MSG)
+end
+
+-- What the session's news and phase mean for the game: the log's lines when the guest was welcomed, a match began or ended, and the screen of the phase with its beeps.
+proc pk_duel_follow() in any
+    d = &pk_duel
+    if d.role == PK_DUEL_OFF then return end
+    news = d.news
+    d.news <- 0
+    if news & PK_DN_JOINED != 0 then
+        sys_print("tamxpuck: duel joined ")
+        if d.mode == 1 then sys_print("arena") else sys_print("classic") end
+        pk_log_num(" stage ", d.stage)
+        pk_log_num(" goals ", d.goals)
+        sys_print("\n")
+        pk_arena_start(d.stage, d.mode == 1)
+    end
+    if news & PK_DN_START != 0 then
+        sys_print("tamxpuck: duel start\n")
+        pk_rematch <- false
+        pk_end_at <- 0
+        pk_trail_n <- 0
+        pk_banner_t <- 0.0
+        pk_ai_reset()
+        if d.role == PK_DUEL_GUEST then
+            p = &pk_pads[PK_NEAR]
+            p.x <- d.own.x
+            p.z <- d.own.z
+            p.tx <- d.own.x
+            p.tz <- d.own.z
+        end
+    end
+    if news & PK_DN_OVER != 0 then
+        sys_print("tamxpuck: duel over ")
+        if d.res_win == PK_NEAR then
+            sys_print("win")
+        elif d.res_win == PK_FAR then
+            sys_print("lose")
+        else
+            sys_print("draw")
+        end
+        pk_log_num(" ", d.res_me)
+        pk_log_num(":", d.res_rival)
+        pk_log_num(" ticks ", d.res_ticks)
+        sys_print("\n")
+    end
+    if d.step != PK_DS_MATCH or d.phase == PK_PH_WAIT then return end
+    pk_duel_look <- true
+    var st = PK_ST_COUNT
+    if d.phase == PK_PH_PLAY then
+        st <- PK_ST_PLAY
+    elif d.phase == PK_PH_GOAL then
+        st <- PK_ST_GOAL
+    elif d.phase == PK_PH_END then
+        st <- PK_ST_OVER
+    end
+    if st != pk_state then
+        if st == PK_ST_PLAY and pk_state == PK_ST_COUNT then
+            pk_go_t <- PK_GO_SECS
+            pk_fx_play(PK_FX_BEEP, PK_RATE * 3 / 2, 230, 128)
+            pk_keys_clear()
+            pk_touch_clear()
+            if not pk_leave_ask and not d.bot and not pk_touch_on then pk_take_mouse(true) end
+        end
+        if st == PK_ST_COUNT then pk_count_shown <- 0 end
+        if st == PK_ST_OVER then
+            pk_take_mouse(false)
+            pk_keys_clear()
+        end
+        pk_state <- st
+    end
+    pk_state_t <- pk_duel_phase_secs(d, pk_now)
+    if st == PK_ST_COUNT then
+        shown = 3 - (pk_state_t as u64)
+        if shown != pk_count_shown and shown >= 1 and shown <= 3 then
+            pk_count_shown <- shown
+            pk_fx_play(PK_FX_BEEP, PK_RATE, 200, 128)
+        end
+    end
+end
+
+-- Plays the duel's events as they came: the table's sounds, a thing's sounds and banner, and a goal's sound and line in the log.
+proc pk_duel_after() in any
+    d = &pk_duel
+    if d.role == PK_DUEL_OFF or d.loc_n == 0 then return end
+    pk_ev_n <- 0
+    for i in 0 .. d.loc_n do
+        kind = d.loc_kind[i]
+        side = d.loc_side[i]
+        if kind >= PK_EV_HIT and kind <= PK_EV_PORTAL then
+            var v = d.loc_v[i]
+            if kind == PK_EV_GOAL then v <- side as f64 end
+            pk_table_event(kind, d.loc_x[i], v)
+        end
+        if kind == PK_NE_ITEM then
+            pk_fx_play(PK_FX_ITEM, PK_RATE, 150, 128)
+        elif kind == PK_NE_TAKEN then
+            pk_fx_play(PK_FX_TAKE, PK_RATE, 200, 128)
+            pk_taken_kind <- d.loc_v[i] as u64
+            pk_taken_side <- side
+            pk_banner <- PK_BANNER_TAKEN
+            pk_banner_t <- PK_BANNER_SECS
+        elif kind == PK_EV_GOAL then
+            if side == PK_NEAR then
+                pk_fx_play(PK_FX_GOAL, PK_RATE, 220, 128)
+                sys_print("tamxpuck: duel goal you")
+            else
+                pk_fx_play(PK_FX_GOAL, PK_RATE * 3 / 4, 200, 128)
+                sys_print("tamxpuck: duel goal rival")
+            end
+            pk_log_num(" ", d.loc_me[i])
+            pk_log_num(":", d.loc_rival[i])
+            sys_print("\n")
+        end
+    end
+    pk_sound_table()
+    pk_ev_n <- 0
+    d.loc_n <- 0
+end
+
+-- Every five seconds of a match the network's line in the log: the guest's mean round trip, the longest gap between records and the records counted.
+proc pk_duel_net_log(now: u64) in any
+    d = &pk_duel
+    if d.role == PK_DUEL_OFF or d.step != PK_DS_MATCH then return end
+    if now - pk_net_log_at < 5000 then return end
+    pk_net_log_at <- now
+    sys_print("tamxpuck: duel net")
+    if d.role == PK_DUEL_GUEST then
+        var rtt = d.rtt
+        if d.rtt_n > 0 then rtt <- d.rtt_sum / d.rtt_n end
+        pk_log_num(" rtt ", rtt)
+    end
+    pk_log_num(" gap ", d.gap)
+    pk_log_num(" records ", d.records)
+    sys_print("\n")
+    d.gap <- 0
+    d.records <- 0
+    d.rtt_sum <- 0
+    d.rtt_n <- 0
+end
+
+-- What a blind duel does at its end: the guest leaves at once, the host when the guest left or after PK_BLIND_WAIT_MS.
+proc pk_duel_blind_rules(now: u64) in any
+    d = &pk_duel
+    if not d.blind or d.step != PK_DS_MATCH or d.phase != PK_PH_END then return end
+    if d.role == PK_DUEL_GUEST then
+        pk_duel_leave(d)
+        return
+    end
+    if pk_end_at == 0 then pk_end_at <- now end
+    if now - pk_end_at > PK_BLIND_WAIT_MS then pk_duel_leave(d) end
+end
+
+-- The player's paddle target in a duel's play from the mouse and the keys, as in a match against an opponent.
+proc pk_duel_steer(playing: bool) in any
+    if playing and not pk_leave_ask then
+        kx = pk_key(PK_K_RIGHT) + pk_key(PK_K_D) - pk_key(PK_K_LEFT) - pk_key(PK_K_A)
+        kz = pk_key(PK_K_UP) + pk_key(PK_K_W) - pk_key(PK_K_DOWN) - pk_key(PK_K_S)
+        dx = (pk_mdx as f64) * PK_MOUSE + kx * PK_KEY_SPEED * PK_DT
+        dz = -(pk_mdy as f64) * PK_MOUSE + kz * PK_KEY_SPEED * PK_DT
+        if dx != 0.0 or dz != 0.0 then pk_pad_nudge(PK_NEAR, dx, dz) end
+    end
+    pk_mdx <- 0
+    pk_mdy <- 0
+end
+
+-- One tick of a duel: the player's or the bot's paddle target, then the host's match or the guest's own paddle and input; a bot that is not blind wants a rematch two seconds after the end.
+proc pk_duel_tick() in any
+    d = &pk_duel
+    st = pk_state
+    playing = st == PK_ST_PLAY or st == PK_ST_GOAL
+    if pk_go_t > 0.0 then pk_go_t <- pk_go_t - PK_DT end
+    if pk_banner_t > 0.0 then pk_banner_t <- pk_banner_t - PK_DT end
+    if d.bot and not d.blind and st == PK_ST_OVER and pk_state_t > PK_BOT_READY_SECS then pk_rematch <- true end
+    if d.role == PK_DUEL_HOST then
+        if d.bot then
+            pk_ai_step(PK_NEAR, &pk_duel_ai)
+        else
+            pk_duel_steer(playing)
+            pk_pads[PK_NEAR].speed <- PK_PLAYER_SPEED
+        end
+        d.ready_me <- pk_rematch and d.phase == PK_PH_END
+        pk_duel_host_tick(d, pk_pads[PK_NEAR].tx, pk_pads[PK_NEAR].tz)
+    elif d.role == PK_DUEL_GUEST then
+        if d.bot then
+            if pk_duel_view(d, pk_now, &pk_seen) then pk_snap_apply_guest(&pk_seen) end
+            pk_pads[PK_NEAR].x <- d.own.x
+            pk_pads[PK_NEAR].z <- d.own.z
+            pk_ai_step(PK_NEAR, &pk_duel_ai)
+        else
+            pk_duel_steer(playing)
+        end
+        pk_duel_guest_tick(d, pk_pads[PK_NEAR].tx, pk_pads[PK_NEAR].tz, pk_rematch, pk_now)
+    end
+end
+
+-- Before a guest draws: the host's state as the guest sees it now, and its own paddle where it predicts it.
+proc pk_duel_draw_prep() in any
+    d = &pk_duel
+    if d.role != PK_DUEL_GUEST or d.step != PK_DS_MATCH then return end
+    if pk_duel_view(d, pk_now, &pk_seen) then pk_snap_apply_guest(&pk_seen) end
+    p = &pk_pads[PK_NEAR]
+    p.x <- d.own.x
+    p.z <- d.own.z
+    p.vx <- d.own.vx
+    p.vz <- d.own.vz
+    pk_ev_n <- 0
+    pk_ae_n <- 0
+end
+
+-- The side that scored last as seen here: the host's table, or for the guest the host's newest state, which comes before the view drawn.
+proc pk_duel_scorer() -> u64 in any
+    d = &pk_duel
+    if d.role == PK_DUEL_HOST or d.snap_n == 0 then return pk_scored end
+    return pk_side_at_guest(d.snaps[d.snap_n - 1].scorer)
+end
+
+-- Whether the rival is ready for a rematch: what the guest sent the host, what the host's newest state says to the guest.
+proc pk_rival_ready() -> bool in any
+    d = &pk_duel
+    if d.role == PK_DUEL_HOST then return d.ready_peer end
+    if d.snap_n == 0 then return false end
+    return d.snaps[d.snap_n - 1].ready[0]
+end
+
+-- The menu of the title, the pause, the duel or the overlay over a duel, on a dimmed band.
 proc pk_draw_menu() in any
     u = pk_ui
     items = pk_menu_items()
-    top = pk_menu_top(pk_h, u, items)
-    row = pk_menu_row(u)
+    top = pk_menu_top(pk_w, pk_h, u, items)
+    row = pk_menu_row(pk_h, u)
     sc = u + 1
     pk_dim(0, top - 6 * u, pk_w, items * row + 8 * u, 120)
     for k in 0 .. items do
@@ -713,6 +1472,10 @@ proc pk_draw_menu() in any
         end
         if r == 5 then
             pk_draw_jukebox(y, k == pk_sel)
+            continue
+        end
+        if r == 9 then
+            pk_draw_stage(y, k == pk_sel)
             continue
         end
         if k == pk_sel then
@@ -760,11 +1523,24 @@ proc pk_draw_jukebox(y: u64, chosen: bool) in any
     pk_str(x, y, " +", sc, 0xFFE27A)
 end
 
--- The help at the bottom, on two lines when one is wider than the window.
-proc pk_draw_help() in any
+-- The stage's row of the duel's menu: the opponent whose sky and table the duel takes, between a minus and a plus.
+proc pk_draw_stage(y: u64, chosen: bool) in any
     u = pk_ui
-    var s = PK_HELP_KEYS
-    if pk_touch_on then s <- PK_HELP_TOUCH end
+    name = pk_foe_name(pk_duel_stage)
+    n = 2 + 7 + name.len + 2
+    var sc = u + 1
+    if n * 8 * sc > pk_w * 95 / 100 then sc <- u end
+    var color: u32 = 0x8CB4E8
+    if chosen then color <- 0xFFFFFF end
+    var x = pk_str(pk_mid_x(n, sc), y, "- ", sc, 0xFFE27A)
+    x <- pk_str(x, y, "STAGE: ", sc, color)
+    x <- pk_str(x, y, name, sc, pk_foe_colors[pk_duel_stage])
+    pk_str(x, y, " +", sc, 0xFFE27A)
+end
+
+-- A help text at the bottom, on two lines when one is wider than the window.
+proc pk_draw_help_text(s: str) in any
+    u = pk_ui
     p = &s.bytes[0]
     at = pk_help_split(p, s.len, pk_w)
     if at == 0 then
@@ -774,6 +1550,11 @@ proc pk_draw_help() in any
     first = at - 2
     pk_text(pk_mid_x(first, 1), pk_h - 26 * u, p, first, 1, 0x8CB4E8)
     pk_text(pk_mid_x(s.len - at, 1), pk_h - 14 * u, &s.bytes[at], s.len - at, 1, 0x8CB4E8)
+end
+
+-- The help at the bottom: for keys and the mouse, or for fingers.
+proc pk_draw_help() in any
+    if pk_touch_on then pk_draw_help_text(PK_HELP_TOUCH) else pk_draw_help_text(PK_HELP_KEYS) end
 end
 
 -- The list of opponents on a dimmed panel: each name in its colour with its line, beaten ones marked, the last three locked until the first three are beaten.
@@ -808,7 +1589,7 @@ proc pk_draw_list() in any
     pk_draw_help()
 end
 
--- The score at the top: the player's name and goals, the opponent's goals and name, and the aim below.
+-- The score at the top: the player's name and goals, the opponent's goals and name, and the aim below; in a duel the rival's.
 proc pk_draw_score() in any
     u = pk_ui
     y = pk_score_y(u)
@@ -824,11 +1605,16 @@ proc pk_draw_score() in any
     if pk_w > dw then x <- (pk_w - dw) / 2 end
     pk_text(x, y, &digits[0], 5, sc, 0xFFFFFF)
     ns = (sc + 1) / 2
-    name = pk_foe_name(pk_foe)
+    var name = pk_foe_name(pk_foe)
+    var color = pk_foe_colors[pk_foe]
+    if pk_duel_look then
+        name <- "RIVAL"
+        color <- PK_RIVAL_COLOR
+    end
     ny = y + (8 * sc - 8 * ns) / 2
     if x > 3 * 8 * ns + 12 * u then pk_str(x - 3 * 8 * ns - 12 * u, ny, "YOU", ns, PK_PLAYER_COLOR) end
-    if x + dw + 12 * u + name.len * 8 * ns < pk_w then pk_str(x + dw + 12 * u, ny, name, ns, pk_foe_colors[pk_foe]) end
-    if pk_arena then pk_draw_charge(y + 8 * sc + 4 * u) end
+    if x + dw + 12 * u + name.len * 8 * ns < pk_w then pk_str(x + dw + 12 * u, ny, name, ns, color) end
+    if pk_arena and not pk_duel_look then pk_draw_charge(y + 8 * sc + 4 * u) end
 end
 
 -- The opponent's charge for its special move as a thin bar under the score, blinking during the warning.
@@ -861,25 +1647,195 @@ proc pk_draw_banner(y: u64, who: str, what: str, color: u32) in any
     pk_str(x, y, "!", sc, 0xFFE27A)
 end
 
+-- An address at x, y; the x after it.
+proc pk_draw_ip(x: u64, y: u64, ip: u64, scale: u64, color: u32) -> u64 in any
+    n = sys_ip_text(ip, &pk_ip_buf[0])
+    return pk_text(x, y, &pk_ip_buf[0], n, scale, color)
+end
+
+-- The duel's network in a corner: the guest's last round trip, or the host's NET OK.
+proc pk_draw_net() in any
+    u = pk_ui
+    y = pk_h - 12 * u
+    if pk_duel.role == PK_DUEL_GUEST then
+        x = pk_str(6 * u, y, "RTT ", 1, 0x8CB4E8)
+        pk_num(x, y, pk_duel.rtt, 1, 0x8CB4E8)
+    else
+        pk_str(6 * u, y, "NET OK", 1, 0x8CB4E8)
+    end
+end
+
+-- The JOIN screen: the heading, the address field, red while it blinks for an address that is none, the keypad and the help.
+proc pk_draw_addr() in any
+    u = pk_ui
+    pk_dim(0, 0, pk_w, pk_h, 120)
+    pk_str_mid(6 * u, "JOIN A DUEL: THE HOST'S ADDRESS", u, 0xFFE27A)
+    sc = u + 1
+    fy = pk_addr_y(u)
+    fw = 16 * 8 * sc
+    fx = pk_mid_x(16, sc)
+    var color: u32 = 0xFFFFFF
+    if pk_addr_fresh then color <- 0x8CB4E8 end
+    if pk_addr_bad_t > 0.0 and (pk_blink / 4) % 2 == 0 then color <- 0xFF4040 end
+    pk_rect(fx - 2 * u, fy - 2 * u, fw + 4 * u, 8 * sc + 4 * u, 0xFFFFFF, 30)
+    if pk_addr_work.n > 0 then
+        x = pk_text(fx, fy, &pk_addr_work.text[0], pk_addr_work.n, sc, color)
+        if (pk_blink / 16) % 2 == 0 then pk_str(x, fy, "_", sc, color) end
+    elif (pk_blink / 16) % 2 == 0 then
+        pk_str(fx, fy, "_", sc, color)
+    end
+    var r: PkRect
+    for k in 0 .. PK_PAD_KEYS do
+        pk_keypad_key(k, pk_w, pk_h, &r)
+        pk_rect(r.x, r.y, r.w, r.h, 0x9CC8FF, 40)
+        var label = "OK"
+        if k == PK_KEY_DOT then label <- "." end
+        if k == PK_KEY_BACK then label <- "<" end
+        var digit: [u8; 1]
+        digit[0] <- '0' + k as u8
+        var ks = u + 1
+        if 8 * ks * 2 > r.w or 8 * ks + 4 > r.h then ks <- u end
+        var n: u64 = label.len
+        if k <= 9 then n <- 1 end
+        lx = r.x + (r.w - n * 8 * ks) / 2
+        ly = r.y + (r.h - 8 * ks) / 2
+        if k <= 9 then
+            pk_text(lx, ly, &digit[0], 1, ks, 0xFFFFFF)
+        else
+            pk_str(lx, ly, label, ks, 0xFFE27A)
+        end
+    end
+    pk_draw_help_text("DIGITS AND DOTS  ENTER JOINS  ESC GOES BACK")
+end
+
+-- The host's waiting screen: its address and port, waiting for a rival, and how to cancel.
+proc pk_draw_wait() in any
+    u = pk_ui
+    h = pk_h
+    pk_dim(0, h * 34 / 100, pk_w, 48 * u, 140)
+    n = 11 + sys_ip_text(pk_host_ip, &pk_ip_buf[0]) + 6 + 5
+    var x = pk_str(pk_mid_x(n, u), h * 36 / 100, "HOSTING ON ", u, 0xC8D8FF)
+    x <- pk_draw_ip(x, h * 36 / 100, pk_host_ip, u, 0xFFFFFF)
+    x <- pk_str(x, h * 36 / 100, " PORT ", u, 0xC8D8FF)
+    pk_num(x, h * 36 / 100, pk_duel.port, u, 0xFFFFFF)
+    pk_str_mid(h * 36 / 100 + 14 * u, "WAITING FOR A RIVAL", u + 1, 0xFFE27A)
+    pk_str_mid(h * 36 / 100 + 34 * u, "ESC OR CANCEL GOES BACK", u, 0x8CB4E8)
+    pk_draw_cancel()
+end
+
+-- The CANCEL button of the waiting and connecting screens: a dark, nearly opaque box with a bright frame, so the table does not show through.
+proc pk_draw_cancel() in any
+    u = pk_ui
+    sc = u + 1
+    var r: PkRect
+    pk_cancel_rect(pk_w, pk_h, u, &r)
+    pk_dim(r.x, r.y, r.w, r.h, 24)
+    pk_rect(r.x, r.y, r.w, r.h, 0x3060A0, 90)
+    b = u
+    pk_rect(r.x, r.y, r.w, b, 0x9CC8FF, 230)
+    pk_rect(r.x, r.y + r.h - b, r.w, b, 0x9CC8FF, 230)
+    pk_rect(r.x, r.y, b, r.h, 0x9CC8FF, 230)
+    pk_rect(r.x + r.w - b, r.y, b, r.h, 0x9CC8FF, 230)
+    pk_str(r.x + (r.w - 6 * 8 * sc) / 2, r.y + (r.h - 8 * sc) / 2, "CANCEL", sc, 0xFFFFFF)
+end
+
+-- The guest's connecting screen: the host's address and how to cancel.
+proc pk_draw_connect() in any
+    u = pk_ui
+    h = pk_h
+    pk_dim(0, h * 34 / 100, pk_w, 48 * u, 140)
+    n = 14 + sys_ip_text(pk_duel.peer_ip, &pk_ip_buf[0])
+    x = pk_str(pk_mid_x(n, u + 1), h * 36 / 100, "CONNECTING TO ", u + 1, 0xFFE27A)
+    pk_draw_ip(x, h * 36 / 100, pk_duel.peer_ip, u + 1, 0xFFFFFF)
+    pk_str_mid(h * 36 / 100 + 30 * u, "ESC OR CANCEL GOES BACK", u, 0x8CB4E8)
+    pk_draw_cancel()
+end
+
+-- The message at a duel's end; a taken port names its number.
+proc pk_draw_msg() in any
+    u = pk_ui
+    h = pk_h
+    text = pk_duel_end_text(pk_msg_reason)
+    pk_dim(0, h * 38 / 100, pk_w, 24 * u, 140)
+    if pk_msg_reason == PK_DE_PORT then
+        var digits: u64 = 1
+        var v = pk_msg_port
+        while v >= 10 do
+            v <- v / 10
+            digits <- digits + 1
+        end
+        n = 5 + digits + 1 + text.len
+        var x = pk_str(pk_mid_x(n, u + 1), h * 40 / 100, "PORT ", u + 1, 0xFFE27A)
+        x <- pk_num(x, h * 40 / 100, pk_msg_port, u + 1, 0xFFE27A)
+        pk_str(x, h * 40 / 100, " IS TAKEN", u + 1, 0xFFE27A)
+        return
+    end
+    pk_str_mid(h * 40 / 100, text, u + 1, 0xFFE27A)
+end
+
+-- The end of a duel's match: the result, how to go on, and whether one side waits for the other.
+proc pk_draw_duel_over() in any
+    u = pk_ui
+    h = pk_h
+    d = &pk_duel
+    var text = "DRAW"
+    var color: u32 = 0xFFFFFF
+    if d.res_win == PK_NEAR then
+        text <- "YOU WIN!"
+        color <- PK_PLAYER_COLOR
+    elif d.res_win == PK_FAR then
+        text <- "YOU LOSE"
+        color <- PK_RIVAL_COLOR
+    end
+    sc = pk_fit_scale(text.len, 6, 80)
+    pk_dim(0, h * 34 / 100, pk_w, 8 * sc + 50 * u, 140)
+    pk_str_mid(h * 36 / 100, text, sc, color)
+    var how = "ENTER: REMATCH  ESC: LEAVE"
+    if pk_touch_on then how <- "TAP: REMATCH  II: LEAVE" end
+    pk_str_mid(h * 36 / 100 + 8 * sc + 10 * u, how, u, 0xC8D8FF)
+    if pk_rematch and not pk_rival_ready() then pk_str_mid(h * 36 / 100 + 8 * sc + 26 * u, "WAITING FOR THE RIVAL", u, 0xFFE27A) end
+    if not pk_rematch and pk_rival_ready() then pk_str_mid(h * 36 / 100 + 8 * sc + 26 * u, "THE RIVAL WANTS A REMATCH", u, 0xFFE27A) end
+end
+
 proc pk_draw() in any
     st = pk_state
+    duel = pk_in_duel()
+    pk_duel_look <- duel or st == PK_ST_DUEL_ADDR or st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT or st == PK_ST_DUEL_MSG
     pk_top_share <- 0.0
-    if st == PK_ST_TITLE then pk_top_share <- 0.24 end
+    if st == PK_ST_TITLE or st == PK_ST_DUEL_MENU then pk_top_share <- 0.24 end
     pk_frame(pk_px, pk_w, pk_h)
     u = pk_ui
     h = pk_h
     var k = pk_foe
+    var things = st != PK_ST_SELECT
     if st == PK_ST_TITLE then k <- pk_title_foe end
     if st == PK_ST_SELECT then k <- pk_sel end
-    pk_draw_scene(k, st != PK_ST_SELECT)
-    if st == PK_ST_TITLE then
-        var ts = pk_fit_scale(9, 7, 90)
-        if ts > h / 40 then ts <- h / 40 end
-        if ts < 2 then ts <- 2 end
-        pk_str_mid(h / 12, "TAMX PUCK", ts, 0x70D8FF)
-        pk_str_mid(h / 12 + 9 * ts, "AIR HOCKEY IN A FLOATING ARENA", u, 0xFF8AE6)
+    if duel then k <- pk_duel.stage end
+    if st == PK_ST_DUEL_MENU or st == PK_ST_DUEL_ADDR or st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT or st == PK_ST_DUEL_MSG then
+        k <- pk_duel_stage
+        things <- false
+    end
+    pk_draw_scene(k, things)
+    if st == PK_ST_TITLE or st == PK_ST_DUEL_MENU then
+        items = pk_menu_items()
+        ts = pk_title_scale(pk_w, h, u, items)
+        ty = pk_title_y(pk_w, h, u, items)
+        pk_str_mid(ty, "TAMX PUCK", ts, 0x70D8FF)
+        if st == PK_ST_TITLE then
+            pk_str_mid(ty + 9 * ts, "AIR HOCKEY IN A FLOATING ARENA", u, 0xFF8AE6)
+        else
+            pk_str_mid(ty + 9 * ts, "A DUEL OF TWO PLAYERS", u, 0xFF8AE6)
+        end
         pk_draw_menu()
         pk_draw_help()
+    elif st == PK_ST_DUEL_ADDR then
+        pk_draw_addr()
+    elif st == PK_ST_DUEL_WAIT then
+        pk_draw_wait()
+    elif st == PK_ST_DUEL_CONNECT then
+        pk_draw_connect()
+    elif st == PK_ST_DUEL_MSG then
+        pk_draw_msg()
     elif st == PK_ST_SELECT then
         pk_draw_list()
     elif st == PK_ST_INTRO then
@@ -902,33 +1858,48 @@ proc pk_draw() in any
             cs = pk_fit_scale(1, 12, 30)
             pk_text(pk_mid_x(1, cs), h * 42 / 100, &digit[0], 1, cs, 0xFFE27A)
         end
+        if duel then pk_touch_draw(pk_w, h) end
     elif st == PK_ST_PLAY or st == PK_ST_GOAL then
         pk_draw_score()
         pk_touch_draw(pk_w, h)
         if pk_go_t > 0.0 and st == PK_ST_PLAY then pk_str_mid(h * 42 / 100, "GO!", pk_fit_scale(3, 10, 50), 0x5AFF9A) end
         if pk_banner_t > 0.0 and st == PK_ST_PLAY then
             by = pk_score_y(u) + 8 * pk_score_scale(pk_w, u) + 14 * u
+            var who = pk_foe_name(k)
+            var who_color = pk_foe_colors[k]
+            if duel then
+                who <- "RIVAL"
+                who_color <- PK_RIVAL_COLOR
+            end
             if pk_banner == PK_BANNER_MOVE then
-                pk_draw_banner(by, pk_foe_name(k), pk_move_name(pk_move_kind), pk_foe_colors[k])
+                pk_draw_banner(by, who, pk_move_name(pk_move_kind), who_color)
             elif pk_taken_side == PK_NEAR then
                 pk_draw_banner(by, "YOU", pk_item_name(pk_taken_kind), PK_PLAYER_COLOR)
             else
-                pk_draw_banner(by, pk_foe_name(k), pk_item_name(pk_taken_kind), pk_foe_colors[k])
+                pk_draw_banner(by, who, pk_item_name(pk_taken_kind), who_color)
             end
         end
         if st == PK_ST_GOAL then
-            if pk_scored == PK_NEAR then
+            var scorer = pk_scored
+            if duel then scorer <- pk_duel_scorer() end
+            if scorer == PK_NEAR then
                 pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), 0x5AFF9A)
+            elif duel then
+                pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), PK_RIVAL_COLOR)
             else
                 pk_str_mid(h * 50 / 100, "GOAL!", pk_fit_scale(5, 6, 60), pk_foe_colors[k])
             end
-        elif not pk_mouse_taken and not pk_touch_on then
+        elif not pk_mouse_taken and not pk_touch_on and not (duel and (pk_duel.bot or pk_leave_ask)) then
             pk_str_mid(h / 2, "CLICK TO PLAY", u + 1, 0xFFE27A)
         end
     elif st == PK_ST_PAUSE then
         pk_draw_score()
         pk_str_mid(h * 25 / 100, "PAUSED", 3 * u, 0xFFFFFF)
         pk_draw_menu()
+    elif st == PK_ST_OVER and duel then
+        pk_draw_score()
+        if not pk_leave_ask then pk_draw_duel_over() end
+        pk_touch_draw(pk_w, h)
     elif st == PK_ST_OVER then
         pk_draw_score()
         var text = "YOU WIN!"
@@ -951,6 +1922,13 @@ proc pk_draw() in any
         for i in 0 .. PK_FOES do pk_str_mid(h * 45 / 100 + i * 14 * u, pk_foe_name(i), u, pk_foe_colors[i]) end
         pk_str_mid(h * 45 / 100 + 6 * 14 * u + 8 * u, "THANK YOU FOR PLAYING", u, 0xC8D8FF)
     end
+    if duel then
+        pk_draw_net()
+        if pk_leave_ask then
+            pk_str_mid(h * 25 / 100, "LEAVE DUEL?", 2 * u + 1, 0xFFFFFF)
+            pk_draw_menu()
+        end
+    end
 end
 
 -- With the word blind or without a window, as under tamxlc run: a match of the first two opponents from a fixed seed, its result in the log.
@@ -963,9 +1941,145 @@ proc pk_headless() -> u64 in any
     return 0
 end
 
+-- Takes the next start word into pk_word; false when none is left.
+proc pk_next_word() -> bool in any
+    while pk_args_at < pk_args_n and pk_args[pk_args_at] == ' ' do pk_args_at <- pk_args_at + 1 end
+    pk_word_n <- 0
+    while pk_args_at < pk_args_n and pk_args[pk_args_at] != ' ' do
+        if pk_word_n < 32 then
+            pk_word[pk_word_n] <- pk_args[pk_args_at]
+            pk_word_n <- pk_word_n + 1
+        end
+        pk_args_at <- pk_args_at + 1
+    end
+    return pk_word_n > 0
+end
+
+proc pk_word_is(s: str) -> bool in any
+    if pk_word_n != s.len then return false end
+    for i in 0 .. pk_word_n do
+        if pk_word[i] != s.bytes[i] then return false end
+    end
+    return true
+end
+
+-- The word as a decimal number, SYS_FAIL when it is none.
+proc pk_word_number() -> u64 in any
+    if pk_word_n == 0 or pk_word_n > 6 then return SYS_FAIL end
+    var v: u64 = 0
+    for i in 0 .. pk_word_n do
+        c = pk_word[i]
+        if c < '0' or c > '9' then return SYS_FAIL end
+        v <- v * 10 + (c - '0') as u64
+    end
+    return v
+end
+
+-- Reads the start words in any order: duel with host or join, an address, a port, bot, blind, and goals with a number from 1 to 7.
+proc pk_parse_args(n: u64) in any
+    pk_args_n <- n
+    pk_args_at <- 0
+    pk_go_role <- PK_DUEL_OFF
+    pk_go_menu <- false
+    pk_go_ip <- 0
+    pk_go_port <- PK_NET_PORT
+    pk_go_goals <- PK_GOALS
+    pk_go_bot <- false
+    pk_go_blind <- false
+    var duel = false
+    var host = false
+    var join = false
+    var goals_next = false
+    while pk_next_word() do
+        if goals_next then
+            goals_next <- false
+            v = pk_word_number()
+            if v != SYS_FAIL and v >= 1 and v <= PK_GOALS then pk_go_goals <- v end
+            continue
+        end
+        if pk_word_is("duel") then
+            duel <- true
+        elif pk_word_is("host") then
+            host <- true
+        elif pk_word_is("join") then
+            join <- true
+        elif pk_word_is("bot") then
+            pk_go_bot <- true
+        elif pk_word_is("blind") then
+            pk_go_blind <- true
+        elif pk_word_is("goals") then
+            goals_next <- true
+        else
+            ip = sys_ip_parse(&pk_word[0], pk_word_n)
+            v = pk_word_number()
+            if ip != SYS_FAIL then
+                pk_go_ip <- ip
+            elif v != SYS_FAIL and v >= 1 and v <= 65535 then
+                pk_go_port <- v
+            end
+        end
+    end
+    if not duel then return end
+    if host then
+        pk_go_role <- PK_DUEL_HOST
+    elif join and pk_go_ip != 0 then
+        pk_go_role <- PK_DUEL_GUEST
+    else
+        pk_go_menu <- true
+    end
+    if pk_go_blind then pk_go_bot <- true end
+end
+
+-- Starts the duel the start words asked for.
+proc pk_go_words() in any
+    if pk_go_role == PK_DUEL_HOST then
+        pk_go_host(pk_go_port, pk_go_bot, pk_go_goals, pk_go_blind)
+    elif pk_go_role == PK_DUEL_GUEST then
+        pk_go_join(pk_go_ip, pk_go_port, pk_go_bot, pk_go_blind)
+    end
+end
+
+-- A duel without a window, its bot at the paddle: the network, the ticks at 120 Hz and the log until the session ends, after one match, and PK_BLIND_LINGER_MS more.
+proc pk_duel_blind() -> u64 in any
+    now0 = sys_uptime_ms()
+    pk_now <- now0
+    pk_go_blind <- true
+    pk_go_bot <- true
+    pk_go_words()
+    var last = now0
+    var acc = 0.0
+    loop
+        now = sys_uptime_ms()
+        pk_now <- now
+        pk_duel_recv(now)
+        pk_duel_follow()
+        acc <- acc + (now - last) as f64
+        last <- now
+        if acc > 250.0 then acc <- 250.0 end
+        while acc >= PK_TICK_MS do
+            pk_tick()
+            acc <- acc - PK_TICK_MS
+        end
+        pk_duel_follow()
+        pk_duel_after()
+        pk_duel_blind_rules(now)
+        pk_duel_send()
+        pk_duel_net_log(now)
+        if pk_duel.role != PK_DUEL_OFF and pk_duel.step == PK_DS_DONE then
+            pk_duel_finish()
+            sys_sleep(PK_BLIND_LINGER_MS)
+            return 0
+        end
+        sys_sleep(5)
+    end
+    return 0
+end
+
 proc kmain(u: u64) -> u64 in boot
-    na = sys_args(&pk_args[0], 64)
-    if na >= 5 and pk_args[0] == 'b' and pk_args[1] == 'l' and pk_args[2] == 'i' and pk_args[3] == 'n' and pk_args[4] == 'd' then return pk_headless() end
+    na = sys_args(&pk_args[0], 128)
+    pk_parse_args(na)
+    if pk_go_blind and pk_go_role == PK_DUEL_OFF then return pk_headless() end
+    if pk_go_blind then return pk_duel_blind() end
     title = "TamX Puck"
     sys_font(&pk_font[0], SYS_FONT_BYTES)
     area = ui_win_area(PK_START_W, PK_START_H)
@@ -977,7 +2091,10 @@ proc kmain(u: u64) -> u64 in boot
     if max_w > 4096 then max_w <- 4096 end
     if max_h > 4096 then max_h <- 4096 end
     px = ui_take_pixels(&pk_grant, max_w, max_h)
-    if px == 0 then return pk_headless() end
+    if px == 0 then
+        if pk_go_role != PK_DUEL_OFF then return pk_duel_blind() end
+        return pk_headless()
+    end
     pk_px <- px
     pk_max_w <- max_w
     pk_max_h <- max_h
@@ -990,7 +2107,10 @@ proc kmain(u: u64) -> u64 in boot
     pk_req.height <- pk_h
     pk_req.title <- &title.bytes[0]
     pk_req.title_len <- title.len
-    if not sys_window(&pk_req) then return pk_headless() end
+    if not sys_window(&pk_req) then
+        if pk_go_role != PK_DUEL_OFF then return pk_duel_blind() end
+        return pk_headless()
+    end
     sys_resizable(max_w, max_h)
     if not sys_keys_raw(true) then
         sys_print("tamxpuck: no raw keys\n")
@@ -998,6 +2118,7 @@ proc kmain(u: u64) -> u64 in boot
     end
     sys_touch_raw(true)
     now0 = sys_uptime_ms()
+    pk_now <- now0
     if pk_sound_init(now0) then sys_print("tamxpuck: sound on\n") else sys_print("tamxpuck: sound off\n") end
     pk_progress_load()
     pk_title_foe <- 0
@@ -1005,6 +2126,8 @@ proc kmain(u: u64) -> u64 in boot
     pk_log_num("tamxpuck: ready ", pk_w)
     pk_log_num("x", pk_h)
     sys_print("\n")
+    if pk_go_menu then pk_to_duel_menu() end
+    pk_go_words()
     var last = now0
     var acc = 0.0
     pk_fps_since <- now0
@@ -1013,11 +2136,18 @@ proc kmain(u: u64) -> u64 in boot
             if not pk_event() then pk_quit <- true end
         end
         if pk_quit then
+            if pk_duel.role != PK_DUEL_OFF then
+                pk_duel_leave(&pk_duel)
+                pk_duel_finish()
+            end
             pk_sound_stop()
             sys_print("tamxpuck: bye\n")
             return 0
         end
         now = sys_uptime_ms()
+        pk_now <- now
+        pk_duel_recv(now)
+        pk_duel_follow()
         acc <- acc + (now - last) as f64
         last <- now
         if acc > 250.0 then acc <- 250.0 end
@@ -1025,6 +2155,12 @@ proc kmain(u: u64) -> u64 in boot
             pk_tick()
             acc <- acc - PK_TICK_MS
         end
+        pk_duel_follow()
+        pk_duel_after()
+        pk_duel_send()
+        pk_duel_net_log(now)
+        if pk_duel.role != PK_DUEL_OFF and pk_duel.step == PK_DS_DONE then pk_duel_finish() end
+        pk_duel_draw_prep()
         t1 = sys_uptime_ms()
         pk_sound_pump(now)
         pk_draw()

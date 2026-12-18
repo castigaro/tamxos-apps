@@ -1,0 +1,747 @@
+-- TamX Puck's duel protocol: fixed records with a header, the host's state as a snapshot, the guest's input, and a reader that takes records from a byte stream; it uses no services, so puck_test.tmxl tries it on the host.
+
+use "arena.tmxl"
+
+const PK_NET_VERSION: u64 = 1
+const PK_NET_PORT: u64 = 7300
+const PK_NET_SCALE: f64 = 1000.0
+-- The app's version a guest names in its HELLO.
+const PK_APP_MAJOR: u64 = 1
+const PK_APP_MINOR: u64 = 3
+const PK_APP_PATCH: u64 = 0
+-- The kinds of records and their lengths; PK_NT_BAD answers a stream that is not the protocol.
+const PK_NT_HELLO: u64 = 1
+const PK_NT_WELCOME: u64 = 2
+const PK_NT_INPUT: u64 = 3
+const PK_NT_STATE: u64 = 4
+const PK_NT_BYE: u64 = 5
+const PK_NT_REFUSE: u64 = 6
+const PK_NT_BAD: u64 = 255
+const PK_NL_HELLO: u64 = 16
+const PK_NL_WELCOME: u64 = 16
+const PK_NL_INPUT: u64 = 24
+const PK_NL_STATE: u64 = 264
+const PK_NL_BYE: u64 = 8
+const PK_NL_REFUSE: u64 = 16
+const PK_NL_MAX: u64 = 264
+-- The sides of a record: the host, the guest, neither.
+const PK_SIDE_HOST: u64 = 0
+const PK_SIDE_GUEST: u64 = 1
+const PK_SIDE_NONE: u64 = 255
+const PK_NET_EVENTS: u64 = 6
+const PK_NET_BUF: u64 = 8192
+-- The events of a STATE beyond the table's PK_EV_*: a thing appeared, a thing was taken.
+const PK_NE_ITEM: u64 = 11
+const PK_NE_TAKEN: u64 = 12
+-- A match's phases: waiting for the guest's first input, the countdown, play, the banner after a goal, the end.
+const PK_PH_WAIT: u64 = 0
+const PK_PH_COUNT: u64 = 1
+const PK_PH_PLAY: u64 = 2
+const PK_PH_GOAL: u64 = 3
+const PK_PH_END: u64 = 4
+-- Why a host refuses a guest: another version of the protocol, or a guest already plays.
+const PK_RF_VERSION: u64 = 1
+const PK_RF_BUSY: u64 = 2
+-- The largest place, speed and time a STATE may carry.
+const PK_NET_MAX_X: f64 = 60.0
+const PK_NET_MAX_Z: f64 = 110.0
+const PK_NET_MAX_R: f64 = 20.0
+const PK_NET_MAX_MS: u64 = 60000
+
+-- Bytes going out or come in, the oldest first.
+record PkNetBuf
+    data : [u8; 8192]
+    n    : u64
+end
+
+-- A puck in a snapshot: its place, its speed and whether it is on the table.
+record PkSnapPuck
+    x    : f64
+    z    : f64
+    vx   : f64
+    vz   : f64
+    live : bool
+end
+
+-- A paddle in a snapshot: its place and radius.
+record PkSnapPad
+    x : f64
+    z : f64
+    r : f64
+end
+
+-- The host's state as a STATE carries it, in the host's places and with the sides host and guest: the host's tick, the phase and its time, the goals, the pucks, the paddles, the arena's thing, well, portal, big paddles, bars and bumpers, the events since the last one, the guest's time it answers and the table's time.
+record PkSnap
+    tick      : u64
+    phase     : u64
+    phase_ms  : u64
+    time_ms   : u64
+    echo      : u64
+    goals     : [u64; 2]
+    to_win    : u64
+    stage     : u64
+    last_hit  : u64
+    scorer    : u64
+    winner    : u64
+    item_kind : u64
+    item_x    : f64
+    item_z    : f64
+    well_ms   : u64
+    well_x    : f64
+    well_z    : f64
+    portal_ms : u64
+    portal_ax : f64
+    portal_az : f64
+    portal_bx : f64
+    portal_bz : f64
+    big_ms    : [u64; 2]
+    bar_ms    : [u64; 2]
+    obs_n     : u64
+    obs_x     : [f64; 4]
+    obs_z     : [f64; 4]
+    obs_r     : [f64; 4]
+    pucks     : [PkSnapPuck; 3]
+    pads      : [PkSnapPad; 2]
+    ev_n      : u64
+    ev_kind   : [u64; 6]
+    ev_side   : [u64; 6]
+    ev_x      : [f64; 6]
+    ev_v      : [f64; 6]
+    in_arena  : bool
+    item_on   : bool
+    by_time   : bool
+    ready     : [bool; 2]
+end
+
+-- What a WELCOME, an INPUT, a HELLO or a REFUSE carries.
+record PkNetMsg
+    tick    : u64
+    version : u64
+    mode    : u64
+    stage   : u64
+    goals   : u64
+    limit_s : u64
+    x       : f64
+    z       : f64
+    ready   : bool
+    time_ms : u64
+    major   : u64
+    minor   : u64
+    patch   : u64
+    reason  : u64
+end
+
+proc pk_w8(p: @u8, at: u64, v: u64) in any
+    p[at] <- (v & 0xFF) as u8
+end
+
+proc pk_w16(p: @u8, at: u64, v: u64) in any
+    p[at] <- (v & 0xFF) as u8
+    p[at + 1] <- ((v >> 8) & 0xFF) as u8
+end
+
+proc pk_w32(p: @u8, at: u64, v: u64) in any
+    for i in 0 .. 4 do p[at + i] <- ((v >> (i * 8)) & 0xFF) as u8 end
+end
+
+-- A value as a whole number of 1/scale, rounded and held to the range of an i32.
+proc pk_wfix(p: @u8, at: u64, v: f64, scale: f64) in any
+    var x = pk_clampf(v * scale, -2000000000.0, 2000000000.0)
+    if x >= 0.0 then x <- x + 0.5 else x <- x - 0.5 end
+    k = x as i64
+    pk_w32(p, at, (k as u64) & 0xFFFFFFFF)
+end
+
+-- A value as a whole number of 1/scale in two bytes, rounded and held to the range of an i16.
+proc pk_wfix16(p: @u8, at: u64, v: f64, scale: f64) in any
+    var x = pk_clampf(v * scale, -32000.0, 32000.0)
+    if x >= 0.0 then x <- x + 0.5 else x <- x - 0.5 end
+    k = x as i64
+    pk_w16(p, at, (k as u64) & 0xFFFF)
+end
+
+-- Seconds as whole milliseconds, 0 for none left.
+proc pk_wms(p: @u8, at: u64, secs: f64) in any
+    if secs <= 0.0 then
+        pk_w32(p, at, 0)
+        return
+    end
+    pk_w32(p, at, (pk_minf(secs * 1000.0 + 0.5, 4000000000.0)) as u64)
+end
+
+proc pk_r8(p: @u8, at: u64) -> u64 in any
+    return p[at] as u64
+end
+
+proc pk_r16(p: @u8, at: u64) -> u64 in any
+    return p[at] as u64 | (p[at + 1] as u64) << 8
+end
+
+proc pk_r32(p: @u8, at: u64) -> u64 in any
+    var v: u64 = 0
+    for i in 0 .. 4 do v <- v | (p[at + i] as u64) << (i * 8) end
+    return v
+end
+
+-- A whole number of 1/scale in four bytes, signed, as a value held between -most and most.
+proc pk_rfix(p: @u8, at: u64, scale: f64, most: f64) -> f64 in any
+    var v = pk_r32(p, at) as i64
+    if v >= 0x80000000 then v <- v - 0x100000000 end
+    return pk_clampf((v as f64) / scale, -most, most)
+end
+
+-- A whole number of 1/scale in two bytes, signed, as a value held between -most and most.
+proc pk_rfix16(p: @u8, at: u64, scale: f64, most: f64) -> f64 in any
+    var v = pk_r16(p, at) as i64
+    if v >= 0x8000 then v <- v - 0x10000 end
+    return pk_clampf((v as f64) / scale, -most, most)
+end
+
+-- Milliseconds held to 0 .. PK_NET_MAX_MS.
+proc pk_rms(p: @u8, at: u64) -> u64 in any
+    v = pk_r32(p, at)
+    if v > PK_NET_MAX_MS then return PK_NET_MAX_MS end
+    return v
+end
+
+-- A side as the protocol knows it, anything else none.
+proc pk_side_ok(v: u64) -> u64 in any
+    if v == PK_SIDE_HOST or v == PK_SIDE_GUEST then return v end
+    return PK_SIDE_NONE
+end
+
+-- The length of a record of a kind, 0 for a kind not known.
+proc pk_net_len(kind: u64) -> u64 in any
+    if kind == PK_NT_HELLO then return PK_NL_HELLO end
+    if kind == PK_NT_WELCOME then return PK_NL_WELCOME end
+    if kind == PK_NT_INPUT then return PK_NL_INPUT end
+    if kind == PK_NT_STATE then return PK_NL_STATE end
+    if kind == PK_NT_BYE then return PK_NL_BYE end
+    if kind == PK_NT_REFUSE then return PK_NL_REFUSE end
+    return 0
+end
+
+-- Room for a record of a kind at the end of b, zeroed, with its header written; where it starts, or PK_NET_BUF when it does not fit.
+proc pk_net_begin(b: @PkNetBuf, kind: u64, tick: u64) -> u64 in any
+    len = pk_net_len(kind)
+    at = b.n
+    if at + len > PK_NET_BUF then return PK_NET_BUF end
+    p = &b.data[at]
+    mem.set(p, 0, len)
+    p[0] <- 'T'
+    p[1] <- 'P'
+    p[2] <- PK_NET_VERSION as u8
+    p[3] <- kind as u8
+    pk_w32(p, 4, tick & 0xFFFFFFFF)
+    b.n <- at + len
+    return at
+end
+
+-- The guest's greeting: the app's version and the guest's time.
+proc pk_net_hello(b: @PkNetBuf, now_ms: u64) -> bool in any
+    at = pk_net_begin(b, PK_NT_HELLO, 0)
+    if at == PK_NET_BUF then return false end
+    p = &b.data[at]
+    pk_w8(p, 8, PK_APP_MAJOR)
+    pk_w8(p, 9, PK_APP_MINOR)
+    pk_w8(p, 10, PK_APP_PATCH)
+    pk_w32(p, 12, now_ms & 0xFFFFFFFF)
+    return true
+end
+
+-- The host's answer: the arena or the classic game, the stage, the goals that win and the limit in seconds, 0 for none.
+proc pk_net_welcome(b: @PkNetBuf, mode: u64, stage: u64, goals: u64, limit_s: u64) -> bool in any
+    at = pk_net_begin(b, PK_NT_WELCOME, 0)
+    if at == PK_NET_BUF then return false end
+    p = &b.data[at]
+    pk_w8(p, 8, mode)
+    pk_w8(p, 9, stage)
+    pk_w8(p, 10, goals)
+    pk_w32(p, 12, limit_s & 0xFFFFFFFF)
+    return true
+end
+
+-- The guest's paddle target in its own places, whether it is ready for a rematch, and its time.
+proc pk_net_input(b: @PkNetBuf, tick: u64, tx: f64, tz: f64, ready: bool, now_ms: u64) -> bool in any
+    at = pk_net_begin(b, PK_NT_INPUT, tick)
+    if at == PK_NET_BUF then return false end
+    p = &b.data[at]
+    pk_wfix(p, 8, tx, PK_NET_SCALE)
+    pk_wfix(p, 12, tz, PK_NET_SCALE)
+    if ready then pk_w8(p, 16, 1) end
+    pk_w32(p, 20, now_ms & 0xFFFFFFFF)
+    return true
+end
+
+proc pk_net_bye(b: @PkNetBuf) -> bool in any
+    return pk_net_begin(b, PK_NT_BYE, 0) != PK_NET_BUF
+end
+
+-- The host's refusal with its reason and its version.
+proc pk_net_refuse(b: @PkNetBuf, reason: u64) -> bool in any
+    at = pk_net_begin(b, PK_NT_REFUSE, 0)
+    if at == PK_NET_BUF then return false end
+    p = &b.data[at]
+    pk_w8(p, 8, reason)
+    pk_w8(p, 9, PK_NET_VERSION)
+    return true
+end
+
+-- The host's state, its events included.
+proc pk_net_state(b: @PkNetBuf, s: @PkSnap) -> bool in any
+    at = pk_net_begin(b, PK_NT_STATE, s.tick)
+    if at == PK_NET_BUF then return false end
+    p = &b.data[at]
+    pk_w8(p, 8, s.phase)
+    pk_w8(p, 9, s.goals[0])
+    pk_w8(p, 10, s.goals[1])
+    var flags: u64 = 0
+    if s.in_arena then flags <- flags | 1 end
+    if s.item_on then flags <- flags | 2 end
+    for i in 0 .. 3 do
+        if s.pucks[i].live then flags <- flags | (4 << i) end
+    end
+    if s.ready[0] then flags <- flags | 32 end
+    if s.ready[1] then flags <- flags | 64 end
+    if s.by_time then flags <- flags | 128 end
+    pk_w8(p, 11, flags)
+    pk_w8(p, 12, s.last_hit)
+    pk_w8(p, 13, s.scorer)
+    pk_w8(p, 14, s.winner)
+    pk_w8(p, 15, s.stage)
+    pk_w32(p, 16, s.phase_ms)
+    pk_w8(p, 20, s.item_kind)
+    pk_w8(p, 21, s.obs_n)
+    pk_w8(p, 22, s.to_win)
+    for i in 0 .. 3 do
+        q = &s.pucks[i]
+        pk_wfix(p, 24 + i * 16, q.x, PK_NET_SCALE)
+        pk_wfix(p, 28 + i * 16, q.z, PK_NET_SCALE)
+        pk_wfix(p, 32 + i * 16, q.vx, PK_NET_SCALE)
+        pk_wfix(p, 36 + i * 16, q.vz, PK_NET_SCALE)
+    end
+    for i in 0 .. 2 do
+        pk_wfix(p, 72 + i * 12, s.pads[i].x, PK_NET_SCALE)
+        pk_wfix(p, 76 + i * 12, s.pads[i].z, PK_NET_SCALE)
+        pk_wfix(p, 80 + i * 12, s.pads[i].r, PK_NET_SCALE)
+    end
+    pk_wfix(p, 96, s.item_x, PK_NET_SCALE)
+    pk_wfix(p, 100, s.item_z, PK_NET_SCALE)
+    pk_w32(p, 104, s.well_ms)
+    pk_wfix(p, 108, s.well_x, PK_NET_SCALE)
+    pk_wfix(p, 112, s.well_z, PK_NET_SCALE)
+    pk_w32(p, 116, s.portal_ms)
+    pk_wfix(p, 120, s.portal_ax, PK_NET_SCALE)
+    pk_wfix(p, 124, s.portal_az, PK_NET_SCALE)
+    pk_wfix(p, 128, s.portal_bx, PK_NET_SCALE)
+    pk_wfix(p, 132, s.portal_bz, PK_NET_SCALE)
+    pk_w32(p, 136, s.big_ms[0])
+    pk_w32(p, 140, s.big_ms[1])
+    pk_w32(p, 144, s.bar_ms[0])
+    pk_w32(p, 148, s.bar_ms[1])
+    for i in 0 .. 4 do
+        pk_wfix(p, 152 + i * 12, s.obs_x[i], PK_NET_SCALE)
+        pk_wfix(p, 156 + i * 12, s.obs_z[i], PK_NET_SCALE)
+        pk_wfix(p, 160 + i * 12, s.obs_r[i], PK_NET_SCALE)
+    end
+    pk_w8(p, 200, s.ev_n)
+    for i in 0 .. s.ev_n do
+        e = 204 + i * 8
+        pk_w8(p, e, s.ev_kind[i])
+        pk_w8(p, e + 1, s.ev_side[i])
+        pk_wfix16(p, e + 4, s.ev_x[i], 100.0)
+        pk_wfix16(p, e + 6, s.ev_v[i], 10.0)
+    end
+    pk_w32(p, 252, s.echo & 0xFFFFFFFF)
+    pk_w32(p, 256, s.time_ms & 0xFFFFFFFF)
+    return true
+end
+
+-- The next whole record of the stream in b, copied to rec (PK_NL_MAX bytes) and taken out of b: its kind, 0 while it is not whole yet, PK_NT_BAD for bytes that are not the protocol, a kind not known, or another version except in a HELLO or a REFUSE.
+proc pk_net_next(b: @PkNetBuf, rec: @u8) -> u64 in any
+    n = b.n
+    if n == 0 then return 0 end
+    if b.data[0] != 'T' then return PK_NT_BAD end
+    if n < 2 then return 0 end
+    if b.data[1] != 'P' then return PK_NT_BAD end
+    if n < 4 then return 0 end
+    kind = b.data[3] as u64
+    len = pk_net_len(kind)
+    if len == 0 then return PK_NT_BAD end
+    if b.data[2] as u64 != PK_NET_VERSION and kind != PK_NT_HELLO and kind != PK_NT_REFUSE then return PK_NT_BAD end
+    if n < len then return 0 end
+    mem.copy(rec, &b.data[0], len)
+    if n > len then mem.copy(&b.data[0], &b.data[len], n - len) end
+    b.n <- n - len
+    return kind
+end
+
+-- Appends n bytes to b; false when they do not fit.
+proc pk_net_put(b: @PkNetBuf, p: @u8, n: u64) -> bool in any
+    if b.n + n > PK_NET_BUF then return false end
+    if n > 0 then mem.copy(&b.data[b.n], p, n) end
+    b.n <- b.n + n
+    return true
+end
+
+-- Takes n bytes from the front of b, as they were sent.
+proc pk_net_drop(b: @PkNetBuf, n: u64) in any
+    if n >= b.n then
+        b.n <- 0
+        return
+    end
+    mem.copy(&b.data[0], &b.data[n], b.n - n)
+    b.n <- b.n - n
+end
+
+-- A STATE into s, every value held to its range: places within the table and a little beyond, speeds within twice the puck's top speed, times within a minute, counts, kinds and sides to those known; false for a phase that is none of the four.
+proc pk_net_read_state(rec: @u8, s: @PkSnap) -> bool in any
+    phase = pk_r8(rec, 8)
+    if phase < PK_PH_COUNT or phase > PK_PH_END then return false end
+    s.tick <- pk_r32(rec, 4)
+    s.phase <- phase
+    s.goals[0] <- pk_minu(pk_r8(rec, 9), PK_GOALS)
+    s.goals[1] <- pk_minu(pk_r8(rec, 10), PK_GOALS)
+    flags = pk_r8(rec, 11)
+    s.in_arena <- flags & 1 != 0
+    s.item_on <- flags & 2 != 0
+    s.ready[0] <- flags & 32 != 0
+    s.ready[1] <- flags & 64 != 0
+    s.by_time <- flags & 128 != 0
+    s.last_hit <- pk_side_ok(pk_r8(rec, 12))
+    s.scorer <- pk_side_ok(pk_r8(rec, 13))
+    s.winner <- pk_side_ok(pk_r8(rec, 14))
+    s.stage <- pk_minu(pk_r8(rec, 15), PK_FOES - 1)
+    s.phase_ms <- pk_rms(rec, 16)
+    s.item_kind <- pk_minu(pk_r8(rec, 20), PK_ITEM_KINDS - 1)
+    s.obs_n <- pk_minu(pk_r8(rec, 21), PK_OBSTACLES)
+    var to_win = pk_minu(pk_r8(rec, 22), PK_GOALS)
+    if to_win == 0 then to_win <- 1 end
+    s.to_win <- to_win
+    vmax = 2.0 * PK_PUCK_MAX
+    for i in 0 .. 3 do
+        q = &s.pucks[i]
+        q.live <- flags & (4 << i) != 0
+        q.x <- pk_rfix(rec, 24 + i * 16, PK_NET_SCALE, PK_NET_MAX_X)
+        q.z <- pk_rfix(rec, 28 + i * 16, PK_NET_SCALE, PK_NET_MAX_Z)
+        q.vx <- pk_rfix(rec, 32 + i * 16, PK_NET_SCALE, vmax)
+        q.vz <- pk_rfix(rec, 36 + i * 16, PK_NET_SCALE, vmax)
+    end
+    for i in 0 .. 2 do
+        s.pads[i].x <- pk_rfix(rec, 72 + i * 12, PK_NET_SCALE, PK_NET_MAX_X)
+        s.pads[i].z <- pk_rfix(rec, 76 + i * 12, PK_NET_SCALE, PK_NET_MAX_Z)
+        s.pads[i].r <- pk_clampf(pk_rfix(rec, 80 + i * 12, PK_NET_SCALE, PK_NET_MAX_R), 1.0, PK_NET_MAX_R)
+    end
+    s.item_x <- pk_rfix(rec, 96, PK_NET_SCALE, PK_NET_MAX_X)
+    s.item_z <- pk_rfix(rec, 100, PK_NET_SCALE, PK_NET_MAX_Z)
+    s.well_ms <- pk_rms(rec, 104)
+    s.well_x <- pk_rfix(rec, 108, PK_NET_SCALE, PK_NET_MAX_X)
+    s.well_z <- pk_rfix(rec, 112, PK_NET_SCALE, PK_NET_MAX_Z)
+    s.portal_ms <- pk_rms(rec, 116)
+    s.portal_ax <- pk_rfix(rec, 120, PK_NET_SCALE, PK_NET_MAX_X)
+    s.portal_az <- pk_rfix(rec, 124, PK_NET_SCALE, PK_NET_MAX_Z)
+    s.portal_bx <- pk_rfix(rec, 128, PK_NET_SCALE, PK_NET_MAX_X)
+    s.portal_bz <- pk_rfix(rec, 132, PK_NET_SCALE, PK_NET_MAX_Z)
+    s.big_ms[0] <- pk_rms(rec, 136)
+    s.big_ms[1] <- pk_rms(rec, 140)
+    s.bar_ms[0] <- pk_rms(rec, 144)
+    s.bar_ms[1] <- pk_rms(rec, 148)
+    for i in 0 .. 4 do
+        s.obs_x[i] <- pk_rfix(rec, 152 + i * 12, PK_NET_SCALE, PK_NET_MAX_X)
+        s.obs_z[i] <- pk_rfix(rec, 156 + i * 12, PK_NET_SCALE, PK_NET_MAX_Z)
+        s.obs_r[i] <- pk_clampf(pk_rfix(rec, 160 + i * 12, PK_NET_SCALE, PK_NET_MAX_R), 0.0, PK_NET_MAX_R)
+    end
+    s.ev_n <- pk_minu(pk_r8(rec, 200), PK_NET_EVENTS)
+    for i in 0 .. s.ev_n do
+        e = 204 + i * 8
+        var kind = pk_r8(rec, e)
+        if not pk_net_event_known(kind) then kind <- 0 end
+        s.ev_kind[i] <- kind
+        s.ev_side[i] <- pk_side_ok(pk_r8(rec, e + 1))
+        s.ev_x[i] <- pk_rfix16(rec, e + 4, 100.0, PK_NET_MAX_Z)
+        s.ev_v[i] <- pk_rfix16(rec, e + 6, 10.0, vmax)
+        if kind == PK_NE_ITEM or kind == PK_NE_TAKEN then s.ev_v[i] <- pk_clampf(s.ev_v[i], 0.0, (PK_ITEM_KINDS - 1) as f64) end
+    end
+    s.echo <- pk_r32(rec, 252)
+    s.time_ms <- pk_r32(rec, 256)
+    return true
+end
+
+proc pk_minu(v: u64, most: u64) -> u64 in any
+    if v > most then return most end
+    return v
+end
+
+-- Whether a STATE's event kind is one the game plays.
+proc pk_net_event_known(kind: u64) -> bool in any
+    return (kind >= PK_EV_HIT and kind <= PK_EV_PORTAL) or kind == PK_NE_ITEM or kind == PK_NE_TAKEN
+end
+
+-- An INPUT into m: the guest's tick, its target held to the table, its readiness and its time.
+proc pk_net_read_input(rec: @u8, m: @PkNetMsg) in any
+    m.tick <- pk_r32(rec, 4)
+    m.x <- pk_rfix(rec, 8, PK_NET_SCALE, PK_HALF_W)
+    m.z <- pk_rfix(rec, 12, PK_NET_SCALE, PK_HALF_L)
+    m.ready <- pk_r8(rec, 16) & 1 != 0
+    m.time_ms <- pk_r32(rec, 20)
+end
+
+-- A WELCOME into m: the mode as 0 or 1, the stage, the goals that win from 1 to 7 and the limit.
+proc pk_net_read_welcome(rec: @u8, m: @PkNetMsg) in any
+    m.mode <- pk_minu(pk_r8(rec, 8), 1)
+    m.stage <- pk_minu(pk_r8(rec, 9), PK_FOES - 1)
+    var goals = pk_minu(pk_r8(rec, 10), PK_GOALS)
+    if goals == 0 then goals <- 1 end
+    m.goals <- goals
+    m.limit_s <- pk_minu(pk_r32(rec, 12), 3600)
+end
+
+-- A HELLO into m: the version of its header, the app's version and the guest's time.
+proc pk_net_read_hello(rec: @u8, m: @PkNetMsg) in any
+    m.version <- pk_r8(rec, 2)
+    m.major <- pk_r8(rec, 8)
+    m.minor <- pk_r8(rec, 9)
+    m.patch <- pk_r8(rec, 10)
+    m.time_ms <- pk_r32(rec, 12)
+end
+
+-- A REFUSE into m: its reason, the busy one when it names none known, and the host's version.
+proc pk_net_read_refuse(rec: @u8, m: @PkNetMsg) in any
+    var reason = pk_r8(rec, 8)
+    if reason != PK_RF_VERSION then reason <- PK_RF_BUSY end
+    m.reason <- reason
+    m.version <- pk_r8(rec, 9)
+end
+
+-- Copies the snapshot a into out.
+proc pk_snap_copy(a: @PkSnap, out: @PkSnap) in any
+    out.tick <- a.tick
+    out.phase <- a.phase
+    out.phase_ms <- a.phase_ms
+    out.time_ms <- a.time_ms
+    out.echo <- a.echo
+    out.to_win <- a.to_win
+    out.stage <- a.stage
+    out.last_hit <- a.last_hit
+    out.scorer <- a.scorer
+    out.winner <- a.winner
+    out.item_kind <- a.item_kind
+    out.item_x <- a.item_x
+    out.item_z <- a.item_z
+    out.well_ms <- a.well_ms
+    out.well_x <- a.well_x
+    out.well_z <- a.well_z
+    out.portal_ms <- a.portal_ms
+    out.portal_ax <- a.portal_ax
+    out.portal_az <- a.portal_az
+    out.portal_bx <- a.portal_bx
+    out.portal_bz <- a.portal_bz
+    out.obs_n <- a.obs_n
+    out.in_arena <- a.in_arena
+    out.item_on <- a.item_on
+    out.by_time <- a.by_time
+    for i in 0 .. 2 do
+        out.goals[i] <- a.goals[i]
+        out.big_ms[i] <- a.big_ms[i]
+        out.bar_ms[i] <- a.bar_ms[i]
+        out.ready[i] <- a.ready[i]
+        out.pads[i].x <- a.pads[i].x
+        out.pads[i].z <- a.pads[i].z
+        out.pads[i].r <- a.pads[i].r
+    end
+    for i in 0 .. 4 do
+        out.obs_x[i] <- a.obs_x[i]
+        out.obs_z[i] <- a.obs_z[i]
+        out.obs_r[i] <- a.obs_r[i]
+    end
+    for i in 0 .. 3 do
+        out.pucks[i].x <- a.pucks[i].x
+        out.pucks[i].z <- a.pucks[i].z
+        out.pucks[i].vx <- a.pucks[i].vx
+        out.pucks[i].vz <- a.pucks[i].vz
+        out.pucks[i].live <- a.pucks[i].live
+    end
+    out.ev_n <- a.ev_n
+    for i in 0 .. PK_NET_EVENTS do
+        out.ev_kind[i] <- a.ev_kind[i]
+        out.ev_side[i] <- a.ev_side[i]
+        out.ev_x[i] <- a.ev_x[i]
+        out.ev_v[i] <- a.ev_v[i]
+    end
+end
+
+-- A table side (PK_NEAR, PK_FAR) of the host as a side of the protocol, PK_SIDE_NONE for none.
+proc pk_side_of_host(side: u64) -> u64 in any
+    if side == PK_NEAR then return PK_SIDE_HOST end
+    if side == PK_FAR then return PK_SIDE_GUEST end
+    return PK_SIDE_NONE
+end
+
+-- A side of the protocol as the guest's table side: the host plays far, the guest near.
+proc pk_side_at_guest(side: u64) -> u64 in any
+    if side == PK_SIDE_HOST then return PK_FAR end
+    if side == PK_SIDE_GUEST then return PK_NEAR end
+    return PK_NONE
+end
+
+-- Fills s from the table and the arena as the host sees them: its pucks, paddles, thing, well, portal, big paddles, bars, bumpers, goals and touches, with the tick, the phase and its time; the events, the readiness, the echo and the rest are the duel's.
+proc pk_snap_take(s: @PkSnap, tick: u64, phase: u64, phase_ms: u64) in any
+    s.tick <- tick
+    s.phase <- phase
+    s.phase_ms <- phase_ms
+    s.time_ms <- (pk_time * 1000.0 + 0.5) as u64
+    s.goals[0] <- pk_score[PK_NEAR]
+    s.goals[1] <- pk_score[PK_FAR]
+    s.last_hit <- pk_side_of_host(pk_last_hit)
+    s.scorer <- pk_side_of_host(pk_scored)
+    s.winner <- pk_side_of_host(pk_winner)
+    s.in_arena <- pk_arena
+    s.stage <- pk_arena_foe
+    for i in 0 .. 3 do
+        pc = pk_puck_at(i)
+        q = &s.pucks[i]
+        q.x <- pc.x
+        q.z <- pc.z
+        q.vx <- pc.vx
+        q.vz <- pc.vz
+        q.live <- pc.live
+    end
+    for i in 0 .. 2 do
+        s.pads[i].x <- pk_pads[i].x
+        s.pads[i].z <- pk_pads[i].z
+        s.pads[i].r <- pk_pads[i].r
+    end
+    s.item_on <- pk_item_on
+    s.item_kind <- pk_item_kind
+    s.item_x <- pk_item_x
+    s.item_z <- pk_item_z
+    s.well_ms <- pk_secs_ms(pk_well_t)
+    s.well_x <- pk_well_x
+    s.well_z <- pk_well_z
+    s.portal_ms <- pk_secs_ms(pk_portal_t)
+    s.portal_ax <- pk_portal_ax
+    s.portal_az <- pk_portal_az
+    s.portal_bx <- pk_portal_bx
+    s.portal_bz <- pk_portal_bz
+    for i in 0 .. 2 do
+        s.big_ms[i] <- pk_secs_ms(pk_big_t[i])
+        s.bar_ms[i] <- pk_secs_ms(pk_bar_t[i])
+    end
+    s.obs_n <- pk_obs_n
+    for i in 0 .. 4 do
+        if i < pk_obs_n then
+            s.obs_x[i] <- pk_obs_x[i]
+            s.obs_z[i] <- pk_obs_z[i]
+            s.obs_r[i] <- pk_obs_r[i]
+        else
+            s.obs_x[i] <- 0.0
+            s.obs_z[i] <- 0.0
+            s.obs_r[i] <- 0.0
+        end
+    end
+end
+
+-- Seconds left as whole milliseconds, 0 for none, held to PK_NET_MAX_MS.
+proc pk_secs_ms(t: f64) -> u64 in any
+    if t <= 0.0 then return 0 end
+    return pk_minu((t * 1000.0 + 0.5) as u64, PK_NET_MAX_MS)
+end
+
+-- Out is b with its pucks and paddles a share f of the way from a to b: a puck that jumped more than 20 units, as at a serve or through a portal, or came onto or left the table, takes b's place.
+proc pk_snap_lerp(a: @PkSnap, b: @PkSnap, f: f64, out: @PkSnap) in any
+    pk_snap_copy(b, out)
+    for i in 0 .. 3 do
+        p = &a.pucks[i]
+        q = &b.pucks[i]
+        dx = q.x - p.x
+        dz = q.z - p.z
+        if p.live != q.live or dx * dx + dz * dz > 400.0 then continue end
+        o = &out.pucks[i]
+        o.x <- p.x + dx * f
+        o.z <- p.z + dz * f
+        o.vx <- p.vx + (q.vx - p.vx) * f
+        o.vz <- p.vz + (q.vz - p.vz) * f
+    end
+    for i in 0 .. 2 do
+        out.pads[i].x <- a.pads[i].x + (b.pads[i].x - a.pads[i].x) * f
+        out.pads[i].z <- a.pads[i].z + (b.pads[i].z - a.pads[i].z) * f
+        out.pads[i].r <- a.pads[i].r + (b.pads[i].r - a.pads[i].r) * f
+    end
+end
+
+-- Writes the host's state as the guest sees it into the table, the arena and the events: the host's side far and the guest's near, every place and speed turned round; the stage, the goals and the table's time with it. The guest's own paddle keeps its place and target, only its radius comes from s.
+proc pk_snap_apply_guest(s: @PkSnap) in any
+    for i in 0 .. 3 do
+        pc = pk_puck_at(i)
+        q = &s.pucks[i]
+        pc.x <- -q.x
+        pc.z <- -q.z
+        pc.vx <- -q.vx
+        pc.vz <- -q.vz
+        pc.cool <- 0.0
+        pc.live <- q.live
+    end
+    far = &pk_pads[PK_FAR]
+    far.x <- -s.pads[0].x
+    far.z <- -s.pads[0].z
+    far.r <- s.pads[0].r
+    far.tx <- far.x
+    far.tz <- far.z
+    far.vx <- 0.0
+    far.vz <- 0.0
+    pk_pads[PK_NEAR].r <- s.pads[1].r
+    pk_pad2_on <- false
+    pk_score[PK_NEAR] <- s.goals[1]
+    pk_score[PK_FAR] <- s.goals[0]
+    pk_last_hit <- pk_side_at_guest(s.last_hit)
+    pk_scored <- pk_side_at_guest(s.scorer)
+    pk_winner <- pk_side_at_guest(s.winner)
+    pk_over <- s.phase == PK_PH_END
+    pk_time <- (s.time_ms as f64) / 1000.0
+    pk_arena <- s.in_arena
+    pk_arena_foe <- s.stage
+    pk_item_on <- s.item_on
+    pk_item_kind <- s.item_kind
+    pk_item_x <- -s.item_x
+    pk_item_z <- -s.item_z
+    pk_well_t <- (s.well_ms as f64) / 1000.0
+    pk_well_x <- -s.well_x
+    pk_well_z <- -s.well_z
+    pk_portal_t <- (s.portal_ms as f64) / 1000.0
+    pk_portal_ax <- -s.portal_ax
+    pk_portal_az <- -s.portal_az
+    pk_portal_bx <- -s.portal_bx
+    pk_portal_bz <- -s.portal_bz
+    pk_big_t[PK_FAR] <- (s.big_ms[0] as f64) / 1000.0
+    pk_big_t[PK_NEAR] <- (s.big_ms[1] as f64) / 1000.0
+    pk_bar_t[PK_FAR] <- (s.bar_ms[0] as f64) / 1000.0
+    pk_bar_t[PK_NEAR] <- (s.bar_ms[1] as f64) / 1000.0
+    pk_ghost_t <- 0.0
+    pk_hide_t <- 0.0
+    pk_rock_t <- 0.0
+    pk_shrink_t <- 0.0
+    pk_turbo_t <- 0.0
+    pk_obs_n <- s.obs_n
+    for i in 0 .. s.obs_n do
+        pk_obs_x[i] <- -s.obs_x[i]
+        pk_obs_z[i] <- -s.obs_z[i]
+        pk_obs_r[i] <- s.obs_r[i]
+    end
+    pk_ev_n <- 0
+    pk_ae_n <- 0
+    for i in 0 .. s.ev_n do
+        kind = s.ev_kind[i]
+        side = pk_side_at_guest(s.ev_side[i])
+        if kind == PK_NE_ITEM then
+            pk_arena_event(PK_AE_ITEM)
+        elif kind == PK_NE_TAKEN then
+            pk_taken_kind <- s.ev_v[i] as u64
+            pk_taken_side <- side
+            pk_arena_event(PK_AE_TAKEN)
+        elif kind == PK_EV_GOAL then
+            pk_table_event(kind, -s.ev_x[i], side as f64)
+        elif kind != 0 then
+            pk_table_event(kind, -s.ev_x[i], s.ev_v[i])
+        end
+    end
+end

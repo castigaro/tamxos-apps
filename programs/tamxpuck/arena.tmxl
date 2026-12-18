@@ -43,6 +43,8 @@ static pk_pad2_t : f64
 static pk_sp_charge : f64
 static pk_sp_warn : f64
 static pk_sp_count : u64
+-- Whether the opponent charges and makes its special moves; a duel turns them off, its things and clocks run on.
+static pk_moves_on : bool = true
 -- The last thing taken and by whom, and the last special move, for the banner.
 static pk_taken_kind : u64
 static pk_taken_side : u64
@@ -225,7 +227,7 @@ proc pk_item_take(k: u64, side: u64, i: u64) in any
     pk_arena_event(PK_AE_TAKEN)
 end
 
--- One tick of the arena before the table's: the clocks, the paddles' sizes, the bumpers, a new thing, the opponent's charge, warning and move.
+-- One tick of the arena before the table's: the clocks, the paddles' sizes, the bumpers, a new thing, and while moves are on the opponent's charge, warning and move.
 proc pk_arena_step() in any
     if not pk_arena then return end
     dt = PK_DT
@@ -280,6 +282,7 @@ proc pk_arena_step() in any
             end
         end
     end
+    if not pk_moves_on then return end
     if pk_sp_warn > 0.0 then
         pk_sp_warn <- pk_sp_warn - dt
         if pk_sp_warn <= 0.0 then

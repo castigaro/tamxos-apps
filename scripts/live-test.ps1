@@ -1,11 +1,14 @@
-﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends and plays a match blind from SSH with the word blind, and their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends, plays a match blind from SSH with the word blind, plays a blind duel of two bots over the loop, joins a blind host from its window's menu and hosts a blind guest in its window, and with -Peer plays a blind duel against a host on another machine; their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
     [int]$Port = 2223,
     [string]$User = "tam",
     [string]$Container = "tamxos-next",
-    [int]$TimeoutSeconds = 20
+    [int]$TimeoutSeconds = 20,
+    [string]$Peer = "",
+    [string]$PeerUser = "tam",
+    [string]$PeerKey = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -155,9 +158,42 @@ function Find-Process([string]$program) {
     return $id
 }
 
-function Ends-Done([string]$id) {
+function Ends-Done([string]$id, [string]$owner = "") {
+    if ($owner -eq "") { $owner = $name }
     $ps = Remote "ps"
-    return [pscustomobject]@{ Ok = ($ps -match "(?m)^\s*$id\s+$name\s+done 0\s"); Output = $ps }
+    return [pscustomobject]@{ Ok = ($ps -match "(?m)^\s*$id\s+$owner\s+done 0\s"); Output = $ps }
+}
+
+# Waits until the process ended with 0 or the seconds passed.
+function Wait-Done([string]$id, [string]$owner, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    do {
+        $done = Ends-Done $id $owner
+        if ($done.Ok) { return $done }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    return $done
+}
+
+# A duel's result from its log: win, lose or draw, the goals here and the rival's.
+function Duel-Result([string]$log) {
+    if ($log -match "tamxpuck: duel over (win|lose|draw) (\d+):(\d+) ticks (\d+)") {
+        return [pscustomobject]@{ Ok = $true; Word = $Matches[1]; Me = [int]$Matches[2]; Rival = [int]$Matches[3]; Text = $Matches[0] }
+    }
+    return [pscustomobject]@{ Ok = $false; Text = "no result" }
+}
+
+# Whether two sides' results are the same match seen from either end.
+function Duel-Mirrored($a, $b) {
+    if (-not $a.Ok -or -not $b.Ok -or $a.Me -ne $b.Rival -or $a.Rival -ne $b.Me) { return $false }
+    if ($a.Word -eq "draw") { return $b.Word -eq "draw" }
+    if ($a.Word -eq "win") { return $b.Word -eq "lose" }
+    return $b.Word -eq "win"
+}
+
+# The duel's network lines of a log, for the record.
+function Show-Net([string]$who, [string]$log) {
+    foreach ($m in [regex]::Matches($log, "tamxpuck: duel (net|over|goal)[^\r\n]*")) { Write-Output "  ${who}: $($m.Value)" }
 }
 
 # Runs a command on the Docker host itself.
@@ -299,13 +335,108 @@ try {
     $log = Wait-Log $blindId "tamxpuck: headless" 120
     Check ($log -match "tamxpuck: headless 4:7 ticks 32894") "the blind match ended 4:7 after 32894 ticks" $log
 
-    # 7: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
+    # 7: A blind duel of two bots over the loop: a host to two goals and a guest at 127.0.0.1, both started from SSH, end the same match seen from either end; the guest measures round trips and both end with 0.
+    $hostId = Started (Remote "start /programs/tamxpuck duel host 7300 bot blind goals 2")
+    $hlog = Wait-Log $hostId "tamxpuck: duel host 7300 at" 20
+    Check ($hlog -match "tamxpuck: duel host 7300 at \d+\.\d+\.\d+\.\d+") "a blind host listens on 7300" $hlog
+    $guestId = Started (Remote "start /programs/tamxpuck duel join 127.0.0.1 7300 bot blind")
+    Check ($guestId -ne "0") "a blind guest joins 127.0.0.1" ""
+    $glog = Wait-Log $guestId "tamxpuck: duel (over|lost|protocol|refused|no answer)" 240
+    $hlog = Wait-Log $hostId "tamxpuck: duel (left|lost|bye|protocol)" 60
+    Check (($hlog -match "tamxpuck: duel start") -and ($glog -match "tamxpuck: duel start") -and ($glog -match "tamxpuck: duel joined arena stage 0 goals 2")) "host and guest logged the start of the duel" "$hlog`n$glog"
+    $hr = Duel-Result $hlog
+    $gr = Duel-Result $glog
+    Check (Duel-Mirrored $hr $gr) "the blind duel ended the same on both sides: host $($hr.Text), guest $($gr.Text)" "$hlog`n$glog"
+    Check ($glog -match "tamxpuck: duel net rtt \d+ gap \d+ records \d+") "the guest logged its round trips" $glog
+    Check (($hlog -notmatch "duel (lost|protocol)") -and ($glog -notmatch "duel (lost|protocol)")) "nothing was lost or broken" "$hlog`n$glog"
+    Show-Net "host" $hlog
+    Show-Net "guest" $glog
+    Check (Wait-Done $hostId "tam" 40).Ok "ps shows the blind host done with 0" ""
+    Check (Wait-Done $guestId "tam" 20).Ok "ps shows the blind guest done with 0" ""
+
+    # 8: The window joins a blind host to one goal from its menu: DUEL, JOIN, 127.0.0.1 typed and Enter; QEMU's mouse plays until the match ends, Esc leaves, Esc goes back to the title and QUIT ends the game. A log keeps its last 4 KiB, and while a window runs its threads take an ended process's entry at once, so the logs are read early and while their processes live; a blind duel stays three seconds after its end.
+    $hostId = Started (Remote "start /programs/tamxpuck duel host 7300 bot blind goals 1")
+    $hlog = Wait-Log $hostId "tamxpuck: duel host 7300 at" 20
+    Check ($hlog -match "tamxpuck: duel host 7300 at") "a blind host listens on 7300 for the window" $hlog
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxpuck" $true) + (Pause 8))
+    Check $start.Ok "QMP typed start /programs/tamxpuck" $start.Output
+    $pidJ = Find-Process "tamxpuck"
+    Check ($pidJ -ne "") "ps shows tamxpuck running as $name" (Remote "ps")
+    $j = Invoke-Qmp ((Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Type-Steps "127.0.0.1" $true) + (Pause 2))
+    Check $j.Ok "QMP chose DUEL and JOIN and typed 127.0.0.1" $j.Output
+    $early = Wait-Log $pidJ "tamxpuck: duel (start|lost|protocol|refused|no answer)" 30
+    $log = ""
+    for ($r = 0; $r -lt 40; $r++) {
+        $log = Remote "log $pidJ"
+        if ($log -match "tamxpuck: duel (over|lost|left|protocol|refused|no answer)") { break }
+        Invoke-Qmp (Wiggle-Steps 6) | Out-Null
+    }
+    $hlog = Remote "log $hostId"
+    $q = Invoke-Qmp ((Key-Steps @("esc")) + (Pause 4.5) + (Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $q.Ok "QMP left the duel, went back to the title and quit" $q.Output
+    $log = Remote "log $pidJ"
+    $windowDone = Ends-Done $pidJ
+    Check (In-Order ($early + "`n" + $log) @("tamxpuck: duel join 127.0.0.1 7300", "tamxpuck: duel joined", "tamxpuck: duel start", "tamxpuck: fps", "tamxpuck: duel over", "tamxpuck: duel bye", "tamxpuck: bye")) "the window logged join, joined, start, its frame rate, over, bye and bye in order" "$early`n$log"
+    Check (Duel-Mirrored (Duel-Result $hlog) (Duel-Result $log)) "the window and the blind host saw the same match: $((Duel-Result $log).Text)" "$hlog`n$log"
+    Show-Net "window" $log
+    foreach ($m in [regex]::Matches($log, "tamxpuck: fps [^\r\n]*")) { Write-Output "  window: $($m.Value)" }
+    Check $windowDone.Ok "ps shows the window done with 0" ""
+
+    # 9: The window hosts with its bot from the start words, a blind guest joins over the loop; the window logs the guest's address, its frame rate in the duel and the end, then goes back to the title and quits.
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxpuck duel host bot goals 2" $true) + (Pause 8))
+    Check $start.Ok "QMP typed start /programs/tamxpuck duel host bot goals 2" $start.Output
+    $pidH = Find-Process "tamxpuck"
+    $wlog = Wait-Log $pidH "tamxpuck: duel host 7300 at" 20
+    Check ($wlog -match "tamxpuck: duel host 7300 at (\d+\.\d+\.\d+\.\d+)") "the window hosts on 7300" $wlog
+    $own = ""
+    if ($wlog -match "tamxpuck: duel host 7300 at (\d+\.\d+\.\d+\.\d+)") { $own = $Matches[1] }
+    $guestId = Started (Remote "start /programs/tamxpuck duel join 127.0.0.1 bot blind")
+    $early = Wait-Log $pidH "tamxpuck: duel (start|lost|protocol)" 30
+    $glog = Wait-Log $guestId "tamxpuck: duel (over|lost|protocol|refused|no answer)" 300
+    $wlog = Wait-Log $pidH "tamxpuck: duel (left|lost|bye|protocol)" 40
+    Start-Sleep -Seconds 4
+    $q = Invoke-Qmp ((Key-Steps @("esc")) + (Pause 1) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $q.Ok "QMP went back to the title and quit" $q.Output
+    $wlog = Remote "log $pidH"
+    $windowDone = Ends-Done $pidH
+    Check ($own -ne "" -and $early -match "tamxpuck: duel guest from $([regex]::Escape($own))") "the window logged its guest from its own address $own" $early
+    Check (In-Order ($early + "`n" + $wlog) @("tamxpuck: duel start", "tamxpuck: fps", "tamxpuck: duel over")) "the window logged its frame rate during the duel" "$early`n$wlog"
+    Check (Duel-Mirrored (Duel-Result $wlog) (Duel-Result $glog)) "the window and the blind guest saw the same match: $((Duel-Result $wlog).Text)" "$wlog`n$glog"
+    Show-Net "window" $wlog
+    Show-Net "guest" $glog
+    foreach ($m in [regex]::Matches($wlog, "tamxpuck: fps [^\r\n]*")) { Write-Output "  window: $($m.Value)" }
+    Check $windowDone.Ok "ps shows the window done with 0" ""
+
+    # 10: With -Peer, the program goes to the other machine too, a blind host waits there and a blind guest from here joins it out through the container's network; both see the same match.
+    if ($Peer -ne "") {
+        $pkey = $PeerKey
+        if ($pkey -eq "") { $pkey = Get-SiteKey }
+        if ($pkey.StartsWith("~")) { $pkey = Join-Path $HOME $pkey.Substring(1).TrimStart('/', '\') }
+        $peerCommon = @("-i", $pkey, "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=$env:TEMP/tamxos-known-hosts", "-o", "ConnectTimeout=$TimeoutSeconds", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR")
+        $peerTarget = "$PeerUser@$Peer"
+        $scpOut = (& scp -O -r @peerCommon (Join-Path $AppsRoot "programs\tamxpuck") "${peerTarget}:/programs/" 2>&1 | Out-String)
+        Check ($LASTEXITCODE -eq 0) "scp copied programs/tamxpuck to /programs/ on $Peer" $scpOut
+        $o = (& ssh -n @peerCommon $peerTarget "start /programs/tamxpuck duel host 7300 bot blind goals 2" 2>&1 | Out-String)
+        $peerId = Started $o
+        Check ($peerId -ne "0") "a blind host started on $Peer" $o
+        Start-Sleep -Seconds 2
+        $guestId = Started (Remote "start /programs/tamxpuck duel join $Peer 7300 bot blind")
+        $glog = Wait-Log $guestId "tamxpuck: duel (over|lost|protocol|refused|no answer)" 240
+        Start-Sleep -Seconds 3
+        $plog = (& ssh -n @peerCommon $peerTarget "log $peerId" 2>&1 | Out-String)
+        Check (Duel-Mirrored (Duel-Result $plog) (Duel-Result $glog)) "$Peer's host and the guest here saw the same match: $((Duel-Result $plog).Text)" "$plog`n$glog"
+        Check (($plog -notmatch "duel (lost|protocol)") -and ($glog -notmatch "duel (lost|protocol)")) "nothing was lost or broken between the machines" "$plog`n$glog"
+        Show-Net $Peer $plog
+        Show-Net "guest" $glog
+    }
+
+    # 11: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
     foreach ($p in @("chat", "video", "videos")) {
         $scpOut = (& scp -O -r -P $Port @common (Join-Path $AppsRoot "programs\$p") "${target}:/programs/" 2>&1 | Out-String)
         Check ($LASTEXITCODE -eq 0) "scp copied programs/$p to /programs/ on $Container" $scpOut
     }
 
-    # 8: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
+    # 12: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
     $guestDir = Join-Path $TamxosDir "docker\guest"
     $null = Server "mkdir -p /tmp/tamxos-guest-build"
     & scp -q (Join-Path $guestDir "Dockerfile") (Join-Path $guestDir "make-guest.sh") (Join-Path $guestDir "tamxd.c") "${RemoteAlias}:/tmp/tamxos-guest-build/"
@@ -329,13 +460,13 @@ try {
     } while ($console -notmatch "tamxd: listening on vsock port 5000" -and (Get-Date) -lt $deadline)
     Check ($console -match "tamxd: listening on vsock port 5000") "the guest's daemon listens" (Tail-Lines $console 10)
 
-    # 9: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
+    # 13: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
     $llmId = Started (Remote "start /programs/chat/llm.tmxl linux qwen2.5:0.5b hello")
     Check ($llmId -ne "0") "llm.tmxl started for the guest linux" ""
     $log = Wait-Log $llmId "llm: (error|no guest|status)" 30
     Check ($log -match "llm: error: cannot connect") "llm.tmxl found the guest and logged the missing model server" $log
 
-    # 10: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
+    # 14: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
     $videoId = Started (Remote "start /programs/video test:60 linux 320x180")
     Check ($videoId -ne "0") "video started for the guest linux" ""
     $log = Wait-Log $videoId "video: \d+x\d+ \d+/\d+ fps|video: no guest|video: no shared|video: bad ring|video: error" 60
