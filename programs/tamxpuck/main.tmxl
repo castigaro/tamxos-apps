@@ -1782,7 +1782,7 @@ end
 proc pk_draw() in any
     st = pk_state
     duel = pk_in_duel()
-    pk_duel_look <- duel
+    pk_duel_look <- duel or st == PK_ST_DUEL_ADDR or st == PK_ST_DUEL_WAIT or st == PK_ST_DUEL_CONNECT or st == PK_ST_DUEL_MSG
     pk_top_share <- 0.0
     if st == PK_ST_TITLE or st == PK_ST_DUEL_MENU then pk_top_share <- 0.24 end
     pk_frame(pk_px, pk_w, pk_h)
@@ -1880,7 +1880,7 @@ proc pk_draw() in any
         pk_draw_menu()
     elif st == PK_ST_OVER and duel then
         pk_draw_score()
-        pk_draw_duel_over()
+        if not pk_leave_ask then pk_draw_duel_over() end
         pk_touch_draw(pk_w, h)
     elif st == PK_ST_OVER then
         pk_draw_score()
