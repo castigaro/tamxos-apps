@@ -1,4 +1,4 @@
--- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows, 16 the opponents' own tables, 17 the things on the table, 18 the special moves, 19 a whole match in the arena twice from one seed, 20 the table's sounds.
+-- Host test of TamX Puck: 1 the sine and the fold between the rails, 2 a rail bounce, 3 a paddle's strike, 4 nothing passes a paddle or a rail at top speed, 5 a goal and the serve, 6 the end of a match, 7 an opponent defends, 8 an opponent strikes a still puck, 9 freeing the opponents and the saved progress, 10 a whole match twice from one seed, 11 the screen and the table back and forth, 12 a finger on the paddle and the pause button, 13 drawing every arena on a wide and a tall window, 14 the seven pieces of music, 15 the places on phones' and PCs' windows, 16 the opponents' own tables, 17 the things on the table, 18 the special moves, 19 a whole match in the arena twice from one seed, 20 the table's sounds, 21 the duel's records, 22 the host's state turned round for the guest, 23 the guest's smooth view, 24 a whole duel in memory twice, 25 the duel's deadlines, 26 the handshake and the rematch, 27 the arena in a duel, 28 the title, the keypad, the address and its line in the progress, and garbage for the reader.
 
 use "touch.tmxl"
 use "sound.tmxl"
@@ -195,7 +195,7 @@ proc t_places() -> u64 in any
         h = t_hs[i]
         var u: u64 = 1
         if w >= 900 and h >= 560 then u <- 2 end
-        if pk_menu_top(h, u, 6) + 6 * pk_menu_row(u) > h - 20 * u then return 15 end
+        if pk_menu_top(w, h, u, 7) + 7 * pk_menu_row(h, u) > h - 20 * u then return 15 end
         top = pk_list_top(h, u)
         row = pk_list_row(h, u)
         if top + 6 * row > h - 14 * u then return 15 end
@@ -379,7 +379,25 @@ proc t_puck() -> u64 in any
     if r18 != 0 then return r18 end
     r19 = t_arena_match()
     if r19 != 0 then return r19 end
-    return t_sounds()
+    r20 = t_sounds()
+    if r20 != 0 then return r20 end
+    r21 = t_records()
+    if r21 != 0 then return r21 end
+    r22 = t_mirror()
+    if r22 != 0 then return r22 end
+    r23 = t_smooth()
+    if r23 != 0 then return r23 end
+    r24 = t_duel()
+    if r24 != 0 then return r24 end
+    r25 = t_deadlines()
+    if r25 != 0 then return r25 end
+    r26 = t_handshake()
+    if r26 != 0 then return r26 end
+    r27 = t_duel_arena()
+    if r27 != 0 then return r27 end
+    r28 = t_controls()
+    if r28 != 0 then return r28 end
+    return t_garbage()
 end
 
 -- 16: the classic game has no bumpers; Brakk's table has two stones, Ix & Ox's a post, Ombra's a narrow middle, Solenne's a bumper that wanders, Vessa's lively rails; a puck at top speed bounces off a stone and never passes it.
@@ -636,5 +654,736 @@ proc t_sounds() -> u64 in any
             end
         end
     end
+    return 0
+end
+
+-- The duel's tests: records, states, two sessions and pipes between them.
+static t_nb : PkNetBuf
+static t_nb2 : PkNetBuf
+static t_rec : [u8; 264]
+static t_piece : [u8; 300]
+static t_snap : PkSnap
+static t_snap2 : PkSnap
+static t_msg : PkNetMsg
+static t_dh : PkDuel
+static t_dg : PkDuel
+static t_kinds : [u64; 16]
+static t_gx : [f64; 64]
+static t_gz : [f64; 64]
+static t_rng : u64
+
+-- Bytes on their way through a pipe: the bytes, and for each piece written the tick it is due and where it ends.
+record TPipe
+    data   : [u8; 65536]
+    n      : u64
+    due    : [u64; 512]
+    ends   : [u64; 512]
+    pieces : u64
+end
+
+static t_hg : TPipe
+static t_gh : TPipe
+
+-- A failed check k of test n: the test's number.
+proc t_fail(n: u64, k: u64) -> u64 in any
+    return n
+end
+
+proc t_rand() -> u64 in any
+    var x = t_rng
+    x <- x xor (x << 13)
+    x <- x xor (x >> 7)
+    x <- x xor (x << 17)
+    t_rng <- x
+    return x
+end
+
+-- Every kind of record into t_nb, one after the other; their total length.
+proc t_all_records() -> u64 in any
+    t_nb.n <- 0
+    pk_net_hello(&t_nb, 1234)
+    pk_net_welcome(&t_nb, 1, 4, 3, 180)
+    pk_net_input(&t_nb, 77, 12.5, -40.25, true, 999)
+    t_fill_snap(&t_snap)
+    pk_net_state(&t_nb, &t_snap)
+    pk_net_bye(&t_nb)
+    pk_net_refuse(&t_nb, PK_RF_BUSY)
+    return t_nb.n
+end
+
+-- A snapshot with a value in every field.
+proc t_fill_snap(s: @PkSnap) in any
+    s.tick <- 987654
+    s.phase <- PK_PH_PLAY
+    s.phase_ms <- 1234
+    s.time_ms <- 45678
+    s.echo <- 31337
+    s.goals[0] <- 3
+    s.goals[1] <- 5
+    s.to_win <- 7
+    s.stage <- 4
+    s.last_hit <- PK_SIDE_GUEST
+    s.scorer <- PK_SIDE_HOST
+    s.winner <- PK_SIDE_NONE
+    s.in_arena <- true
+    s.item_on <- true
+    s.by_time <- false
+    s.ready[0] <- true
+    s.ready[1] <- false
+    s.item_kind <- 3
+    s.item_x <- -12.345
+    s.item_z <- 23.456
+    s.well_ms <- 4500
+    s.well_x <- 0.5
+    s.well_z <- -55.0
+    s.portal_ms <- 7999
+    s.portal_ax <- 10.001
+    s.portal_az <- -10.002
+    s.portal_bx <- -5.003
+    s.portal_bz <- 70.004
+    s.big_ms[0] <- 8000
+    s.big_ms[1] <- 0
+    s.bar_ms[0] <- 0
+    s.bar_ms[1] <- 6000
+    s.obs_n <- 2
+    for i in 0 .. 4 do
+        s.obs_x[i] <- (i as f64) * 7.5 - 20.0
+        s.obs_z[i] <- (i as f64) * -3.25
+        s.obs_r[i] <- 4.5
+    end
+    for i in 0 .. 3 do
+        q = &s.pucks[i]
+        q.x <- 12.345 - (i as f64) * 30.0
+        q.z <- -67.891 + (i as f64) * 50.0
+        q.vx <- 123.456 - (i as f64) * 100.0
+        q.vz <- -234.567 + (i as f64) * 200.0
+        q.live <- i != 1
+    end
+    s.pads[0].x <- 3.25
+    s.pads[0].z <- -50.5
+    s.pads[0].r <- 9.1
+    s.pads[1].x <- -4.75
+    s.pads[1].z <- 60.125
+    s.pads[1].r <- 6.5
+    s.ev_n <- 3
+    s.ev_kind[0] <- PK_EV_HIT
+    s.ev_side[0] <- PK_SIDE_GUEST
+    s.ev_x[0] <- 11.11
+    s.ev_v[0] <- 250.5
+    s.ev_kind[1] <- PK_EV_GOAL
+    s.ev_side[1] <- PK_SIDE_HOST
+    s.ev_x[1] <- -3.5
+    s.ev_v[1] <- 0.0
+    s.ev_kind[2] <- PK_NE_TAKEN
+    s.ev_side[2] <- PK_SIDE_HOST
+    s.ev_x[2] <- 0.0
+    s.ev_v[2] <- 2.0
+end
+
+-- Whether two snapshots agree within a thousandth, the events within their own steps.
+proc t_snap_same(a: @PkSnap, b: @PkSnap) -> bool in any
+    e = 0.0015
+    if a.tick != b.tick or a.phase != b.phase or a.phase_ms != b.phase_ms or a.time_ms != b.time_ms or a.echo != b.echo then return false end
+    if a.goals[0] != b.goals[0] or a.goals[1] != b.goals[1] or a.to_win != b.to_win or a.stage != b.stage then return false end
+    if a.last_hit != b.last_hit or a.scorer != b.scorer or a.winner != b.winner or a.item_kind != b.item_kind then return false end
+    if a.in_arena != b.in_arena or a.item_on != b.item_on or a.by_time != b.by_time or a.ready[0] != b.ready[0] or a.ready[1] != b.ready[1] then return false end
+    if not t_near(a.item_x, b.item_x, e) or not t_near(a.item_z, b.item_z, e) then return false end
+    if a.well_ms != b.well_ms or not t_near(a.well_x, b.well_x, e) or not t_near(a.well_z, b.well_z, e) then return false end
+    if a.portal_ms != b.portal_ms or not t_near(a.portal_ax, b.portal_ax, e) or not t_near(a.portal_az, b.portal_az, e) or not t_near(a.portal_bx, b.portal_bx, e) or not t_near(a.portal_bz, b.portal_bz, e) then return false end
+    for i in 0 .. 2 do
+        if a.big_ms[i] != b.big_ms[i] or a.bar_ms[i] != b.bar_ms[i] then return false end
+        if not t_near(a.pads[i].x, b.pads[i].x, e) or not t_near(a.pads[i].z, b.pads[i].z, e) or not t_near(a.pads[i].r, b.pads[i].r, e) then return false end
+    end
+    if a.obs_n != b.obs_n then return false end
+    for i in 0 .. 4 do
+        if not t_near(a.obs_x[i], b.obs_x[i], e) or not t_near(a.obs_z[i], b.obs_z[i], e) or not t_near(a.obs_r[i], b.obs_r[i], e) then return false end
+    end
+    for i in 0 .. 3 do
+        p = &a.pucks[i]
+        q = &b.pucks[i]
+        if p.live != q.live or not t_near(p.x, q.x, e) or not t_near(p.z, q.z, e) or not t_near(p.vx, q.vx, e) or not t_near(p.vz, q.vz, e) then return false end
+    end
+    if a.ev_n != b.ev_n then return false end
+    for i in 0 .. a.ev_n do
+        if a.ev_kind[i] != b.ev_kind[i] or a.ev_side[i] != b.ev_side[i] or not t_near(a.ev_x[i], b.ev_x[i], 0.006) or not t_near(a.ev_v[i], b.ev_v[i], 0.06) then return false end
+    end
+    return true
+end
+
+-- The kinds pk_net_next takes from b into t_kinds from at on; the new count, or 99 after a bad record.
+proc t_drain(b: @PkNetBuf, at: u64) -> u64 in any
+    var n = at
+    loop
+        k = pk_net_next(b, &t_rec[0])
+        if k == 0 then return n end
+        if k == PK_NT_BAD then return 99 end
+        if n < 16 then t_kinds[n] <- k end
+        n <- n + 1
+    end
+    return n
+end
+
+-- 21: every kind has its length and its header; a STATE reads back within a thousandth; the reader takes the records split at every byte and glued three together; a wrong mark, an unknown kind and another version, except in a HELLO and a REFUSE, are bad.
+proc t_records() -> u64 in any
+    total = t_all_records()
+    if total != 16 + 16 + 24 + 264 + 8 + 16 then return t_fail(21, 1) end
+    var at: u64 = 0
+    for k in 1 .. 7 do
+        if t_nb.data[at] != 'T' or t_nb.data[at + 1] != 'P' or t_nb.data[at + 2] != 1 or t_nb.data[at + 3] != k as u8 then return t_fail(21, 2) end
+        at <- at + pk_net_len(k)
+    end
+    if pk_r32(&t_nb.data[0], 12) != 1234 or pk_r32(&t_nb.data[32], 4) != 77 then return t_fail(21, 3) end
+    if t_drain(&t_nb, 0) != 6 then return t_fail(21, 4) end
+    for k in 0 .. 6 do
+        if t_kinds[k] != k + 1 then return t_fail(21, 5) end
+    end
+    t_nb.n <- 0
+    t_fill_snap(&t_snap)
+    pk_net_state(&t_nb, &t_snap)
+    if pk_net_next(&t_nb, &t_rec[0]) != PK_NT_STATE or t_nb.n != 0 then return t_fail(21, 6) end
+    if not pk_net_read_state(&t_rec[0], &t_snap2) or not t_snap_same(&t_snap, &t_snap2) then return t_fail(21, 7) end
+    t_all_records()
+    for cut in 1 .. total do
+        t_nb2.n <- 0
+        pk_net_put(&t_nb2, &t_nb.data[0], cut)
+        n1 = t_drain(&t_nb2, 0)
+        pk_net_put(&t_nb2, &t_nb.data[cut], total - cut)
+        n2 = t_drain(&t_nb2, n1)
+        if n1 == 99 or n2 != 6 or t_nb2.n != 0 then return t_fail(21, 8) end
+        for k in 0 .. 6 do
+            if t_kinds[k] != k + 1 then return t_fail(21, 9) end
+        end
+    end
+    t_nb.n <- 0
+    for i in 0 .. 3 do
+        t_snap.tick <- 100 + i
+        pk_net_state(&t_nb, &t_snap)
+    end
+    t_nb2.n <- 0
+    pk_net_put(&t_nb2, &t_nb.data[0], t_nb.n)
+    for i in 0 .. 3 do
+        if pk_net_next(&t_nb2, &t_rec[0]) != PK_NT_STATE or pk_r32(&t_rec[0], 4) != 100 + i then return t_fail(21, 10) end
+    end
+    if pk_net_next(&t_nb2, &t_rec[0]) != 0 then return t_fail(21, 11) end
+    for v in 0 .. 6 do
+        t_all_records()
+        t_nb2.n <- 0
+        pk_net_put(&t_nb2, &t_nb.data[16], 16)
+        if v == 0 then t_nb2.data[0] <- 'X' end
+        if v == 1 then t_nb2.data[1] <- 'Q' end
+        if v == 2 then t_nb2.data[3] <- 9 end
+        if v == 3 then t_nb2.data[2] <- 2 end
+        if v == 4 then
+            t_nb2.n <- 0
+            pk_net_put(&t_nb2, &t_nb.data[0], 16)
+            t_nb2.data[2] <- 2
+        end
+        if v == 5 then
+            t_nb2.n <- 0
+            pk_net_put(&t_nb2, &t_nb.data[total - 16], 16)
+            t_nb2.data[2] <- 7
+        end
+        k = pk_net_next(&t_nb2, &t_rec[0])
+        if v <= 3 and k != PK_NT_BAD then return t_fail(21, 12) end
+        if v == 4 and k != PK_NT_HELLO then return t_fail(21, 13) end
+        if v == 5 and k != PK_NT_REFUSE then return t_fail(21, 14) end
+    end
+    t_nb2.n <- 0
+    t_nb2.data[0] <- 'T'
+    t_nb2.n <- 1
+    if pk_net_next(&t_nb2, &t_rec[0]) != 0 then return t_fail(21, 15) end
+    return 0
+end
+
+-- 22: the host's state turned round for the guest: places and speeds negated, the host's paddle far with its radius, the goals, big paddles, bars, the last touch, the scorer and the events on the other sides, the guest's own paddle keeping its place and target.
+proc t_mirror() -> u64 in any
+    pk_table_reset(22)
+    pk_arena_start(1, true)
+    t_puck_at(10.0, 20.0, 30.0, 40.0)
+    pk_extra_add(-5.0, 7.0, 1.0, 2.0)
+    pk_pads[PK_NEAR].x <- 3.0
+    pk_pads[PK_NEAR].z <- -50.0
+    pk_pads[PK_NEAR].r <- 9.1
+    pk_pads[PK_FAR].x <- -4.0
+    pk_pads[PK_FAR].z <- 60.0
+    pk_pads[PK_FAR].r <- 6.5
+    pk_score[PK_NEAR] <- 2
+    pk_score[PK_FAR] <- 1
+    pk_last_hit <- PK_NEAR
+    pk_scored <- PK_FAR
+    pk_big_t[PK_NEAR] <- 3.0
+    pk_bar_t[PK_FAR] <- 2.0
+    pk_item_on <- true
+    pk_item_kind <- PK_ITEM_WELL
+    pk_item_x <- 8.0
+    pk_item_z <- -9.0
+    pk_time <- 12.5
+    pk_snap_take(&t_snap, 100, PK_PH_PLAY, 500)
+    t_snap.ev_n <- 2
+    t_snap.ev_kind[0] <- PK_EV_GOAL
+    t_snap.ev_side[0] <- PK_SIDE_GUEST
+    t_snap.ev_x[0] <- 12.0
+    t_snap.ev_v[0] <- 0.0
+    t_snap.ev_kind[1] <- PK_NE_TAKEN
+    t_snap.ev_side[1] <- PK_SIDE_HOST
+    t_snap.ev_x[1] <- 0.0
+    t_snap.ev_v[1] <- 4.0
+    t_nb.n <- 0
+    pk_net_state(&t_nb, &t_snap)
+    pk_net_next(&t_nb, &t_rec[0])
+    if not pk_net_read_state(&t_rec[0], &t_snap2) then return t_fail(22, 1) end
+    pk_table_reset(2222)
+    pk_arena_start(0, false)
+    pk_pads[PK_NEAR].x <- 7.0
+    pk_pads[PK_NEAR].z <- -33.0
+    pk_pads[PK_NEAR].tx <- 8.0
+    pk_pads[PK_NEAR].tz <- -34.0
+    pk_snap_apply_guest(&t_snap2)
+    if not t_near(pk_puck.x, -10.0, 0.002) or not t_near(pk_puck.z, -20.0, 0.002) or not t_near(pk_puck.vx, -30.0, 0.002) or not t_near(pk_puck.vz, -40.0, 0.002) or not pk_puck.live then return t_fail(22, 2) end
+    if not pk_extra[0].live or not t_near(pk_extra[0].x, 5.0, 0.002) or not t_near(pk_extra[0].z, -7.0, 0.002) or pk_extra[1].live then return t_fail(22, 3) end
+    if not t_near(pk_pads[PK_FAR].x, -3.0, 0.002) or not t_near(pk_pads[PK_FAR].z, 50.0, 0.002) or not t_near(pk_pads[PK_FAR].r, 9.1, 0.002) then return t_fail(22, 4) end
+    if pk_pads[PK_NEAR].x != 7.0 or pk_pads[PK_NEAR].z != -33.0 or pk_pads[PK_NEAR].tx != 8.0 or pk_pads[PK_NEAR].tz != -34.0 or not t_near(pk_pads[PK_NEAR].r, 6.5, 0.002) then return t_fail(22, 5) end
+    if pk_score[PK_NEAR] != 1 or pk_score[PK_FAR] != 2 or pk_last_hit != PK_FAR or pk_scored != PK_NEAR or pk_winner != PK_NONE then return t_fail(22, 6) end
+    if not t_near(pk_big_t[PK_FAR], 3.0, 0.002) or pk_big_t[PK_NEAR] != 0.0 or not t_near(pk_bar_t[PK_NEAR], 2.0, 0.002) or pk_bar_t[PK_FAR] != 0.0 then return t_fail(22, 7) end
+    if not pk_item_on or pk_item_kind != PK_ITEM_WELL or not t_near(pk_item_x, -8.0, 0.002) or not t_near(pk_item_z, 9.0, 0.002) then return t_fail(22, 8) end
+    if pk_obs_n != 2 or not t_near(pk_obs_x[0], 28.0, 0.002) or not t_near(pk_obs_x[1], -28.0, 0.002) or pk_arena_foe != 1 or not pk_arena then return t_fail(22, 9) end
+    if not t_near(pk_time, 12.5, 0.002) or pk_over then return t_fail(22, 10) end
+    if pk_ev_n != 1 or pk_ev_kind[0] != PK_EV_GOAL or not t_near(pk_ev_x[0], -12.0, 0.01) or (pk_ev_v[0] as u64) != PK_NEAR then return t_fail(22, 11) end
+    if pk_ae_n != 1 or pk_ae_kind[0] != PK_AE_TAKEN or pk_taken_side != PK_FAR or pk_taken_kind != 4 then return t_fail(22, 12) end
+    return 0
+end
+
+-- A guest in a match for tests 23 to 26.
+proc t_guest(d: @PkDuel, now: u64) in any
+    pk_duel_guest_begin(d, 0x7F000001, PK_NET_PORT, false, now)
+    d.step <- PK_DS_MATCH
+    d.t_last <- now
+end
+
+-- 23: the guest's view: half way between two states, a serve's jump taken whole, at most two ticks beyond the newest state, and the clock of the host's ticks within two ticks when the states come evenly.
+proc t_smooth() -> u64 in any
+    t_fill_snap(&t_snap)
+    t_fill_snap(&t_snap2)
+    t_snap.tick <- 10
+    t_snap2.tick <- 12
+    t_snap2.pucks[0].x <- t_snap.pucks[0].x + 10.0
+    t_snap2.pads[0].z <- t_snap.pads[0].z + 4.0
+    t_snap2.pucks[2].z <- t_snap.pucks[2].z + 30.0
+    t_snap2.pucks[1].live <- true
+    pk_snap_lerp(&t_snap, &t_snap2, 0.5, &t_dg.work)
+    o = &t_dg.work
+    if not t_near(o.pucks[0].x, t_snap.pucks[0].x + 5.0, 0.0001) or not t_near(o.pads[0].z, t_snap.pads[0].z + 2.0, 0.0001) then return t_fail(23, 1) end
+    if o.pucks[2].z != t_snap2.pucks[2].z or not o.pucks[1].live or o.pucks[1].x != t_snap2.pucks[1].x then return t_fail(23, 2) end
+    t_guest(&t_dg, 1000)
+    t_fill_snap(&t_snap)
+    for i in 0 .. 3 do
+        t_snap.tick <- 10 + i * 2
+        t_snap.pucks[0].x <- (i as f64) * 3.0
+        t_snap.ev_n <- 0
+        pk_duel_guest_state(&t_dg, &t_snap, 1000)
+    end
+    if t_dg.snap_n != 3 or t_dg.snaps[0].tick != 10 or t_dg.snaps[2].tick != 14 then return t_fail(23, 3) end
+    if not pk_duel_view(&t_dg, 1000 + 10000, &t_snap2) then return t_fail(23, 4) end
+    if not t_near(t_snap2.pucks[0].x, 9.0, 0.0001) then return t_fail(23, 5) end
+    pk_duel_view(&t_dg, 0, &t_snap2)
+    if t_snap2.pucks[0].x != 0.0 or t_snap2.ev_n != 0 then return t_fail(23, 6) end
+    t_guest(&t_dg, 0)
+    t_snap.ev_n <- 0
+    for k in 1 .. 400 do
+        sent = (k * 2 * 1000) / 120
+        got = (sent + 20) / 10 * 10
+        t_snap.tick <- k * 2
+        pk_duel_guest_state(&t_dg, &t_snap, got)
+        if k > 100 then
+            now = got + 5
+            truth = ((now - 20) as f64) * 0.12
+            if pk_absf(pk_duel_clock(&t_dg, now) - truth) > 2.0 then return t_fail(23, 7) end
+        end
+    end
+    return 0
+end
+
+-- Takes what a session queued into a pipe, due after three ticks.
+proc t_pipe_push(p: @TPipe, d: @PkDuel, tick: u64) in any
+    n = d.outb.n
+    if n == 0 then return end
+    mem.copy(&p.data[p.n], &d.outb.data[0], n)
+    p.n <- p.n + n
+    p.due[p.pieces] <- tick + 3
+    p.ends[p.pieces] <- p.n
+    p.pieces <- p.pieces + 1
+    pk_duel_sent(d, n)
+end
+
+-- Every fifth tick the pieces that are due go to the session at once, fed in bits of 97 bytes.
+proc t_pipe_deliver(p: @TPipe, d: @PkDuel, tick: u64, now: u64) in any
+    if tick % 5 != 0 then return end
+    var k: u64 = 0
+    while k < p.pieces and p.due[k] <= tick do k <- k + 1 end
+    if k == 0 then return end
+    m = p.ends[k - 1]
+    var at: u64 = 0
+    while at < m do
+        var n = m - at
+        if n > 97 then n <- 97 end
+        pk_duel_feed(d, &p.data[at], n, now)
+        at <- at + n
+    end
+    mem.copy(&p.data[0], &p.data[m], p.n - m)
+    p.n <- p.n - m
+    for i in k .. p.pieces do
+        p.due[i - k] <- p.due[i]
+        p.ends[i - k] <- p.ends[i] - m
+    end
+    p.pieces <- p.pieces - k
+end
+
+-- A whole duel in memory from a seed's time: the host plays on the table with Vessa's bot, the guest only through its session and states with its paddle on a fixed pattern, between them two pipes three ticks long that deliver every fifth tick; the goals, the ticks and the puck's place at the end, or a failed check.
+proc t_duel_run(now0: u64, out: @f64) -> u64 in any
+    t_hg.n <- 0
+    t_hg.pieces <- 0
+    t_gh.n <- 0
+    t_gh.pieces <- 0
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 1, 2, 180, true, now0)
+    pk_duel_host_guest(&t_dh, 0x7F000001, now0)
+    pk_duel_guest_begin(&t_dg, 0x7F000001, PK_NET_PORT, false, now0)
+    pk_duel_on_open(&t_dg, now0)
+    pk_foe_set(2, &t_ai)
+    var goals_seen: u64 = 0
+    var started = false
+    var off: u64 = 0
+    var lo_x = 1000.0
+    var hi_x = -1000.0
+    var lo_z = 1000.0
+    var hi_z = -1000.0
+    for t in 0 .. 120 * 200 do
+        now = now0 + t * 25 / 3
+        pk_ai_step(PK_NEAR, &t_ai)
+        pk_duel_host_tick(&t_dh, pk_pads[PK_NEAR].tx, pk_pads[PK_NEAR].tz)
+        if t_dh.phase >= PK_PH_COUNT then started <- true end
+        gx = 30.0 * pk_sin((t as f64) * 0.02)
+        gz = -55.0 + 20.0 * pk_sin((t as f64) * 0.013)
+        t_gx[t % 64] <- gx
+        t_gz[t % 64] <- gz
+        pk_duel_guest_tick(&t_dg, gx, gz, false, now)
+        if started and t_dh.phase != PK_PH_END then
+            var found = false
+            for lag in 0 .. 20 do
+                if lag <= t and t_near(t_dh.gx, t_gx[(t - lag) % 64], 0.002) and t_near(t_dh.gz, t_gz[(t - lag) % 64], 0.002) then found <- true end
+            end
+            if not found then off <- off + 1 end
+            p = &pk_pads[PK_FAR]
+            lo_x <- pk_minf(lo_x, p.x)
+            hi_x <- pk_maxf(hi_x, p.x)
+            lo_z <- pk_minf(lo_z, p.z)
+            hi_z <- pk_maxf(hi_z, p.z)
+        end
+        t_pipe_push(&t_hg, &t_dh, t)
+        t_pipe_push(&t_gh, &t_dg, t)
+        t_pipe_deliver(&t_hg, &t_dg, t, now)
+        t_pipe_deliver(&t_gh, &t_dh, t, now)
+        pk_duel_check(&t_dh, now)
+        pk_duel_check(&t_dg, now)
+        if t_dh.step == PK_DS_DONE or t_dg.step == PK_DS_DONE then return t_fail(24, 1) end
+        for i in 0 .. t_dg.loc_n do
+            if t_dg.loc_kind[i] == PK_EV_GOAL then goals_seen <- goals_seen + 1 end
+        end
+        t_dg.loc_n <- 0
+        t_dh.loc_n <- 0
+        t_dh.news <- 0
+        t_dg.news <- 0
+        if t_dh.phase == PK_PH_END and t_dg.phase == PK_PH_END then break end
+    end
+    if t_dh.phase != PK_PH_END or t_dg.phase != PK_PH_END then return t_fail(24, 2) end
+    if off > 0 or hi_x - lo_x < 40.0 or hi_z - lo_z < 20.0 or lo_z < 0.0 then return t_fail(24, 3) end
+    a = pk_score[PK_NEAR]
+    b = pk_score[PK_FAR]
+    if a + b == 0 or goals_seen != a + b then return t_fail(24, 4) end
+    s = &t_dg.snaps[t_dg.snap_n - 1]
+    if s.goals[0] != a or s.goals[1] != b or t_dg.res_me != b or t_dg.res_rival != a then return t_fail(24, 5) end
+    if t_dh.res_win == PK_NEAR and t_dg.res_win != PK_FAR then return t_fail(24, 6) end
+    if t_dh.res_win == PK_FAR and t_dg.res_win != PK_NEAR then return t_fail(24, 6) end
+    if t_dh.res_win == PK_NONE and t_dg.res_win != PK_NONE then return t_fail(24, 6) end
+    if a != 2 and b != 2 and not t_dh.by_time then return t_fail(24, 7) end
+    out^ <- pk_puck.x
+    return 0
+end
+
+-- 24: a whole duel in memory: both end with the same state turned round, the guest saw every goal once, the guest's paddle moved on the host by its pattern, and a second run from the same time ends the same; a goal keeps its place in a full list of events.
+proc t_duel() -> u64 in any
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 0, 7, 0, false, 1000)
+    for i in 0 .. 8 do pk_duel_net_event(&t_dh, PK_EV_HIT, PK_SIDE_HOST, 0.0, 1.0) end
+    pk_duel_net_event(&t_dh, PK_EV_GOAL, PK_SIDE_GUEST, 0.0, 0.0)
+    pk_duel_net_event(&t_dh, PK_EV_RAIL, PK_SIDE_NONE, 0.0, 1.0)
+    if t_dh.ev_n != PK_NET_EVENTS or t_dh.ev_kind[PK_NET_EVENTS - 1] != PK_EV_GOAL then return t_fail(24, 9) end
+    for i in 0 .. 40 do pk_duel_local(&t_dh, PK_EV_HIT, PK_NEAR, 0.0, 1.0, 0, 0) end
+    pk_duel_local(&t_dh, PK_EV_GOAL, PK_FAR, 0.0, 0.0, 0, 1)
+    if t_dh.loc_n != PK_DUEL_LOCAL or t_dh.loc_kind[PK_DUEL_LOCAL - 1] != PK_EV_GOAL or t_dh.loc_rival[PK_DUEL_LOCAL - 1] != 1 then return t_fail(24, 10) end
+    var x1 = 0.0
+    var x2 = 0.0
+    r1 = t_duel_run(5000, &x1)
+    if r1 != 0 then return r1 end
+    a = pk_score[PK_NEAR]
+    b = pk_score[PK_FAR]
+    ticks = t_dh.match_ticks
+    r2 = t_duel_run(5000, &x2)
+    if r2 != 0 then return r2 end
+    if pk_score[PK_NEAR] != a or pk_score[PK_FAR] != b or t_dh.match_ticks != ticks or x1 != x2 then return t_fail(24, 8) end
+    return 0
+end
+
+-- 25: two seconds without a record lose the duel on both sides, a BYE ends it as left, connecting longer than five seconds gets no answer, and a host without a HELLO for three seconds listens again.
+proc t_deadlines() -> u64 in any
+    t_guest(&t_dg, 1000)
+    pk_duel_check(&t_dg, 2999)
+    if t_dg.step != PK_DS_MATCH then return t_fail(25, 1) end
+    pk_duel_check(&t_dg, 3001)
+    if t_dg.step != PK_DS_DONE or t_dg.reason != PK_DE_LOST then return t_fail(25, 2) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 0, 7, 0, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    t_dh.step <- PK_DS_MATCH
+    pk_duel_check(&t_dh, 3001)
+    if t_dh.step != PK_DS_DONE or t_dh.reason != PK_DE_LOST then return t_fail(25, 3) end
+    t_guest(&t_dg, 1000)
+    t_nb.n <- 0
+    pk_net_bye(&t_nb)
+    pk_duel_feed(&t_dg, &t_nb.data[0], t_nb.n, 1500)
+    if t_dg.step != PK_DS_DONE or t_dg.reason != PK_DE_LEFT then return t_fail(25, 4) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 0, 7, 0, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    t_dh.step <- PK_DS_MATCH
+    pk_duel_feed(&t_dh, &t_nb.data[0], t_nb.n, 1500)
+    if t_dh.step != PK_DS_DONE or t_dh.reason != PK_DE_LEFT then return t_fail(25, 5) end
+    pk_duel_guest_begin(&t_dg, 0x7F000001, PK_NET_PORT, false, 1000)
+    pk_duel_check(&t_dg, 5999)
+    if t_dg.step != PK_DS_CONNECT then return t_fail(25, 6) end
+    pk_duel_check(&t_dg, 6001)
+    if t_dg.step != PK_DS_DONE or t_dg.reason != PK_DE_NO_ANSWER then return t_fail(25, 7) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 0, 7, 0, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    pk_duel_check(&t_dh, 3999)
+    if t_dh.step != PK_DS_HELLO then return t_fail(25, 8) end
+    pk_duel_check(&t_dh, 4001)
+    if t_dh.step != PK_DS_LISTEN or not t_dh.relisten then return t_fail(25, 9) end
+    return 0
+end
+
+-- 26: a HELLO of another version gets a REFUSE for it, a WELCOME carries the mode, the stage, the goals and the limit, a REFUSE for a busy host ends the guest's duel, and a rematch begins only once both are ready.
+proc t_handshake() -> u64 in any
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 0, 4, 3, 180, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    t_nb.n <- 0
+    pk_net_hello(&t_nb, 1000)
+    t_nb.data[2] <- 2
+    pk_duel_feed(&t_dh, &t_nb.data[0], t_nb.n, 1100)
+    if t_dh.step != PK_DS_DONE or t_dh.reason != PK_DE_VERSION then return t_fail(26, 1) end
+    if pk_net_next(&t_dh.outb, &t_rec[0]) != PK_NT_REFUSE or t_rec[8] != 1 then return t_fail(26, 2) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 0, 4, 3, 180, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    pk_duel_guest_begin(&t_dg, 0x7F000001, PK_NET_PORT, false, 1000)
+    pk_duel_on_open(&t_dg, 1000)
+    pk_duel_feed(&t_dh, &t_dg.outb.data[0], t_dg.outb.n, 1100)
+    pk_duel_sent(&t_dg, t_dg.outb.n)
+    if t_dh.step != PK_DS_MATCH or t_dh.phase != PK_PH_WAIT then return t_fail(26, 3) end
+    pk_duel_feed(&t_dg, &t_dh.outb.data[0], t_dh.outb.n, 1200)
+    pk_duel_sent(&t_dh, t_dh.outb.n)
+    if t_dg.step != PK_DS_MATCH or t_dg.mode != 0 or t_dg.stage != 4 or t_dg.goals != 3 or t_dg.limit_s != 180 or t_dg.news & PK_DN_JOINED == 0 then return t_fail(26, 4) end
+    pk_duel_guest_begin(&t_dg, 0x7F000001, PK_NET_PORT, false, 1000)
+    pk_duel_on_open(&t_dg, 1000)
+    t_nb.n <- 0
+    pk_net_refuse(&t_nb, PK_RF_BUSY)
+    pk_duel_feed(&t_dg, &t_nb.data[0], t_nb.n, 1100)
+    if t_dg.step != PK_DS_DONE or t_dg.reason != PK_DE_BUSY then return t_fail(26, 5) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 0, 3, 0, false, 1000)
+    pk_duel_host_guest(&t_dh, 0x7F000001, 1000)
+    t_dh.step <- PK_DS_MATCH
+    pk_duel_host_start(&t_dh, 26)
+    t_nb.n <- 0
+    pk_net_input(&t_nb, 2, 0.0, -80.0, true, 1300)
+    pk_duel_feed(&t_dh, &t_nb.data[0], t_nb.n, 1300)
+    if t_dh.ready_peer then return t_fail(26, 6) end
+    pk_duel_phase(&t_dh, PK_PH_END)
+    t_dh.ready_me <- true
+    pk_duel_host_tick(&t_dh, 0.0, -80.0)
+    if t_dh.phase != PK_PH_END then return t_fail(26, 7) end
+    pk_duel_feed(&t_dh, &t_nb.data[0], t_nb.n, 1400)
+    t_dh.ready_me <- false
+    pk_duel_host_tick(&t_dh, 0.0, -80.0)
+    if t_dh.phase != PK_PH_END or not t_dh.ready_peer then return t_fail(26, 8) end
+    t_dh.ready_me <- true
+    pk_duel_host_tick(&t_dh, 0.0, -80.0)
+    if t_dh.phase != PK_PH_COUNT or t_dh.ready_me or t_dh.ready_peer then return t_fail(26, 9) end
+    return 0
+end
+
+-- 27: a minute of the arena with special moves off makes none but puts things on the table, and a duel's stages are the opponents' tables.
+proc t_duel_arena() -> u64 in any
+    pk_table_reset(27)
+    pk_arena_start(5, true)
+    pk_moves_on <- false
+    var items: u64 = 0
+    for t in 0 .. 120 * 60 do
+        pk_arena_step()
+        for i in 0 .. pk_ae_n do
+            k = pk_ae_kind[i]
+            if k == PK_AE_ITEM then items <- items + 1 end
+            if k == PK_AE_WARN or k == PK_AE_MOVE then return t_fail(27, 1) end
+        end
+        pk_ae_n <- 0
+        pk_time <- pk_time + PK_DT
+    end
+    if items < 3 or pk_sp_count != 0 or pk_sp_warn > 0.0 or pk_shrink_t > 0.0 or pk_well_t > 0.0 then return t_fail(27, 2) end
+    pk_duel_host_begin(&t_dh, PK_NET_PORT, 1, 1, 7, 0, false, 1000)
+    t_dh.step <- PK_DS_MATCH
+    pk_duel_host_start(&t_dh, 27)
+    if pk_obs_n != 2 or pk_moves_on or not pk_arena then return t_fail(27, 3) end
+    t_dh.stage <- 2
+    pk_duel_host_start(&t_dh, 27)
+    if pk_rail_e != 1.0 or pk_obs_n != 0 then return t_fail(27, 4) end
+    t_dh.stage <- 5
+    pk_duel_host_start(&t_dh, 27)
+    pk_time <- 1.0
+    pk_arena_obstacles()
+    x1 = pk_obs_x[0]
+    pk_time <- 2.0
+    pk_arena_obstacles()
+    if pk_obs_n != 1 or t_near(pk_obs_x[0], x1, 1.0) then return t_fail(27, 5) end
+    t_dh.mode <- 0
+    pk_duel_host_start(&t_dh, 27)
+    if pk_arena or pk_obs_n != 0 then return t_fail(27, 6) end
+    pk_moves_on <- true
+    pk_to_win <- PK_GOALS
+    return 0
+end
+
+-- Types a text into an address; false when a character was refused.
+proc t_addr_type(a: @PkAddr, s: str) -> bool in any
+    pk_addr_clear(a)
+    for i in 0 .. s.len do
+        if not pk_addr_key(a, s.bytes[i]) then return false end
+    end
+    return true
+end
+
+-- 28: the title's seven entries and the duel's five lie under the title and above the help on every window of test 15, the keypad finds each of its keys there at least 36 pixels high, the address takes digits and dots up to fifteen and parses only real addresses, and its line in the progress reads back.
+proc t_controls() -> u64 in any
+    for i in 0 .. 8 do
+        w = t_ws[i]
+        h = t_hs[i]
+        u = pk_ui_of(w, h)
+        for m in 0 .. 2 do
+            var items: u64 = 7
+            if m == 1 then items <- 5 end
+            top = pk_menu_top(w, h, u, items)
+            if pk_title_bottom(w, h, u, items) + 6 * u > top then return t_fail(28, 1) end
+            if top + items * pk_menu_row(h, u) > h - 20 * u then return t_fail(28, 2) end
+            if pk_menu_at(top + pk_menu_row(h, u) * 2 + 1, w, h, u, items) != 2 then return t_fail(28, 3) end
+        end
+        var r: PkRect
+        for k in 0 .. PK_PAD_KEYS do
+            pk_keypad_key(k, w, h, &r)
+            if r.h < 36 or r.x + r.w > w or r.y + r.h > h - 14 * u or r.y < pk_addr_y(u) + 8 * (u + 1) then return t_fail(28, 4) end
+            if pk_keypad_at(r.x + r.w / 2, r.y + r.h / 2, w, h) != k then return t_fail(28, 5) end
+        end
+        if pk_keypad_at(0, 0, w, h) != PK_NONE then return t_fail(28, 6) end
+    end
+    a = &pk_duel_addr
+    if not t_addr_type(a, "192.168.1.20") or pk_addr_ip(a) != (192 << 24 | 168 << 16 | 1 << 8 | 20) then return t_fail(28, 7) end
+    pk_addr_back(a)
+    if a.n != 11 or pk_addr_ip(a) != (192 << 24 | 168 << 16 | 1 << 8 | 2) then return t_fail(28, 8) end
+    if t_addr_type(a, "1.2.3.x") or a.n != 6 then return t_fail(28, 9) end
+    if t_addr_type(a, "255.255.255.2550") or a.n != 15 then return t_fail(28, 10) end
+    if not t_addr_type(a, "1.2.3") or pk_addr_ip(a) != SYS_FAIL then return t_fail(28, 11) end
+    if not t_addr_type(a, "256.1.1.1") or pk_addr_ip(a) != SYS_FAIL then return t_fail(28, 11) end
+    if not t_addr_type(a, "1..2.3") or pk_addr_ip(a) != SYS_FAIL then return t_fail(28, 11) end
+    pk_addr_clear(a)
+    if pk_addr_ip(a) != SYS_FAIL then return t_fail(28, 11) end
+    t_addr_type(a, "255.255.255.255")
+    for i in 0 .. PK_FOES do pk_beaten[i] <- true end
+    pk_music_vol <- 10
+    pk_fx_vol <- 10
+    n = pk_save_text(&pk_save_buf_t[0])
+    if n > 128 or pk_save_buf_t[n - 1] != 10 then return t_fail(28, 12) end
+    pk_addr_set(a, 10 << 24 | 2 << 8 | 15)
+    n2 = pk_save_text(&pk_save_buf_t[0])
+    pk_addr_clear(a)
+    pk_save_parse(&pk_save_buf_t[0], n2)
+    if a.n != 9 or pk_addr_ip(a) != (10 << 24 | 2 << 8 | 15) or not pk_all_beaten() then return t_fail(28, 13) end
+    pk_save_parse(&pk_save_buf_t[0], n2 - 15)
+    if a.n != 0 then return t_fail(28, 14) end
+    pk_addr_clear(a)
+    return 0
+end
+
+static pk_save_buf_t : [u8; 128]
+
+-- Whether a state the reader took keeps every value in its range.
+proc t_snap_bounded(s: @PkSnap) -> bool in any
+    if s.phase < PK_PH_COUNT or s.phase > PK_PH_END or s.goals[0] > PK_GOALS or s.goals[1] > PK_GOALS or s.to_win < 1 or s.to_win > PK_GOALS then return false end
+    if s.stage >= PK_FOES or s.item_kind >= PK_ITEM_KINDS or s.obs_n > PK_OBSTACLES or s.ev_n > PK_NET_EVENTS then return false end
+    if s.phase_ms > 60000 or s.well_ms > 60000 or s.portal_ms > 60000 or s.big_ms[0] > 60000 or s.big_ms[1] > 60000 or s.bar_ms[0] > 60000 or s.bar_ms[1] > 60000 then return false end
+    if pk_side_ok(s.last_hit) != s.last_hit or pk_side_ok(s.scorer) != s.scorer or pk_side_ok(s.winner) != s.winner then return false end
+    v = 2.0 * PK_PUCK_MAX
+    for i in 0 .. 3 do
+        p = &s.pucks[i]
+        if pk_absf(p.x) > 60.0 or pk_absf(p.z) > 110.0 or pk_absf(p.vx) > v or pk_absf(p.vz) > v then return false end
+    end
+    for i in 0 .. 2 do
+        if pk_absf(s.pads[i].x) > 60.0 or pk_absf(s.pads[i].z) > 110.0 or s.pads[i].r < 1.0 or s.pads[i].r > 20.0 then return false end
+    end
+    for i in 0 .. 4 do
+        if pk_absf(s.obs_x[i]) > 60.0 or pk_absf(s.obs_z[i]) > 110.0 or s.obs_r[i] < 0.0 or s.obs_r[i] > 20.0 then return false end
+    end
+    if pk_absf(s.item_x) > 60.0 or pk_absf(s.item_z) > 110.0 or pk_absf(s.well_x) > 60.0 or pk_absf(s.portal_bz) > 110.0 then return false end
+    for i in 0 .. s.ev_n do
+        k = s.ev_kind[i]
+        if k != 0 and not pk_net_event_known(k) then return false end
+        if pk_side_ok(s.ev_side[i]) != s.ev_side[i] or pk_absf(s.ev_x[i]) > 110.0 or pk_absf(s.ev_v[i]) > v then return false end
+    end
+    return true
+end
+
+-- Garbage: ten thousand random pieces from a fixed seed, half of them behind a header, through the stream's reader, the STATE's reader and a guest's session; nothing faults, and every state taken keeps its ranges.
+proc t_garbage() -> u64 in any
+    t_rng <- 0x9E3779B97F4A7C15
+    t_nb.n <- 0
+    t_guest(&t_dg, 0)
+    var states: u64 = 0
+    for i in 0 .. 10000 do
+        len = 1 + t_rand() % 300
+        for j in 0 .. 300 do t_piece[j] <- (t_rand() & 0xFF) as u8 end
+        if t_rand() % 2 == 0 then
+            t_piece[0] <- 'T'
+            t_piece[1] <- 'P'
+            t_piece[2] <- 1
+            if t_rand() % 8 == 0 then t_piece[2] <- (t_rand() & 3) as u8 end
+            t_piece[3] <- (1 + t_rand() % 7) as u8
+            t_piece[8] <- (t_rand() % 6) as u8
+        end
+        if pk_net_read_state(&t_piece[0], &t_snap) then
+            states <- states + 1
+            if not t_snap_bounded(&t_snap) then return t_fail(28, 20) end
+        end
+        pk_net_read_input(&t_piece[0], &t_msg)
+        if pk_absf(t_msg.x) > PK_HALF_W or pk_absf(t_msg.z) > PK_HALF_L then return t_fail(28, 21) end
+        pk_net_read_welcome(&t_piece[0], &t_msg)
+        if t_msg.mode > 1 or t_msg.stage >= PK_FOES or t_msg.goals < 1 or t_msg.goals > PK_GOALS or t_msg.limit_s > 3600 then return t_fail(28, 22) end
+        pk_net_read_refuse(&t_piece[0], &t_msg)
+        if t_msg.reason != PK_RF_VERSION and t_msg.reason != PK_RF_BUSY then return t_fail(28, 23) end
+        if not pk_net_put(&t_nb, &t_piece[0], len) then t_nb.n <- 0 end
+        loop
+            k = pk_net_next(&t_nb, &t_rec[0])
+            if k == 0 then break end
+            if k == PK_NT_BAD then
+                t_nb.n <- 0
+                break
+            end
+            if k == PK_NT_STATE and pk_net_read_state(&t_rec[0], &t_snap) and not t_snap_bounded(&t_snap) then return t_fail(28, 24) end
+        end
+        if t_dg.step == PK_DS_DONE then t_guest(&t_dg, 0) end
+        pk_duel_feed(&t_dg, &t_piece[0], len, 1)
+        if t_dg.snap_n > 0 and not t_snap_bounded(&t_dg.snaps[t_dg.snap_n - 1]) then return t_fail(28, 25) end
+    end
+    if states < 100 then return t_fail(28, 26) end
     return 0
 end

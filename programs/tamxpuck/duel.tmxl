@@ -1,0 +1,693 @@
+-- TamX Puck's duel: the host's match with the guest's paddle from the network, the guest's view of the host's snapshots, handshake, rematch, timeouts and the address typed in; it uses no services, so puck_test.tmxl plays both sides on the host.
+
+use "/lib/sys.tmxl"
+use "net.tmxl"
+
+-- The roles: no duel, the host, who plays the match, and the guest, who sends its paddle and shows the host's state.
+const PK_DUEL_OFF: u64 = 0
+const PK_DUEL_HOST: u64 = 1
+const PK_DUEL_GUEST: u64 = 2
+-- The steps of a session: nothing, listening, connecting, the handshake, the match, the end.
+const PK_DS_IDLE: u64 = 0
+const PK_DS_LISTEN: u64 = 1
+const PK_DS_CONNECT: u64 = 2
+const PK_DS_HELLO: u64 = 3
+const PK_DS_MATCH: u64 = 4
+const PK_DS_DONE: u64 = 5
+-- Why a session ended: left here, the connection lost, the rival left, another version, the host busy, no answer, refused, the port, no network, too many sockets, a broken record.
+const PK_DE_NONE: u64 = 0
+const PK_DE_LOST: u64 = 1
+const PK_DE_LEFT: u64 = 2
+const PK_DE_VERSION: u64 = 3
+const PK_DE_BUSY: u64 = 4
+const PK_DE_NO_ANSWER: u64 = 5
+const PK_DE_REFUSED: u64 = 6
+const PK_DE_PORT: u64 = 7
+const PK_DE_NO_NET: u64 = 8
+const PK_DE_LIMIT: u64 = 9
+const PK_DE_PROTOCOL: u64 = 10
+-- Milliseconds without a whole record before the connection counts as lost, for connecting and for the handshake.
+const PK_DUEL_LOST_MS: u64 = 2000
+const PK_DUEL_CONNECT_MS: u64 = 5000
+const PK_DUEL_HELLO_MS: u64 = 3000
+-- The ticks the guest draws behind the host's newest state, the ticks between two STATEs in a match and outside it, between two INPUTs, and the seconds of a blind match.
+const PK_DUEL_DELAY: u64 = 4
+const PK_DUEL_SNAP_EVERY: u64 = 2
+const PK_DUEL_IDLE_EVERY: u64 = 12
+const PK_DUEL_INPUT_EVERY: u64 = 2
+const PK_DUEL_LIMIT_S: u64 = 180
+-- The host's ticks per millisecond, the states the guest keeps and the events kept for the sound and the log.
+const PK_DUEL_TICKS_MS: f64 = 0.12
+const PK_DUEL_SNAPS: u64 = 3
+const PK_DUEL_LOCAL: u64 = 32
+-- News for the game: the guest was welcomed, a match began, a match ended.
+const PK_DN_JOINED: u64 = 1
+const PK_DN_START: u64 = 2
+const PK_DN_OVER: u64 = 4
+
+-- An address as typed: digits and dots, at most 15.
+record PkAddr
+    text : [u8; 15]
+    n    : u64
+end
+
+-- A session of a duel, the host's or the guest's.
+record PkDuel
+    role        : u64
+    step        : u64
+    reason      : u64
+    port        : u64
+    peer_ip     : u64
+    -- The match: 1 for the arena, the stage, the goals that win, the limit in seconds.
+    mode        : u64
+    stage       : u64
+    goals       : u64
+    limit_s     : u64
+    -- The host's tick (the host's count, the guest's newest), the local tick, the phase and its time.
+    htick       : u64
+    ltick       : u64
+    phase       : u64
+    phase_t     : f64
+    phase_ms    : u64
+    match_ticks : u64
+    -- When the session began, the last whole record came, the step began and the newest STATE came.
+    t_start     : u64
+    t_last      : u64
+    t_step      : u64
+    t_phase     : u64
+    -- The guest's time echoed, the round trips, the longest gap between records and the records since the last count.
+    echo        : u64
+    rtt         : u64
+    rtt_sum     : u64
+    rtt_n       : u64
+    gap         : u64
+    records     : u64
+    news        : u64
+    -- The guest's paddle target in the guest's places: on the host the last received, on the guest its own.
+    gx          : f64
+    gz          : f64
+    -- The guest's clock: the host's tick less the local milliseconds times PK_DUEL_TICKS_MS.
+    clock_off   : f64
+    -- How the last match ended: the goals here and there, the winner as a table side seen here, the table's ticks.
+    res_me      : u64
+    res_rival   : u64
+    res_win     : u64
+    res_ticks   : u64
+    snap_n      : u64
+    snap_at     : [u64; 3]
+    -- The events for the host's next STATE, with the sides host and guest.
+    ev_n        : u64
+    ev_kind     : [u64; 6]
+    ev_side     : [u64; 6]
+    ev_x        : [f64; 6]
+    ev_v        : [f64; 6]
+    -- The events for the sound and the log here, with the table's sides and places as seen here and the goals after them.
+    loc_n       : u64
+    loc_kind    : [u64; 32]
+    loc_side    : [u64; 32]
+    loc_x       : [f64; 32]
+    loc_v       : [f64; 32]
+    loc_me      : [u64; 32]
+    loc_rival   : [u64; 32]
+    own         : PkPaddle
+    msg         : PkNetMsg
+    work        : PkSnap
+    snaps       : [PkSnap; 3]
+    inb         : PkNetBuf
+    outb        : PkNetBuf
+    rec         : [u8; 264]
+    bot         : bool
+    blind       : bool
+    relisten    : bool
+    ready_me    : bool
+    ready_peer  : bool
+    clock_set   : bool
+    by_time     : bool
+end
+
+-- The address JOIN offers, kept with the progress.
+static pk_duel_addr : PkAddr
+
+-- A duel with nothing done yet.
+proc pk_duel_clear(d: @PkDuel, now: u64) in any
+    d.role <- PK_DUEL_OFF
+    d.step <- PK_DS_IDLE
+    d.reason <- PK_DE_NONE
+    d.port <- PK_NET_PORT
+    d.peer_ip <- 0
+    d.mode <- 1
+    d.stage <- 0
+    d.goals <- PK_GOALS
+    d.limit_s <- 0
+    d.htick <- 0
+    d.ltick <- 0
+    d.phase <- PK_PH_WAIT
+    d.phase_t <- 0.0
+    d.phase_ms <- 0
+    d.match_ticks <- 0
+    d.t_start <- now
+    d.t_last <- now
+    d.t_step <- now
+    d.t_phase <- now
+    d.echo <- 0
+    d.rtt <- 0
+    d.rtt_sum <- 0
+    d.rtt_n <- 0
+    d.gap <- 0
+    d.records <- 0
+    d.news <- 0
+    d.gx <- 0.0
+    d.gz <- pk_home_z(PK_NEAR)
+    d.clock_off <- 0.0
+    d.res_me <- 0
+    d.res_rival <- 0
+    d.res_win <- PK_NONE
+    d.res_ticks <- 0
+    d.snap_n <- 0
+    d.ev_n <- 0
+    d.loc_n <- 0
+    d.inb.n <- 0
+    d.outb.n <- 0
+    d.bot <- false
+    d.blind <- false
+    d.relisten <- false
+    d.ready_me <- false
+    d.ready_peer <- false
+    d.clock_set <- false
+    d.by_time <- false
+    o = &d.own
+    o.x <- 0.0
+    o.z <- pk_home_z(PK_NEAR)
+    o.vx <- 0.0
+    o.vz <- 0.0
+    o.tx <- o.x
+    o.tz <- o.z
+    o.r <- PK_PADDLE_R
+    o.speed <- PK_PLAYER_SPEED
+end
+
+-- Ends the session for a reason, once.
+proc pk_duel_end(d: @PkDuel, reason: u64) in any
+    if d.step == PK_DS_DONE then return end
+    d.step <- PK_DS_DONE
+    d.reason <- reason
+end
+
+-- Leaves the duel here: a BYE once connected; the reason stays none.
+proc pk_duel_leave(d: @PkDuel) in any
+    if d.step == PK_DS_DONE then return end
+    if d.step == PK_DS_HELLO or d.step == PK_DS_MATCH then pk_net_bye(&d.outb) end
+    pk_duel_end(d, PK_DE_NONE)
+end
+
+-- Takes n bytes from the front of the output, as they were sent.
+proc pk_duel_sent(d: @PkDuel, n: u64) in any
+    pk_net_drop(&d.outb, n)
+end
+
+-- Whether an event must reach the other side even when the list is full: a goal or a thing.
+proc pk_ev_vital(kind: u64) -> bool in any
+    return kind == PK_EV_GOAL or kind == PK_NE_ITEM or kind == PK_NE_TAKEN
+end
+
+-- The slot for an event in a list of n of most: the next free one, else for a vital event the last that is not, else most.
+proc pk_ev_slot(kinds: @u64, n: @u64, most: u64, kind: u64) -> u64 in any
+    if n^ < most then
+        at = n^
+        n^ <- at + 1
+        return at
+    end
+    if not pk_ev_vital(kind) then return most end
+    var k = most
+    while k > 0 do
+        k <- k - 1
+        if not pk_ev_vital(kinds[k]) then return k end
+    end
+    return most
+end
+
+-- An event for the host's next STATE.
+proc pk_duel_net_event(d: @PkDuel, kind: u64, side: u64, x: f64, v: f64) in any
+    at = pk_ev_slot(&d.ev_kind[0], &d.ev_n, PK_NET_EVENTS, kind)
+    if at >= PK_NET_EVENTS then return end
+    d.ev_kind[at] <- kind
+    d.ev_side[at] <- side
+    d.ev_x[at] <- x
+    d.ev_v[at] <- v
+end
+
+-- An event for the sound and the log here: its kind, its table side and place as seen here, its speed or thing, and the goals here and there after it.
+proc pk_duel_local(d: @PkDuel, kind: u64, side: u64, x: f64, v: f64, me: u64, rival: u64) in any
+    at = pk_ev_slot(&d.loc_kind[0], &d.loc_n, PK_DUEL_LOCAL, kind)
+    if at >= PK_DUEL_LOCAL then return end
+    d.loc_kind[at] <- kind
+    d.loc_side[at] <- side
+    d.loc_x[at] <- x
+    d.loc_v[at] <- v
+    d.loc_me[at] <- me
+    d.loc_rival[at] <- rival
+end
+
+-- The host listens on a port for a match in the arena (mode 1) or classic on a stage, to goals, with a limit in seconds or 0.
+proc pk_duel_host_begin(d: @PkDuel, port: u64, mode: u64, stage: u64, goals: u64, limit_s: u64, bot: bool, now: u64) in any
+    pk_duel_clear(d, now)
+    d.role <- PK_DUEL_HOST
+    d.step <- PK_DS_LISTEN
+    d.port <- port
+    d.mode <- mode
+    d.stage <- stage
+    d.goals <- goals
+    d.limit_s <- limit_s
+    d.bot <- bot
+end
+
+-- The host took a guest from ip: it waits for the guest's HELLO.
+proc pk_duel_host_guest(d: @PkDuel, ip: u64, now: u64) in any
+    d.peer_ip <- ip
+    d.step <- PK_DS_HELLO
+    d.t_step <- now
+    d.t_last <- now
+    d.inb.n <- 0
+    d.outb.n <- 0
+    d.relisten <- false
+end
+
+proc pk_duel_phase(d: @PkDuel, phase: u64) in any
+    d.phase <- phase
+    d.phase_t <- 0.0
+end
+
+-- A match begins on the host: the table from a seed with the duel's goals, the stage's table, things but no special moves, the countdown, and a STATE at once.
+proc pk_duel_host_start(d: @PkDuel, seed: u64) in any
+    pk_to_win <- d.goals
+    pk_table_reset(seed)
+    pk_ai_reset()
+    pk_arena_start(d.stage, d.mode == 1)
+    pk_moves_on <- false
+    pk_duel_phase(d, PK_PH_COUNT)
+    d.ready_me <- false
+    d.ready_peer <- false
+    d.by_time <- false
+    d.match_ticks <- 0
+    d.ev_n <- 0
+    d.news <- d.news | PK_DN_START
+    pk_duel_state(d)
+end
+
+-- The host's match ended: its result as the host sees it.
+proc pk_duel_host_over(d: @PkDuel) in any
+    pk_duel_phase(d, PK_PH_END)
+    d.res_me <- pk_score[PK_NEAR]
+    d.res_rival <- pk_score[PK_FAR]
+    d.res_win <- pk_winner
+    d.res_ticks <- (pk_time * 120.0 + 0.5) as u64
+    d.news <- d.news | PK_DN_OVER
+end
+
+-- The host's state into the output as a STATE, with the events since the last one.
+proc pk_duel_state(d: @PkDuel) in any
+    s = &d.work
+    pk_snap_take(s, d.htick, d.phase, pk_minu((d.phase_t * 1000.0 + 0.5) as u64, PK_NET_MAX_MS))
+    s.echo <- d.echo
+    s.to_win <- d.goals
+    s.stage <- d.stage
+    s.ready[0] <- d.ready_me
+    s.ready[1] <- d.ready_peer
+    s.by_time <- d.by_time
+    s.ev_n <- d.ev_n
+    for i in 0 .. d.ev_n do
+        s.ev_kind[i] <- d.ev_kind[i]
+        s.ev_side[i] <- d.ev_side[i]
+        s.ev_x[i] <- d.ev_x[i]
+        s.ev_v[i] <- d.ev_v[i]
+    end
+    d.ev_n <- 0
+    if not pk_net_state(&d.outb, s) then pk_duel_end(d, PK_DE_LOST) end
+end
+
+-- Takes the table's and the arena's events of the host's tick into the next STATE and the list here, and empties theirs.
+proc pk_duel_collect(d: @PkDuel) in any
+    for i in 0 .. pk_ev_n do
+        kind = pk_ev_kind[i]
+        var side = PK_NONE
+        var v = pk_ev_v[i]
+        if kind == PK_EV_HIT then side <- pk_last_hit end
+        if kind == PK_EV_GOAL then
+            side <- v as u64
+            v <- 0.0
+        end
+        pk_duel_net_event(d, kind, pk_side_of_host(side), pk_ev_x[i], v)
+        pk_duel_local(d, kind, side, pk_ev_x[i], v, pk_score[PK_NEAR], pk_score[PK_FAR])
+    end
+    for i in 0 .. pk_ae_n do
+        k = pk_ae_kind[i]
+        if k == PK_AE_ITEM then
+            pk_duel_net_event(d, PK_NE_ITEM, PK_SIDE_NONE, pk_item_x, pk_item_kind as f64)
+            pk_duel_local(d, PK_NE_ITEM, PK_NONE, pk_item_x, pk_item_kind as f64, pk_score[PK_NEAR], pk_score[PK_FAR])
+        elif k == PK_AE_TAKEN then
+            pk_duel_net_event(d, PK_NE_TAKEN, pk_side_of_host(pk_taken_side), 0.0, pk_taken_kind as f64)
+            pk_duel_local(d, PK_NE_TAKEN, pk_taken_side, 0.0, pk_taken_kind as f64, pk_score[PK_NEAR], pk_score[PK_FAR])
+        end
+    end
+    pk_ev_n <- 0
+    pk_ae_n <- 0
+end
+
+-- One tick of the host's match: its own paddle towards the target given, the guest's towards its last target turned round, the arena and the table in play and after a goal, the phases, the end at the goals or the limit, a rematch once both are ready, and a STATE every PK_DUEL_SNAP_EVERY ticks in a match, every PK_DUEL_IDLE_EVERY outside.
+proc pk_duel_host_tick(d: @PkDuel, near_tx: f64, near_tz: f64) in any
+    if d.role != PK_DUEL_HOST or d.step != PK_DS_MATCH or d.phase == PK_PH_WAIT then return end
+    d.htick <- d.htick + 1
+    d.phase_t <- d.phase_t + PK_DT
+    pk_pad_aim(PK_NEAR, near_tx, near_tz)
+    pk_pad_aim(PK_FAR, -d.gx, -d.gz)
+    pk_pads[PK_FAR].speed <- PK_PLAYER_SPEED
+    ph = d.phase
+    var scored = false
+    if ph == PK_PH_PLAY or ph == PK_PH_GOAL then
+        pk_arena_step()
+        pk_table_step()
+        pk_arena_after()
+        d.match_ticks <- d.match_ticks + 1
+        for i in 0 .. pk_ev_n do
+            if pk_ev_kind[i] == PK_EV_GOAL then scored <- true end
+        end
+    end
+    pk_duel_collect(d)
+    if ph == PK_PH_COUNT then
+        if d.phase_t >= PK_COUNT_SECS then pk_duel_phase(d, PK_PH_PLAY) end
+    elif ph == PK_PH_PLAY or ph == PK_PH_GOAL then
+        if scored then
+            pk_duel_phase(d, PK_PH_GOAL)
+        elif ph == PK_PH_GOAL and d.phase_t >= PK_GOAL_SECS then
+            if pk_over then pk_duel_host_over(d) else pk_duel_phase(d, PK_PH_PLAY) end
+        end
+        if d.phase != PK_PH_END and not pk_over and d.limit_s > 0 and pk_time >= d.limit_s as f64 then
+            pk_over <- true
+            d.by_time <- true
+            pk_winner <- PK_NONE
+            if pk_score[PK_NEAR] > pk_score[PK_FAR] then pk_winner <- PK_NEAR end
+            if pk_score[PK_FAR] > pk_score[PK_NEAR] then pk_winner <- PK_FAR end
+            pk_duel_host_over(d)
+        end
+    elif ph == PK_PH_END then
+        if d.ready_me and d.ready_peer then pk_duel_host_start(d, pk_rand()) end
+    end
+    var every = PK_DUEL_IDLE_EVERY
+    if d.phase >= PK_PH_COUNT and d.phase <= PK_PH_GOAL then every <- PK_DUEL_SNAP_EVERY end
+    if d.htick % every == 0 and d.step == PK_DS_MATCH then pk_duel_state(d) end
+end
+
+-- A record that came to the host: the guest's HELLO in the handshake, its INPUT in the match; anything else breaks the protocol.
+proc pk_duel_host_record(d: @PkDuel, kind: u64, now: u64) in any
+    if kind == PK_NT_HELLO and d.step == PK_DS_HELLO then
+        pk_net_read_hello(&d.rec[0], &d.msg)
+        if d.msg.version != PK_NET_VERSION then
+            pk_net_refuse(&d.outb, PK_RF_VERSION)
+            pk_duel_end(d, PK_DE_VERSION)
+            return
+        end
+        if not pk_net_welcome(&d.outb, d.mode, d.stage, d.goals, d.limit_s) then
+            pk_duel_end(d, PK_DE_LOST)
+            return
+        end
+        d.step <- PK_DS_MATCH
+        d.t_step <- now
+        pk_duel_phase(d, PK_PH_WAIT)
+        return
+    end
+    if kind == PK_NT_INPUT and d.step == PK_DS_MATCH then
+        pk_net_read_input(&d.rec[0], &d.msg)
+        d.gx <- d.msg.x
+        d.gz <- d.msg.z
+        d.echo <- d.msg.time_ms
+        if d.phase == PK_PH_END then d.ready_peer <- d.msg.ready end
+        if d.phase == PK_PH_WAIT then pk_duel_host_start(d, now * 0x9E3779B97F4A7C15 + d.peer_ip) end
+        return
+    end
+    pk_duel_end(d, PK_DE_PROTOCOL)
+end
+
+-- The guest connects to ip and port.
+proc pk_duel_guest_begin(d: @PkDuel, ip: u64, port: u64, bot: bool, now: u64) in any
+    pk_duel_clear(d, now)
+    d.role <- PK_DUEL_GUEST
+    d.step <- PK_DS_CONNECT
+    d.peer_ip <- ip
+    d.port <- port
+    d.bot <- bot
+end
+
+-- The guest's connection is open: its HELLO goes out and it waits for the WELCOME.
+proc pk_duel_on_open(d: @PkDuel, now: u64) in any
+    if d.step != PK_DS_CONNECT then return end
+    pk_net_hello(&d.outb, now)
+    d.step <- PK_DS_HELLO
+    d.t_step <- now
+    d.t_last <- now
+end
+
+-- A STATE the guest took: kept as the newest of three, the clock nudged towards it, its phase followed, the round trip from its echo, and its events turned round into the list here.
+proc pk_duel_guest_state(d: @PkDuel, s: @PkSnap, now: u64) in any
+    var at = d.snap_n
+    if at > 0 and s.tick <= d.snaps[at - 1].tick then
+        at <- at - 1
+    elif at == PK_DUEL_SNAPS then
+        pk_snap_copy(&d.snaps[1], &d.snaps[0])
+        pk_snap_copy(&d.snaps[2], &d.snaps[1])
+        d.snap_at[0] <- d.snap_at[1]
+        d.snap_at[1] <- d.snap_at[2]
+        at <- PK_DUEL_SNAPS - 1
+    else
+        d.snap_n <- at + 1
+    end
+    pk_snap_copy(s, &d.snaps[at])
+    d.snap_at[at] <- now
+    sample = (s.tick as f64) - (now as f64) * PK_DUEL_TICKS_MS
+    if not d.clock_set or pk_absf(sample - d.clock_off) > 24.0 then
+        d.clock_off <- sample
+        d.clock_set <- true
+    else
+        d.clock_off <- d.clock_off + (sample - d.clock_off) * 0.1
+    end
+    old = d.phase
+    d.phase <- s.phase
+    d.phase_ms <- s.phase_ms
+    d.t_phase <- now
+    d.htick <- s.tick
+    if s.phase == PK_PH_COUNT and old != PK_PH_COUNT then
+        d.news <- d.news | PK_DN_START
+        d.ready_me <- false
+        o = &d.own
+        o.x <- -s.pads[1].x
+        o.z <- -s.pads[1].z
+        o.tx <- o.x
+        o.tz <- o.z
+        o.vx <- 0.0
+        o.vz <- 0.0
+        o.r <- s.pads[1].r
+    end
+    if s.phase == PK_PH_END and old != PK_PH_END and old != PK_PH_WAIT then
+        d.news <- d.news | PK_DN_OVER
+        d.res_me <- s.goals[1]
+        d.res_rival <- s.goals[0]
+        d.res_win <- pk_side_at_guest(s.winner)
+        d.res_ticks <- (s.time_ms * 120 + 500) / 1000
+        d.by_time <- s.by_time
+    end
+    if s.echo != 0 and s.echo != d.echo then
+        d.echo <- s.echo
+        t32 = now & 0xFFFFFFFF
+        if t32 >= s.echo then
+            d.rtt <- t32 - s.echo
+            d.rtt_sum <- d.rtt_sum + d.rtt
+            d.rtt_n <- d.rtt_n + 1
+        end
+    end
+    for i in 0 .. s.ev_n do
+        kind = s.ev_kind[i]
+        if kind == 0 then continue end
+        pk_duel_local(d, kind, pk_side_at_guest(s.ev_side[i]), -s.ev_x[i], s.ev_v[i], s.goals[1], s.goals[0])
+    end
+end
+
+-- A record that came to the guest: the WELCOME or a REFUSE in the handshake, STATEs in the match; anything else breaks the protocol.
+proc pk_duel_guest_record(d: @PkDuel, kind: u64, now: u64) in any
+    if kind == PK_NT_WELCOME and d.step == PK_DS_HELLO then
+        pk_net_read_welcome(&d.rec[0], &d.msg)
+        d.mode <- d.msg.mode
+        d.stage <- d.msg.stage
+        d.goals <- d.msg.goals
+        d.limit_s <- d.msg.limit_s
+        d.step <- PK_DS_MATCH
+        d.t_step <- now
+        pk_duel_phase(d, PK_PH_WAIT)
+        d.news <- d.news | PK_DN_JOINED
+        return
+    end
+    if kind == PK_NT_REFUSE and (d.step == PK_DS_HELLO or d.step == PK_DS_MATCH) then
+        pk_net_read_refuse(&d.rec[0], &d.msg)
+        if d.msg.reason == PK_RF_VERSION then pk_duel_end(d, PK_DE_VERSION) else pk_duel_end(d, PK_DE_BUSY) end
+        return
+    end
+    if kind == PK_NT_STATE and d.step == PK_DS_MATCH then
+        s = &d.work
+        if not pk_net_read_state(&d.rec[0], s) then
+            pk_duel_end(d, PK_DE_PROTOCOL)
+            return
+        end
+        pk_duel_guest_state(d, s, now)
+        return
+    end
+    pk_duel_end(d, PK_DE_PROTOCOL)
+end
+
+-- Reads every whole record waiting in the duel's input: each sets the time of the last record and counts its gap; a BYE ends the duel as left, bytes that are not the protocol as broken.
+proc pk_duel_take(d: @PkDuel, now: u64) in any
+    loop
+        if d.step == PK_DS_DONE then return end
+        kind = pk_net_next(&d.inb, &d.rec[0])
+        if kind == 0 then return end
+        if kind == PK_NT_BAD then
+            pk_duel_end(d, PK_DE_PROTOCOL)
+            return
+        end
+        if now > d.t_last and now - d.t_last > d.gap then d.gap <- now - d.t_last end
+        d.t_last <- now
+        d.records <- d.records + 1
+        if kind == PK_NT_BYE then
+            pk_duel_end(d, PK_DE_LEFT)
+            return
+        end
+        if d.role == PK_DUEL_HOST then pk_duel_host_record(d, kind, now) else pk_duel_guest_record(d, kind, now) end
+    end
+end
+
+-- Bytes that came from the other side: added to the input and read record by record.
+proc pk_duel_feed(d: @PkDuel, p: @u8, n: u64, now: u64) in any
+    var at: u64 = 0
+    while at < n and d.step != PK_DS_DONE do
+        var k = n - at
+        room = PK_NET_BUF - d.inb.n
+        if k > room then k <- room end
+        if k == 0 then
+            pk_duel_end(d, PK_DE_PROTOCOL)
+            return
+        end
+        pk_net_put(&d.inb, &p[at], k)
+        at <- at + k
+        pk_duel_take(d, now)
+    end
+end
+
+-- The deadlines: connecting, the handshake (the host listens again, the guest gives up) and the match without a whole record.
+proc pk_duel_check(d: @PkDuel, now: u64) in any
+    step = d.step
+    if step == PK_DS_CONNECT and now > d.t_step and now - d.t_step > PK_DUEL_CONNECT_MS then
+        pk_duel_end(d, PK_DE_NO_ANSWER)
+    elif step == PK_DS_HELLO and now > d.t_step and now - d.t_step > PK_DUEL_HELLO_MS then
+        if d.role == PK_DUEL_HOST then
+            d.step <- PK_DS_LISTEN
+            d.t_step <- now
+            d.relisten <- true
+            d.inb.n <- 0
+            d.outb.n <- 0
+        else
+            pk_duel_end(d, PK_DE_NO_ANSWER)
+        end
+    elif step == PK_DS_MATCH and now > d.t_last and now - d.t_last > PK_DUEL_LOST_MS then
+        pk_duel_end(d, PK_DE_LOST)
+    end
+end
+
+-- One tick of the guest: its own paddle follows the target given in play and after a goal, as the host's copy of it will; an INPUT with the target and the readiness every PK_DUEL_INPUT_EVERY ticks.
+proc pk_duel_guest_tick(d: @PkDuel, tx: f64, tz: f64, ready: bool, now: u64) in any
+    if d.role != PK_DUEL_GUEST or d.step != PK_DS_MATCH then return end
+    d.ltick <- d.ltick + 1
+    o = &d.own
+    o.tx <- tx
+    o.tz <- tz
+    o.speed <- PK_PLAYER_SPEED
+    if d.snap_n > 0 then o.r <- d.snaps[d.snap_n - 1].pads[1].r end
+    if d.phase == PK_PH_PLAY or d.phase == PK_PH_GOAL then
+        pk_pad_follow(o, PK_NEAR, PK_DT)
+    else
+        pk_pad_limit(PK_NEAR, o)
+        o.vx <- 0.0
+        o.vz <- 0.0
+    end
+    d.gx <- o.tx
+    d.gz <- o.tz
+    d.ready_me <- ready and d.phase == PK_PH_END
+    if d.ltick % PK_DUEL_INPUT_EVERY == 0 then
+        if not pk_net_input(&d.outb, d.ltick, o.tx, o.tz, d.ready_me, now) then pk_duel_end(d, PK_DE_LOST) end
+    end
+end
+
+-- The host's tick the guest's clock gives for now.
+proc pk_duel_clock(d: @PkDuel, now: u64) -> f64 in any
+    return (now as f64) * PK_DUEL_TICKS_MS + d.clock_off
+end
+
+-- What the guest shows at now: the host's state PK_DUEL_DELAY ticks behind its clock, between the two kept states around that tick, at most two ticks beyond the newest; without events, which play once as they come. False before the first state.
+proc pk_duel_view(d: @PkDuel, now: u64, out: @PkSnap) -> bool in any
+    n = d.snap_n
+    if n == 0 then return false end
+    var t = pk_duel_clock(d, now) - PK_DUEL_DELAY as f64
+    newest = d.snaps[n - 1].tick as f64
+    if t > newest + 2.0 then t <- newest + 2.0 end
+    if n == 1 or t <= d.snaps[0].tick as f64 then
+        pk_snap_copy(&d.snaps[0], out)
+        out.ev_n <- 0
+        return true
+    end
+    var a: u64 = n - 2
+    for i in 0 .. n - 1 do
+        if (d.snaps[i + 1].tick as f64) > t then
+            a <- i
+            break
+        end
+    end
+    ta = d.snaps[a].tick as f64
+    tb = d.snaps[a + 1].tick as f64
+    var f = 1.0
+    if tb > ta then f <- (t - ta) / (tb - ta) end
+    pk_snap_lerp(&d.snaps[a], &d.snaps[a + 1], f, out)
+    out.ev_n <- 0
+    return true
+end
+
+-- The phase's seconds as the guest sees them: the newest STATE's time in its phase and the time since it came.
+proc pk_duel_phase_secs(d: @PkDuel, now: u64) -> f64 in any
+    if d.role == PK_DUEL_HOST then return d.phase_t end
+    var since: u64 = 0
+    if now > d.t_phase then since <- now - d.t_phase end
+    return ((d.phase_ms + since) as f64) / 1000.0
+end
+
+proc pk_addr_clear(a: @PkAddr) in any
+    a.n <- 0
+end
+
+-- Adds a digit or a dot to the address; false for anything else or a full one.
+proc pk_addr_key(a: @PkAddr, ch: u8) -> bool in any
+    if a.n >= 15 then return false end
+    if (ch < '0' or ch > '9') and ch != '.' then return false end
+    a.text[a.n] <- ch
+    a.n <- a.n + 1
+    return true
+end
+
+proc pk_addr_back(a: @PkAddr) in any
+    if a.n > 0 then a.n <- a.n - 1 end
+end
+
+-- The address as a << 24 | b << 16 | c << 8 | d, SYS_FAIL for anything that is not four numbers of 0 to 255.
+proc pk_addr_ip(a: @PkAddr) -> u64 in any
+    if a.n == 0 then return SYS_FAIL end
+    return sys_ip_parse(&a.text[0], a.n)
+end
+
+-- The address written as text from ip.
+proc pk_addr_set(a: @PkAddr, ip: u64) in any
+    a.n <- sys_ip_text(ip, &a.text[0])
+end

@@ -13,6 +13,8 @@ const PK_GLOW: f64 = 0.32
 const PK_C_PUCK: u32 = 0xFF3D7F
 const PK_C_SURFACE: u32 = 0x14304C
 const PK_C_RAIL: u32 = 0x3A4A66
+-- The colour of a duel's rival, a person, whose paddle stands where an opponent's would.
+const PK_RIVAL_COLOR: u32 = 0xFF8A3D
 
 -- The camera: its place, where it looks (forward) and its up; its right is always x.
 static pk_cam_x : f64
@@ -58,6 +60,8 @@ static pk_trail_n : u64
 static pk_pose : u64
 static pk_pose_t : f64
 static pk_anim_t : f64
+-- Whether a duel is shown: no figure behind the table and the rival's colour on the far paddle.
+static pk_duel_look : bool
 
 -- The camera for a window of w x h: low behind the player's end on a wide window, high above it on a tall one.
 proc pk_camera(w: u64, h: u64) in any
@@ -683,14 +687,15 @@ proc pk_lights() in any
     pk_fill_z <- pk_fill_z / m
 end
 
--- Draws the arena of opponent k into the frame: the sky, the figure, the table, the puck and paddles when things is true, the near rail, and on top the puck's glow and trail.
+-- Draws the arena of opponent k into the frame: the sky, the figure unless a duel is shown, the table, the puck and paddles when things is true, the near rail, and on top the puck's glow and trail.
 proc pk_draw_scene(k: u64, things: bool) in any
     pk_lights()
     pk_draw_sky(k)
-    pk_draw_figure(k)
+    var color = pk_foe_colors[k]
+    if pk_duel_look then color <- PK_RIVAL_COLOR else pk_draw_figure(k) end
     pk_draw_table(k)
-    if things then pk_draw_arena_table(pk_foe_colors[k]) end
-    if things then pk_draw_things(pk_foe_colors[k]) end
+    if things then pk_draw_arena_table(color) end
+    if things then pk_draw_things(color) end
     pk_draw_front()
     pk_raster_all(pk_sky_top[k], pk_sky_bot[k])
     if things then pk_draw_glow() end

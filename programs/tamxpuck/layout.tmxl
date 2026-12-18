@@ -1,7 +1,20 @@
--- TamX Puck's places on the screen: the menus, the list of opponents, the score and the pause button for fingers; pure functions of the window's size, so puck_test.tmxl can try them on a phone's window and a PC's.
+-- TamX Puck's places on the screen: the title, the menus, the list of opponents, the score, the pause button for fingers and the keypad for an address; pure functions of the window's size, so puck_test.tmxl can try them on a phone's window and a PC's.
 
 const PK_HELP_KEYS: str = "MOUSE MOVES THE PADDLE  ESC PAUSE  F11 FULL SCREEN"
 const PK_HELP_TOUCH: str = "TAP TO CHOOSE  DRAG THE PADDLE WITH A FINGER"
+-- The keypad's keys beyond the digits 0 to 9: the dot, the key that takes the last character back, and OK.
+const PK_KEY_DOT: u64 = 10
+const PK_KEY_BACK: u64 = 11
+const PK_KEY_OK: u64 = 12
+const PK_PAD_KEYS: u64 = 13
+
+-- A rectangle of the window.
+record PkRect
+    x : u64
+    y : u64
+    w : u64
+    h : u64
+end
 
 -- The longest line of the list and the list's width, in letters.
 const PK_LINE_LETTERS: u64 = 28
@@ -25,24 +38,164 @@ proc pk_help_split(p: @u8, n: u64, w: u64) -> u64 in any
     return best
 end
 
--- The height of a menu row and its first row's top: under the title, about two fifths down.
-proc pk_menu_row(u: u64) -> u64 in any
+-- The size of texts and lines for a window: 1, and 2 from 900 x 560 pixels on, as pk_frame takes it.
+proc pk_ui_of(w: u64, h: u64) -> u64 in any
+    if w >= 900 and h >= 560 then return 2 end
+    return 1
+end
+
+-- The height of a menu row: smaller on a window lower than 300 pixels, as a phone's turned on its side.
+proc pk_menu_row(h: u64, u: u64) -> u64 in any
+    if h < 300 then return 10 * (u + 1) end
     return 12 * (u + 1)
 end
 
-proc pk_menu_top(h: u64, u: u64, items: u64) -> u64 in any
+-- The room the help keeps at the bottom: one line when the longer help fits the width, else two.
+proc pk_help_room(w: u64, u: u64) -> u64 in any
+    if PK_HELP_KEYS.len * 8 <= w then return 20 * u end
+    return 32 * u
+end
+
+-- A menu's first row: about two fifths down, moved up so that its last row stays above the help.
+proc pk_menu_top(w: u64, h: u64, u: u64, items: u64) -> u64 in any
     var top = h * 45 / 100
-    bottom = top + items * pk_menu_row(u)
-    limit = h - 30 * u
+    bottom = top + items * pk_menu_row(h, u)
+    limit = h - pk_help_room(w, u)
     if bottom > limit and top > (bottom - limit) then top <- top - (bottom - limit) end
     return top
 end
 
 -- The menu row at y, items or more for none.
-proc pk_menu_at(y: u64, h: u64, u: u64, items: u64) -> u64 in any
-    top = pk_menu_top(h, u, items)
+proc pk_menu_at(y: u64, w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    top = pk_menu_top(w, h, u, items)
     if y < top then return items end
-    return (y - top) / pk_menu_row(u)
+    return (y - top) / pk_menu_row(h, u)
+end
+
+-- The title's text size over a menu of items: as large as 90 % of the width, a fortieth of the height and 7 allow, at least 2, and smaller until the title and the line under it end above the menu's dimmed band.
+proc pk_title_scale(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    var s: u64 = 7
+    while s > 1 and 72 * s > w * 90 / 100 do s <- s - 1 end
+    if s > h / 40 then s <- h / 40 end
+    if s < 2 then s <- 2 end
+    top = pk_menu_top(w, h, u, items)
+    while s > 2 and h / 12 + 9 * s + 14 * u > top do s <- s - 1 end
+    return s
+end
+
+-- The title's top: a twelfth down, or a twenty-fourth where the smallest title would reach the menu.
+proc pk_title_y(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    s = pk_title_scale(w, h, u, items)
+    if h / 12 + 9 * s + 14 * u > pk_menu_top(w, h, u, items) then return h / 24 end
+    return h / 12
+end
+
+-- Where the title and the line under it end.
+proc pk_title_bottom(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    return pk_title_y(w, h, u, items) + 9 * pk_title_scale(w, h, u, items) + 8 * u
+end
+
+-- The address field of JOIN: its top; its text is u + 1 large.
+proc pk_addr_y(u: u64) -> u64 in any
+    return 22 * u
+end
+
+-- The keypad's columns: five on a window wider than tall, else three; its rows follow.
+proc pk_keypad_cols(w: u64, h: u64) -> u64 in any
+    if w > h then return 5 end
+    return 3
+end
+
+proc pk_keypad_rows(w: u64, h: u64) -> u64 in any
+    if pk_keypad_cols(w, h) == 5 then return 3 end
+    return 5
+end
+
+-- The keypad's gap, a key's width and its height: at least 36 pixels high, as large as the room below the field allows up to a thumb's size.
+proc pk_keypad_gap(w: u64, h: u64) -> u64 in any
+    return 4 * pk_ui_of(w, h)
+end
+
+proc pk_keypad_top(w: u64, h: u64) -> u64 in any
+    u = pk_ui_of(w, h)
+    return pk_addr_y(u) + 8 * (u + 1) + 10 * u
+end
+
+proc pk_keypad_key_h(w: u64, h: u64) -> u64 in any
+    u = pk_ui_of(w, h)
+    rows = pk_keypad_rows(w, h)
+    gap = pk_keypad_gap(w, h)
+    top = pk_keypad_top(w, h)
+    bottom = h - 20 * u
+    var kh: u64 = 36
+    if bottom > top + rows * kh + (rows - 1) * gap then kh <- (bottom - top - (rows - 1) * gap) / rows end
+    if kh > 24 * u + 24 then kh <- 24 * u + 24 end
+    if kh < 36 then kh <- 36 end
+    return kh
+end
+
+proc pk_keypad_key_w(w: u64, h: u64) -> u64 in any
+    u = pk_ui_of(w, h)
+    cols = pk_keypad_cols(w, h)
+    gap = pk_keypad_gap(w, h)
+    var kw: u64 = 36
+    room = w * 90 / 100
+    if room > cols * kw + (cols - 1) * gap then kw <- (room - (cols - 1) * gap) / cols end
+    if kw > 40 * u + 40 then kw <- 40 * u + 40 end
+    return kw
+end
+
+-- The keypad's rectangle in a window w x h: below the address field, centred.
+proc pk_keypad_rect(w: u64, h: u64, r: @PkRect) in any
+    cols = pk_keypad_cols(w, h)
+    rows = pk_keypad_rows(w, h)
+    gap = pk_keypad_gap(w, h)
+    r.w <- cols * pk_keypad_key_w(w, h) + (cols - 1) * gap
+    r.h <- rows * pk_keypad_key_h(w, h) + (rows - 1) * gap
+    r.x <- 0
+    if w > r.w then r.x <- (w - r.w) / 2 end
+    r.y <- pk_keypad_top(w, h)
+end
+
+-- Key k's place on the keypad: the digits 1 to 9 in rows, then the dot, 0 and back with OK under them on three columns, or 0 after 9 and the dot, back and a wide OK on five.
+proc pk_keypad_slot(k: u64, cols: u64) -> u64 in any
+    if k >= 1 and k <= 9 then return k - 1 end
+    if cols == 5 then
+        if k == 0 then return 9 end
+        if k == PK_KEY_DOT then return 10 end
+        if k == PK_KEY_BACK then return 11 end
+        return 12
+    end
+    if k == PK_KEY_DOT then return 9 end
+    if k == 0 then return 10 end
+    if k == PK_KEY_BACK then return 11 end
+    return 12
+end
+
+-- Key k's rectangle; OK is three keys wide.
+proc pk_keypad_key(k: u64, w: u64, h: u64, r: @PkRect) in any
+    var pad: PkRect
+    pk_keypad_rect(w, h, &pad)
+    cols = pk_keypad_cols(w, h)
+    gap = pk_keypad_gap(w, h)
+    kw = pk_keypad_key_w(w, h)
+    kh = pk_keypad_key_h(w, h)
+    slot = pk_keypad_slot(k, cols)
+    r.x <- pad.x + (slot % cols) * (kw + gap)
+    r.y <- pad.y + (slot / cols) * (kh + gap)
+    r.w <- kw
+    r.h <- kh
+    if k == PK_KEY_OK then r.w <- 3 * kw + 2 * gap end
+end
+
+-- The key under (x, y), PK_NONE for none.
+proc pk_keypad_at(x: u64, y: u64, w: u64, h: u64) -> u64 in any
+    var r: PkRect
+    for k in 0 .. PK_PAD_KEYS do
+        pk_keypad_key(k, w, h, &r)
+        if x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h then return k end
+    end
+    return PK_NONE
 end
 
 -- Whether the list of opponents takes its small rows: the usual ones with their heading and the help would not fit the window's height.
