@@ -1,15 +1,19 @@
 # TamX Puck
 
-Air hockey for TamXOs 1.4.0 and later, in a floating arena of its own
+Air hockey for TamXOs 1.25.0 and later, in a floating arena of its own
 sci-fi world: a table that hovers in space and six opponents from
-other worlds, each with its own sky, music, table and special move.
-Decision: [ADR 0004](decisions/0004-tamx-puck.md). German:
-[de/tamxpuck.md](de/tamxpuck.md).
+other worlds, each with its own sky, music, table and special move, or
+a duel of two players over the network. Decisions: [ADR
+0004](decisions/0004-tamx-puck.md), [ADR 0005](decisions/0005-tamx-puck-duel.md)
+for the duel. German: [de/tamxpuck.md](de/tamxpuck.md).
 
 ## Installing
 
-The game needs TamXOs 1.4.0 or later; `version` in a shell names the
-running one. It needs nothing else.
+The game needs TamXOs 1.25.0 or later; `version` in a shell names the
+running one. It needs nothing else. For a duel both machines are in
+the same network and reach each other on TCP port 7300; a TamXOs in
+Docker is reached from outside only on the port its container forwards
+to 7300.
 
 1. Get the folder `tamxpuck`: from `tamxpuck.zip` of the release
    `tamxpuck-latest` of this repository, which always carries the
@@ -100,7 +104,7 @@ chooses. On a tall screen the camera looks down more steeply, so the
 table fills it.
 
 The title shows two opponents playing each other behind the menu:
-PLAY, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT. PLAY opens the list of opponents;
+PLAY, DUEL, MODE, MUSIC, EFFECTS, JUKEBOX and QUIT. PLAY opens the list of opponents;
 the arrows or `W` and `S`, Enter or a click choose, Esc goes back.
 MUSIC and EFFECTS are volumes of ten steps: left and right or `A` and
 `D` turn them down and up, Enter up, and a click or a tap left of the
@@ -119,6 +123,76 @@ gap in feeding the sound. `start /programs/tamxpuck blind` opens no
 window and plays Glimm against Brakk from a fixed seed, its result in
 the log (`tamxpuck: headless …`), as it does where it gets no window.
 
+### Duel
+
+Two players meet over the network, each on a TamXOs of their own, or in
+two windows of one machine. DUEL in the title opens the duel's menu:
+
+| Entry | Does |
+| --- | --- |
+| HOST | waits for a rival on port 7300 and shows this machine's address |
+| JOIN | asks for the host's address and joins it |
+| MODE | the arena or the classic game, as in the title and kept with it |
+| STAGE | whose sky and table the duel takes: left and right step through the free opponents |
+| BACK | the title |
+
+- **Host and guest.** The host plays the match on its table; the guest
+  sends its paddle and shows the host's table turned round, so that
+  each sees their own end in front. HOST shows `HOSTING ON <address>
+  PORT 7300`; Esc or a tap cancels. Once a guest joined, the host
+  stops listening, and a third one is refused.
+- **The address.** JOIN offers the last address joined, kept with the
+  progress; the first key typed replaces it. Digits of either key row,
+  the dot and Backspace edit it, Enter joins, Esc goes back; a keypad
+  for fingers and the mouse has 0 to 9, the dot, `<` and OK. An
+  address that is not four numbers from 0 to 255 blinks red.
+- **The match.** The host's MODE and STAGE hold for both. Things lie on
+  the table in the arena, but nobody makes a special move, no figure
+  stands behind the table, and the score reads YOU against RIVAL, the
+  rival's paddle in orange. The first to 7 goals wins.
+- **No pause.** A duel cannot stop on one side: Esc or II asks LEAVE
+  DUEL? with LEAVE and BACK while the match runs on and the mouse is
+  free; a window that loses the focus plays on.
+- **Rematch.** After the match Enter or a tap asks for the next one,
+  which begins once both asked; `WAITING FOR THE RIVAL` shows until
+  then. Esc leaves.
+- **The host's small advantage.** The host sees the table as it
+  happens; the guest shows it a round trip and 33 ms later, so that the
+  picture runs smoothly. The guest's own paddle follows its mouse at
+  once. In a network of one house that is a few milliseconds.
+- **The end.** A rival that leaves, a connection silent for two
+  seconds, a host that does not answer within five seconds, another
+  version of the game or a busy host end the duel with a message, then
+  the duel's menu. A duel unlocks nothing and saves nothing but the
+  address.
+
+Start words begin a duel at once:
+
+```
+start /programs/tamxpuck duel host [port] [bot] [blind] [goals <n>]
+start /programs/tamxpuck duel join <address> [port] [bot] [blind]
+```
+
+`bot` lets the game's own play move your paddle, Vessa's for a host and
+Brakk's for a guest, so that one person can play against a machine;
+`blind` opens no window, takes the bot, plays one match into the log
+and ends three seconds later, so that its log can still be read, a blind
+host's match after 180 seconds at the latest. `goals`
+from 1 to 7 shortens a match, for tests. A duel writes these lines into
+`log <id>`, besides the frame rate:
+
+| Line | When |
+| --- | --- |
+| `tamxpuck: duel host <port> at <address>` | the host listens |
+| `tamxpuck: duel guest from <address>` | a guest joined the host |
+| `tamxpuck: duel join <address> <port>` | the guest connects |
+| `tamxpuck: duel joined arena\|classic stage <k> goals <n>` | the host welcomed the guest |
+| `tamxpuck: duel start` | a match begins |
+| `tamxpuck: duel goal you\|rival <yours>:<rival's>` | a goal |
+| `tamxpuck: duel over win\|lose\|draw <yours>:<rival's> ticks <n>` | the match ended |
+| `tamxpuck: duel net rtt <ms> gap <ms> records <n>` | every five seconds: the guest's mean round trip, the longest gap between records and the records that came; the host's line has no round trip |
+| `tamxpuck: duel bye`, `left`, `lost`, `protocol`, `no answer`, `refused …` | the duel ended: you left, the rival left, the connection was lost or broken, nobody answered, or the host, the port or the network refused |
+
 ## How it is built
 
 ### Files
@@ -131,10 +205,12 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 | `cast.tmxl` | the six opponents: names, colours, play, skies, figures, which are free, the progress as text, a match of two opponents |
 | `raster.tmxl` | the triangles: cut, projected, keyed by layer and depth, sorted and filled in stripes on every core |
 | `render.tmxl` | the camera and its reverse, the lights, boxes, spheres and tubes, the sky, the table, the figures, glowing lines, glow and texts |
+| `net.tmxl` | the duel's protocol: the records, the host's state as a snapshot, the reader of the byte stream, the guest's view turned round; no services |
+| `duel.tmxl` | the duel's session: the host's match, the guest's smooth view, handshake, rematch, deadlines, the address typed; no services |
 | `touch.tmxl` | a finger on the paddle and the pause button |
-| `layout.tmxl` | the places of the menus, the list, the score and the pause button for any window |
+| `layout.tmxl` | the places of the title, the menus, the list, the score, the pause button and the keypad for any window |
 | `sound.tmxl` | the table's sounds and the effects made in code, the five FM pieces and the volumes |
-| `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the progress file |
+| `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the duel's sockets, the progress file |
 | `puck_test.tmxl` | the host test |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
 | `app.txt` | name, version and the TamXOs it needs |
@@ -243,6 +319,36 @@ the log (`tamxpuck: headless …`), as it does where it gets no window.
 - The sound goes where the session is shown (`sys_place`), the machine's
   speakers or the viewers' browser.
 
+### The duel
+
+- The host plays the match on its table as against an opponent, with
+  its own paddle from the mouse, the keys, a finger or its bot, and
+  the guest's paddle moving towards the last target the guest sent,
+  turned round (`pk_duel_host_tick`). Special moves are off
+  (`pk_moves_on`); a duel's goals set `pk_to_win`.
+- Every record has a header of eight bytes, `TP`, the version, its
+  kind and a tick, and a fixed length; numbers are little-endian,
+  places, speeds and radii thousandths in an `i32`. The host's STATE
+  of 264 bytes holds the phase, the goals, the pucks, both paddles,
+  the arena's thing, well, portal, big paddles, bars and bumpers, the
+  events since the last STATE, the guest's time it answers and the
+  table's time. The guest's INPUT of 24 bytes holds its target, its
+  wish for a rematch and its time.
+- `pk_net_next` takes whole records from the byte stream however TCP
+  cuts and glues them; `pk_net_read_state` holds every value to its
+  range, and a record that is not the protocol ends the duel.
+- The guest keeps the three newest states. Its clock of the host's
+  ticks follows their arrival smoothly; it shows the state four ticks
+  behind that clock, between the two states around it, at most two
+  ticks beyond the newest (`pk_duel_view`), turned round into the
+  table's statics (`pk_snap_apply_guest`). Its own paddle moves on its
+  own record at the same speed as the host's copy of it.
+- Events come once with the STATE that carries them; the guest plays
+  their sounds and logs their goals as they come, a few milliseconds
+  before the picture shows them.
+- The round trip is the guest's time in its INPUT, echoed by the
+  host's next STATE.
+
 ### Tests
 
 `puck_test.tmxl` checks the sine and the fold, a rail bounce, a
@@ -260,8 +366,29 @@ checks that no sounding pad starts anew and no bass or lead note
 starts on the channel of the one before; test 20 checks that a tock is
 loud within 3 ms and gone after 70 ms, that a goal rattles several
 times and that its signal rises, and that every opponent's sounds are
-heard, those for goals after the signal, and differ from the others'. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
+heard, those for goals after the signal, and differ from the others'.
+Tests 21 to 28 check the duel: every record's length and header, a
+STATE there and back within a thousandth, the reader with the records
+cut at every byte and glued together and with a wrong mark, kind or
+version; the host's state turned round for the guest; the guest's view
+half way between two states, a serve's jump, the limit of its
+prediction and its clock; a whole duel in memory, the host on the
+table and the guest through its session alone, between them two pipes
+three ticks long that deliver every fifth tick, which both end with the
+same goals, the guest having seen each goal once and the guest's
+paddle having moved on the host as it moved, twice the same; the
+deadlines; the handshake, a refusal and the rematch; a minute of the
+arena without special moves and the stages' tables; the title's seven
+entries and the duel's menu on every window, the keypad, the address
+and its line in the progress; and ten thousand random pieces thrown at
+the reader. `scripts/live-test.ps1` installs the game on `tamxos-next`, starts it
 on its screen, takes Glimm, hits the serve with QEMU's mouse, switches
 waits for the countdown, the full screen, plays on until the arena's first thing appears,
 pauses, gives up and quits, reads the log,
-and starts it once more from SSH, where it plays its blind match.
+and starts it once more from SSH, where it plays its blind match. Then
+two blind bots play a duel over the loop, the window joins a blind host
+through DUEL, JOIN and the address typed and plays with QEMU's mouse,
+and the window hosts with its bot while a blind guest joins; each side
+must log the same match. With `-Peer <address>` it also copies the
+game to another machine and plays a blind guest from `tamxos-next`
+against a blind host there.
