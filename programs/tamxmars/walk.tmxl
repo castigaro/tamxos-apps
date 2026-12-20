@@ -21,6 +21,8 @@ const MR_WHEEL_Z: f64 = 1.32
 const MR_REACH: f64 = 4.6
 const MR_CALL_STOP: f64 = 4.3
 const MR_CALL_FAR: f64 = 150.0
+-- The seconds an approach may take before it comes out of nowhere nearer by.
+const MR_TRIP: f64 = 14.0
 
 const MR_M_FOOT: u64 = 0
 const MR_M_RIDE: u64 = 1
@@ -40,6 +42,7 @@ const MR_EV_COME: u64 = 7
 const MR_EV_BUMP: u64 = 8
 const MR_EV_FREE: u64 = 9
 const MR_EV_DROP: u64 = 10
+const MR_EV_LOST: u64 = 11
 const MR_EVS: u64 = 16
 
 const MR_SOLIDS: u64 = 32
@@ -95,9 +98,10 @@ record MrRover
     wheel  : [f64; 6]
     head   : f64
     nod    : f64
-    -- While it comes: the distance when last measured, the seconds since, how often it came from elsewhere, and the seconds it still backs off.
+    -- While it comes: the distance when last measured, the seconds since, the seconds of this approach, how often it came from elsewhere, and the seconds it still backs off.
     far    : f64
     far_t  : f64
+    trip   : f64
     hops   : u64
     back_t : f64
     -- The places it stood well at, a ring; since when it wants to go and cannot, and which ways it tried (1 ahead, 2 back).
@@ -768,6 +772,7 @@ proc mr_call() in any
     r.coming <- true
     r.far <- 1.0e9
     r.far_t <- 0.0
+    r.trip <- 0.0
     r.hops <- 0
     r.back_t <- 0.0
     mr_event(MR_EV_CALL, 0.0)
@@ -778,6 +783,7 @@ proc mr_hop_near(w: @MrWorld) in any
     r = &mr_rv
     r.hops += 1
     r.far_t <- 0.0
+    r.trip <- 0.0
     r.far <- 1.0e9
     r.back_t <- 0.0
     for k in 0 .. 60 do
@@ -801,7 +807,7 @@ proc mr_come_step(w: @MrWorld) in any
     d = float.sqrt(dx * dx + dz * dz)
     if d < MR_CALL_STOP or r.hops > 5 then
         r.coming <- false
-        mr_event(MR_EV_COME, 0.0)
+        if d < MR_CALL_STOP then mr_event(MR_EV_COME, 0.0) else mr_event(MR_EV_LOST, 0.0) end
         mr_rover_step(w, 0.0, 0.0, true)
         return
     end
@@ -811,8 +817,9 @@ proc mr_come_step(w: @MrWorld) in any
         return
     end
     r.far_t += MR_DT
+    r.trip += MR_DT
     if r.far_t > 3.0 then
-        if d > r.far - 3.0 then
+        if d > r.far - 3.0 or r.trip > MR_TRIP then
             mr_hop_near(w)
             return
         end

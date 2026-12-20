@@ -1,5 +1,5 @@
 name TamX Mars
 version 0.1.0
-needs 1.27.0
+needs 1.28.0
 kind game
 icon icon.ppm

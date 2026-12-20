@@ -8,6 +8,7 @@ const MR_NEAR_Z: f64 = 0.3
 -- The depth of a point is MR_DEPTH over its distance ahead, so a larger number is nearer.
 const MR_DEPTH: f64 = 1000000000.0
 const MR_STRIP_ROWS: u64 = 32
+-- A frame of at most this many stripes, 4096 rows.
 const MR_STRIPS: u64 = 128
 const MR_BINS: u64 = 65536
 -- How a triangle meets the picture: it covers what lies behind it, darkens what it lies on to a share of 256, or lies over it as a veil.
@@ -183,50 +184,42 @@ proc mr_tri_rows(j: @MrJob, t: @MrTri, y0: u64, y1: u64) in any
     if zb1 > zhi then zhi <- zb1 end
     if zc > zhi then zhi <- zc end
     dz = (zx as i64) as u64
-    -- Each edge from its upper corner, so that two triangles that share it meet without a gap.
-    var ex: [f64; 3]
-    var ey: [f64; 3]
-    var eb: [f64; 3]
-    var em: [f64; 3]
-    var n: u64 = 0
+    -- Each edge from its upper corner, so that two triangles that share it meet without a gap: where it begins and ends and its slope.
+    var ux = ax
+    var uy = ay
+    var ue = by
+    var um = 0.0
     if ay < by then
-        ex[n] <- ax
-        ey[n] <- ay
-        eb[n] <- by
-        em[n] <- (bx - ax) / (by - ay)
-        n += 1
+        um <- (bx - ax) / (by - ay)
     elif by < ay then
-        ex[n] <- bx
-        ey[n] <- by
-        eb[n] <- ay
-        em[n] <- (ax - bx) / (ay - by)
-        n += 1
+        ux <- bx
+        uy <- by
+        ue <- ay
+        um <- (ax - bx) / (ay - by)
     end
+    var vx = bx
+    var vy = by
+    var ve = cy
+    var vm = 0.0
     if by < cy then
-        ex[n] <- bx
-        ey[n] <- by
-        eb[n] <- cy
-        em[n] <- (cx - bx) / (cy - by)
-        n += 1
+        vm <- (cx - bx) / (cy - by)
     elif cy < by then
-        ex[n] <- cx
-        ey[n] <- cy
-        eb[n] <- by
-        em[n] <- (bx - cx) / (by - cy)
-        n += 1
+        vx <- cx
+        vy <- cy
+        ve <- by
+        vm <- (bx - cx) / (by - cy)
     end
+    var wx = cx
+    var wy = cy
+    var we = ay
+    var wm = 0.0
     if cy < ay then
-        ex[n] <- cx
-        ey[n] <- cy
-        eb[n] <- ay
-        em[n] <- (ax - cx) / (ay - cy)
-        n += 1
+        wm <- (ax - cx) / (ay - cy)
     elif ay < cy then
-        ex[n] <- ax
-        ey[n] <- ay
-        eb[n] <- cy
-        em[n] <- (cx - ax) / (cy - ay)
-        n += 1
+        wx <- ax
+        wy <- ay
+        we <- cy
+        wm <- (cx - ax) / (cy - ay)
     end
     color = t.color
     kind = t.kind
@@ -235,12 +228,19 @@ proc mr_tri_rows(j: @MrJob, t: @MrTri, y0: u64, y1: u64) in any
         yc = row as f64 + 0.5
         var xl = 1.0e18
         var xr = -1.0e18
-        for e in 0 .. n do
-            if ey[e] <= yc and yc < eb[e] then
-                x = ex[e] + (yc - ey[e]) * em[e]
-                if x < xl then xl <- x end
-                if x > xr then xr <- x end
-            end
+        if uy <= yc and yc < ue then
+            xl <- ux + (yc - uy) * um
+            xr <- xl
+        end
+        if vy <= yc and yc < ve then
+            x = vx + (yc - vy) * vm
+            if x < xl then xl <- x end
+            if x > xr then xr <- x end
+        end
+        if wy <= yc and yc < we then
+            x = wx + (yc - wy) * wm
+            if x < xl then xl <- x end
+            if x > xr then xr <- x end
         end
         if xl >= xr then continue end
         xl <- xl - 0.5
@@ -656,20 +656,6 @@ proc mr_tri_view(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, 
     for k in 2 .. n do mr_tri_put(qx[0], qy[0], qi[0], qx[k - 1], qy[k - 1], qi[k - 1], qx[k], qy[k], qi[k], color) end
 end
 
--- A triangle of world corners into the frame's list.
-proc mr_tri_world(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, color: u32) in any
-    mr_view(ax, ay, az)
-    avx = mr_vx
-    avy = mr_vy
-    avz = mr_vz
-    mr_view(bx, by, bz)
-    bvx = mr_vx
-    bvy = mr_vy
-    bvz = mr_vz
-    mr_view(cx, cy, cz)
-    mr_tri_view(avx, avy, avz, bvx, bvy, bvz, mr_vx, mr_vy, mr_vz, color)
-end
-
 -- A round spot at a screen point with a radius and a distance ahead; 0 ahead puts it on the sky.
 proc mr_spot_put(x: f64, y: f64, r: f64, ahead: f64, color: u32, a: f64, kind: u32) in any
     if mr_spots >= MR_SPOTS or a < 1.0 then return end
@@ -746,6 +732,7 @@ end
 -- Draws the frame's lists into px with the depths zb, stripes on every core, or here when no thread starts.
 proc mr_raster_all(px: @u32, zb: @u32) in any
     strips = (mr_fh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS
+    if strips > MR_STRIPS then return end
     mr_bins_make(strips)
     j = &mr_job
     j.px <- px

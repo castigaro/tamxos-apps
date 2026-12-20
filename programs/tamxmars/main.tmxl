@@ -233,8 +233,7 @@ proc mr_to_title() in any
     mr_fx_hum(0.0, 0.0)
     mr_pose_fresh()
     mr_set_state(MR_ST_TITLE)
-    if mr_kept == MR_SV_DAMAGED then mr_say(MR_W_DAMAGED) end
-    if mr_kept == MR_SV_NEWER then mr_say(MR_W_NEWER) end
+    mr_say_t <- 0.0
     sys_print("tamxmars: title\n")
 end
 
@@ -548,8 +547,9 @@ proc mr_sleep_step() in any
             mr_slept <- true
             if mr_hour >= MR_WAKE then mr_day += 1 end
             mr_hour <- MR_WAKE
-            mr_walker_place(&mr_world, mr_world.base_x, mr_world.base_z + 1.6, MR_PI)
-            mr_eye_place(&mr_world, MR_PI * 0.80)
+            -- Before the door, with the rising sun ahead.
+            mr_walker_place(&mr_world, mr_world.base_x, mr_world.base_z - 0.8, 1.35)
+            mr_eye_place(&mr_world, 1.35)
             mr_marks <- 0
             mr_pose_fresh()
             if mr_keep() then mr_say(MR_W_SAVED) end
@@ -605,6 +605,7 @@ proc mr_answer() in any
         case MR_EV_COME then
             mr_fx_play(MR_FX_HERE, 100, 140, 128)
             sys_print("tamxmars: the rover is here\n")
+        case MR_EV_LOST then mr_say(MR_W_LOST)
         case MR_EV_BUMP, MR_EV_DROP then mr_fx_play(MR_FX_BUMP, 100, (60.0 + mr_minf(v, 14.0) * 9.0) as u64, 128)
         case MR_EV_FREE then
             mr_fx_play(MR_FX_COME, 80, 120, 128)
@@ -659,16 +660,16 @@ end
 proc mr_title_eye() in any
     w = &mr_world
     e = &mr_eye
-    a = 0.75 + mr_title_t * 0.014
+    a = 2.05 + mr_title_t * 0.014
     e.x <- w.base_x + 4.0 + mr_sin(a) * 38.0
     e.z <- w.base_z + 4.0 + mr_cos(a) * 38.0
     e.y <- mr_ground(w, e.x, e.z) + 5.0 + mr_sin(mr_title_t * 0.11) * 1.2
     -- A little aside, so that the base stands beside the menu and not behind it.
-    e.yaw <- mr_wrap(a + MR_PI - 0.30)
+    e.yaw <- mr_wrap(a + MR_PI - 0.22)
     e.pitch <- 0.03
 end
 
--- Judges the last frames' time and changes the inner resolution by a quarter when they were too slow, or quick enough for a finer one.
+-- Judges the last frames' time: when they were too slow the inner resolution goes down by a quarter, at half of the window the land gets coarser too, and when they were quick both come back one after the other.
 proc mr_judge(ms: u64) in any
     mr_judge_n += 1
     mr_judge_ms += ms
@@ -678,12 +679,17 @@ proc mr_judge(ms: u64) in any
     mr_judge_ms <- 0
     if mean > MR_SLOW_MS and mr_quart > 2 then
         mr_quart -= 1
+    elif mean > MR_SLOW_MS and not mr_coarse then
+        mr_coarse <- true
+    elif mean < MR_QUICK_MS and mr_coarse then
+        mr_coarse <- false
     elif mean < MR_QUICK_MS and mr_quart < mr_quart_most(mr_w, mr_h) then
         mr_quart += 1
     else
         return
     end
     mr_log("tamxmars: inner quarters ", mr_quart)
+    if mr_coarse then sys_print(" coarse") end
     mr_log(" after ms ", mean)
     sys_print("\n")
 end
@@ -743,36 +749,39 @@ proc mr_word_is(from: u64, len: u64, s: str) -> bool in any
     return true
 end
 
--- One view of the bench: 30 frames of a camera that turns, at a size; the line names the place, the size, the triangles and the microseconds a frame's scene and raster took.
-proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, w: u64, h: u64) in any
+-- One view of the bench: 30 frames of a camera that turns, first only their scenes, then whole; the line names the place, the size, the triangles and the microseconds of a scene and of a whole frame.
+proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, quart: u64) in any
+    w = mr_inner(MR_START_W, quart)
+    h = mr_inner(MR_START_H, quart)
     mr_hour <- hour
     mr_mode <- MR_M_FOOT
     mr_walker_place(&mr_world, x, z, 0.0)
-    var scene: u64 = 0
-    var raster: u64 = 0
+    var took: [u64; 2]
     var tris: u64 = 0
-    for i in 0 .. 30 do
-        mr_eye_place(&mr_world, i as f64 * MR_TAU / 30.0)
-        mr_camera(mr_eye.x, mr_eye.y, mr_eye.z, mr_eye.yaw, mr_eye.pitch, w, h)
-        t0 = sys_uptime_ms()
-        mr_scene(&mr_world, 0, true)
-        t1 = sys_uptime_ms()
-        mr_raster_all(mr_win, mr_depth)
-        scene += t1 - t0
-        raster += sys_uptime_ms() - t1
-        tris += mr_tris
+    for pass in 0 .. 2 do
+        t = sys_uptime_ms()
+        for i in 0 .. 30 do
+            mr_eye_place(&mr_world, i as f64 * MR_TAU / 30.0)
+            mr_camera(mr_eye.x, mr_eye.y, mr_eye.z, mr_eye.yaw, mr_eye.pitch, w, h)
+            mr_scene(&mr_world, 0, true)
+            if pass == 1 then
+                mr_raster_all(mr_win, mr_depth)
+                tris += mr_tris
+            end
+        end
+        took[pass] <- sys_uptime_ms() - t
     end
     sys_print("tamxmars: bench ")
     sys_print(name)
     mr_log(" ", w)
     mr_log("x", h)
     mr_log(" tris ", tris / 30)
-    mr_log(" scene us ", scene * 1000 / 30)
-    mr_log(" raster us ", raster * 1000 / 30)
+    mr_log(" scene us ", took[0] * 1000 / 30)
+    mr_log(" frame us ", took[1] * 1000 / 30)
     sys_print("\n")
 end
 
--- The word bench: builds a world and draws three places at three sizes without a window, in well under twenty seconds.
+-- The word bench: builds a world and draws three places without a window, at half of the window's size with coarse and with fine land and then at larger ones, while fourteen seconds have not passed.
 proc mr_bench() -> u64 in any
     mr_win <- ui_take_pixels(&mr_win_grant, MR_START_W, MR_START_H)
     mr_depth <- ui_take_pixels(&mr_depth_grant, MR_START_W, MR_START_H)
@@ -787,18 +796,19 @@ proc mr_bench() -> u64 in any
     sys_print("\n")
     w = &mr_world
     mr_start(w)
-    for q in 2 ..= 4 reverse do
-        iw = mr_inner(MR_START_W, q)
-        ih = mr_inner(MR_START_H, q)
-        mr_bench_view("base", 10.0, w.base_x - 4.0, w.base_z - 16.0, iw, ih)
-        mr_bench_view("dunes", 16.0, w.cx[MR_R_DUNES], w.cz[MR_R_DUNES], iw, ih)
-        mr_bench_view("night", 21.5, w.base_x - 4.0, w.base_z - 16.0, iw, ih)
-        if sys_uptime_ms() - t > 15000 then break end
+    mr_coarse <- true
+    mr_bench_view("coarse base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2)
+    mr_bench_view("coarse night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2)
+    mr_coarse <- false
+    for i in 0 .. 9 do
+        if sys_uptime_ms() - t > 14000 then break end
+        match i % 3
+        case 0 then mr_bench_view("base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2 + i / 3)
+        case 1 then mr_bench_view("dunes", 16.0, w.cx[MR_R_DUNES], w.cz[MR_R_DUNES], 2 + i / 3)
+        else mr_bench_view("night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2 + i / 3)
+        end
     end
-    var sum: u64 = 0
-    for i in 0 .. mr_fw * mr_fh do sum <- (sum * 31 + mr_win[i] as u64) & 0xFFFFFFFF end
     mr_log("tamxmars: bench done ms ", sys_uptime_ms() - t)
-    mr_log(" sum ", sum)
     sys_print("\n")
     return 0
 end
@@ -861,6 +871,7 @@ proc kmain(u: u64) -> u64 in boot
     sys_print("\n")
     mr_save_look()
     if mr_go_seed then mr_go_new(mr_go_number) else mr_to_title() end
+    mr_go_seed <- false
     var last = sys_uptime_ms()
     var acc = 0.0
     mr_fps_since <- last

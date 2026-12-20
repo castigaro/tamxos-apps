@@ -5,7 +5,7 @@ use "/lib/audio/opl.tmxl"
 use "world.tmxl"
 
 const MR_RATE: u64 = 22050
-const MR_MUSIC_GAIN: i32 = 250
+const MR_MUSIC_GAIN: i32 = 310
 -- The volume that plays everything at its own level, and the highest.
 const MR_VOL_UNITY: u64 = 8
 const MR_VOL_MAX: u64 = 10
@@ -26,7 +26,6 @@ const MR_FX_REST: u64 = 12
 const MR_FXS: u64 = 13
 const MR_FX_SAMPLES: u64 = 524288
 
-const MR_TUNES: u64 = 2
 const MR_T_DAY: u64 = 0
 const MR_T_NIGHT: u64 = 1
 -- A piece: 16 chords of 8 eighths, played twice; then silence for this many seconds at least and as many more by chance.
@@ -195,7 +194,7 @@ proc mr_fx_make() in any
     mr_fx_breath(MR_FX_BUMP, 0.0, 0.2, 0.15, 0.01, 1.0)
     -- A gust: three seconds and a half that swell and go, smoothed until only a soft wind is left.
     mr_fx_begin(MR_FX_GUST, 3.6)
-    mr_fx_breath(MR_FX_GUST, 0.0, 3.6, 0.045, 1.7, 3.4)
+    mr_fx_breath(MR_FX_GUST, 0.0, 3.6, 0.085, 1.7, 2.3)
     mr_fx_begin(MR_FX_BLIP, 0.09)
     mr_fx_tone(MR_FX_BLIP, 0.0, 0.08, 520.0, 540.0, 540.0, 0.02, 0.4)
     -- Saved: a low and a higher tone that flow into each other.

@@ -1,4 +1,4 @@
--- Host test of TamX Mars: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 4 the plain and the dune sea open to the rover in 200 worlds, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour and size, 11 the inner picture grown to the window, 12 a saved world back and forth, 13 ten thousand damaged files refused, 14 the settings, 15 the places on phones' and PCs' windows, 16 the words, 17 the sun and the hours, 18 the sounds and the music.
+-- Host test of TamX Mars: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 4 the plain and the dune sea open to the rover in 200 worlds, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour and size, 11 the inner picture grown to the window, 12 a saved world back and forth, 13 ten thousand damaged files refused, 14 the settings, 15 the places on phones' and PCs' windows, 16 the words, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
 
 use "screens.tmxl"
 use "sound.tmxl"
@@ -6,6 +6,8 @@ use "sound.tmxl"
 const T_PX: u64 = 1048576
 const T_GUARD: u64 = 4096
 const T_MARK: u32 = 0xA5A5A5A5
+-- The depths' guard lies far away, so that any triangle would write over it.
+const T_FAR: u32 = 1
 
 -- The checksums of the worlds of the seeds 1 to 3, the same on every processor; a change of the generator changes them, which from 1.0.0 on it may not.
 static t_sums : [u64; 3] = [11889328010815261096, 8030978145420395840, 17839148534004004467]
@@ -97,7 +99,7 @@ proc t_regions(w: @MrWorld) -> u64 in any
     return 0
 end
 
--- How much of the plain and the dune sea the rover reaches from the base and back, in thousandths: a search over points step cells apart, between which the ground rises less than the rover climbs.
+-- How much of the plain and the dune sea the rover reaches from the base and back, in thousandths, by a search over points step cells apart between which the ground rises less than it climbs; ground too steep to drive straight up counts as not reached.
 proc t_reach(w: @MrWorld, step: u64, rocks: bool) -> u64 in any
     for k in 0 .. MR_NN do
         t_seen[k] <- 0
@@ -151,7 +153,9 @@ proc t_reach(w: @MrWorld, step: u64, rocks: bool) -> u64 in any
             k = j * MR_N + i
             if w.reg[k] as u64 > MR_R_DUNES or t_block[k] != 0 then continue end
             all += 1
-            if t_seen[k] != 0 then got += 1 end
+            gx = (w.h[k + step] - w.h[k]) as f64 / (MR_CELL * step as f64)
+            gz = (w.h[k + step * MR_N] - w.h[k]) as f64 / (MR_CELL * step as f64)
+            if t_seen[k] != 0 and gx * gx + gz * gz < MR_CLIMB * MR_CLIMB then got += 1 end
         end
     end
     return got * 1000 / all
@@ -247,7 +251,30 @@ proc t_walks_off(w: @MrWorld) -> bool in any
     return false
 end
 
--- Five thousand walks from places by chance, a second and a half each.
+-- Whether the figure climbs out of every fallen cave, straight ahead in eight directions within forty seconds.
+proc t_climbs_out(w: @MrWorld) -> bool in any
+    for i in 0 .. MR_PITS * 8 do
+        x = w.pit_x[i / 8]
+        z = w.pit_z[i / 8]
+        mr_mode <- MR_M_FOOT
+        mr_walker_place(w, x, z, 0.0)
+        mr_eye_place(w, (i % 8) as f64 * MR_PI / 4.0)
+        t_clear()
+        t_in.ahead <- 1.0
+        var n: u64 = 0
+        while n < 2400 and not mr_far(mr_me.x, mr_me.z, x, z, 40.0) do
+            -- A step aside now and then leads round a rock in the way.
+            t_in.side <- 0.0
+            if n / 60 % 4 == 3 then t_in.side <- 1.0 end
+            t_run(w, 1)
+            n += 1
+        end
+        if n == 2400 then return false end
+    end
+    return true
+end
+
+-- Five thousand walks from places by chance, a second and a half each, and the way out of the fallen caves.
 proc t_walks(seed: u64) -> u64 in any
     w = &mr_world
     mr_world_make(w, seed)
@@ -270,6 +297,7 @@ proc t_walks(seed: u64) -> u64 in any
         end
         if not t_walks_off(w) then return t_fail(5, 100 + n % 800) end
     end
+    if not t_climbs_out(w) then return t_fail(5, 900) end
     return 0
 end
 
@@ -387,7 +415,7 @@ proc t_together() -> u64 in any
         t_in.call <- true
         t_run(w, 1)
         var secs: u64 = 0
-        while mr_rv.coming and secs < 60 do
+        while mr_rv.coming and secs < 75 do
             t_run(w, 60)
             secs += 1
         end
@@ -412,7 +440,7 @@ end
 proc t_guard_fill(n: u64) in any
     for i in 0 .. T_PX + 2 * T_GUARD do
         t_px[i] <- T_MARK
-        t_zb[i] <- T_MARK
+        t_zb[i] <- T_FAR
         t_out[i] <- T_MARK
     end
 end
@@ -420,9 +448,9 @@ end
 -- Whether nothing outside n pixels after the guard was written in any of the three buffers.
 proc t_guard_whole(n: u64) -> bool in any
     for i in 0 .. T_GUARD do
-        if t_px[i] != T_MARK or t_zb[i] != T_MARK or t_out[i] != T_MARK then return false end
+        if t_px[i] != T_MARK or t_zb[i] != T_FAR or t_out[i] != T_MARK then return false end
         k = T_GUARD + n + i
-        if t_px[k] != T_MARK or t_zb[k] != T_MARK or t_out[k] != T_MARK then return false end
+        if t_px[k] != T_MARK or t_zb[k] != T_FAR or t_out[k] != T_MARK then return false end
     end
     return true
 end
@@ -767,7 +795,7 @@ proc t_words() -> u64 in any
         if not t_text(mr_item_text(k), 22) then return t_fail(16, 20 + k) end
     end
     if not t_text(MR_W_KEYS_1, MR_HELP_LETTERS) or not t_text(MR_W_KEYS_2, MR_HELP_LETTERS) then return t_fail(16, 40) end
-    if not t_text(MR_W_DAMAGED, 128) or not t_text(MR_W_NEWER, 128) or not t_text(MR_W_HINT_FREE, 34) or not t_text(MR_W_HINT_CALL, 34) then return t_fail(16, 41) end
+    if not t_text(MR_W_DAMAGED, 34) or not t_text(MR_W_NEWER, 34) or not t_text(MR_W_UNTOUCHED, 34) or not t_text(MR_W_HINT_FREE, 34) or not t_text(MR_W_HINT_CALL, 34) then return t_fail(16, 41) end
     return 0
 end
 
@@ -860,6 +888,32 @@ proc t_hears() -> u64 in any
     return 0
 end
 
+-- 19: from 400 places and heights the camera looks down so steeply that it cannot see the sky, and every point of the picture is land: the rings, the fine cells and the lamps' cells leave no gap.
+proc t_whole() -> u64 in any
+    w = &mr_world
+    mr_world_make(w, 2)
+    mr_start(w)
+    mr_stream(&t_rng, 19, 19)
+    for n in 0 .. 400 do
+        x = mr_range(&t_rng, 420.0, MR_SPAN - 420.0)
+        z = mr_range(&t_rng, 420.0, MR_SPAN - 420.0)
+        mr_light_at(22.0 + (n % 2) as f64 * -10.0)
+        mr_begin()
+        mr_coarse <- n % 3 == 0
+        mr_lamps <- 0
+        if n % 2 == 0 then mr_lamps_set(w) end
+        if n % 4 == 0 then mr_lamp_add(x, mr_ground(w, x, z) + 2.0, z, 30.0, 1.0, 1.0, 1.0, 0.0, 0.0, false) end
+        mr_camera(x, mr_ground(w, x, z) + mr_range(&t_rng, 1.0, 50.0), z, mr_range(&t_rng, -3.0, 3.0), mr_range(&t_rng, -1.1, -0.62), 320, 200)
+        for l in 0 .. MR_LEVELS do mr_ring(w, l) end
+        mr_raster_all(&t_px[0], &t_zb[0])
+        for i in 0 .. 64000 do
+            if t_zb[i] == 0 then return t_fail(19, n) end
+        end
+    end
+    mr_coarse <- false
+    return 0
+end
+
 proc kmain(u: u64) -> u64 in boot
     var e = t_angles()
     if e == 0 then e <- t_worlds() end
@@ -878,5 +932,6 @@ proc kmain(u: u64) -> u64 in boot
     if e == 0 then e <- t_words() end
     if e == 0 then e <- t_hours() end
     if e == 0 then e <- t_hears() end
+    if e == 0 then e <- t_whole() end
     return e
 end

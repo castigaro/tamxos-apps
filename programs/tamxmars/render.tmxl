@@ -6,7 +6,11 @@ use "shapes.tmxl"
 -- The land's rings: cells from 4 m on, each ring twice as coarse, MR_RING cells from its middle to its edge.
 const MR_LEVELS: u64 = 5
 const MR_RING: u64 = 32
+-- On a machine too slow for that, every ring but the last reaches only this many cells.
+const MR_RING_COARSE: u64 = 20
 const MR_SIDE: u64 = 65
+-- A ring is worked out in blocks of this many cells a side, and a block that cannot show is left out whole.
+const MR_BLOCK: u64 = 8
 const MR_HIDDEN: f64 = -1.0e9
 -- Up to this distance a cell shows as eight faces instead of two.
 const MR_FINE: f64 = 26.0
@@ -41,12 +45,14 @@ static mr_key_zen : [u32; 6] = [0x070A1E, 0x1B1C40, 0x3C375E, 0x725C74, 0x94787E
 static mr_key_hz : [u32; 6] = [0x26274E, 0x584462, 0xAC7476, 0xDCA088, 0xECBE9A, 0xEFCAA6]
 static mr_key_glow : [u32; 6] = [0x000000, 0x2C5C98, 0x5C9CDC, 0x4C7CA0, 0x282C2C, 0x100C08]
 static mr_key_sol : [u32; 6] = [0x000000, 0x000000, 0x66708E, 0xC8A68C, 0xCEB496, 0xC4B29A]
-static mr_key_amb : [u32; 6] = [0x3A426E, 0x524F7E, 0x6E688E, 0x7E7284, 0x827680, 0x84787C]
+static mr_key_amb : [u32; 6] = [0x3A426E, 0x54517F, 0x777196, 0x88798C, 0x867882, 0x84787C]
 static mr_key_haze : [u64; 6] = [1500, 1200, 1000, 1150, 1400, 1600]
 -- The light's colours in use that the bodies do not need.
 static mr_zn_r : f64
 static mr_zn_g : f64
 static mr_zn_b : f64
+-- Whether the land is drawn coarser, with smaller rings, no pebbles and fewer far stones.
+static mr_coarse : bool
 -- The ring being drawn: its points in the world's height, in the view and on the screen.
 static mr_gy : [f64; 4225]
 static mr_gvx : [f64; 4225]
@@ -54,6 +60,18 @@ static mr_gvy : [f64; 4225]
 static mr_gvz : [f64; 4225]
 static mr_gsx : [f64; 4225]
 static mr_gsy : [f64; 4225]
+-- The ring's first column and row, its cells from middle to edge, where the finer ring inside it begins and how wide that is, all in its own cells.
+static mr_rg_ci : i64
+static mr_rg_cj : i64
+static mr_rg_reach : u64
+static mr_rg_hi : i64
+static mr_rg_hj : i64
+static mr_rg_hole : i64
+-- The camera's way over the ground, how fast its sight widens, and what still counts as in sight beside it.
+static mr_rg_nx : f64
+static mr_rg_nz : f64
+static mr_rg_side : f64
+static mr_rg_more : f64
 static mr_star_x : [f64; 2000]
 static mr_star_y : [f64; 2000]
 static mr_star_z : [f64; 2000]
@@ -160,9 +178,13 @@ proc mr_sky_at(dx: f64, dy: f64, dz: f64) in any
         g += (mr_gl_g * 0.9 + 34.0) * m
         b += (mr_gl_b * 0.9 + 32.0) * m
     end
-    mr_sk_r <- mr_minf(r, 255.0)
-    mr_sk_g <- mr_minf(g, 255.0)
-    mr_sk_b <- mr_minf(b, 255.0)
+    -- Bent towards white like the land, so that the sun's disc stays brighter than the sky around it.
+    if r > 190.0 then r <- mr_knee(r) end
+    if g > 190.0 then g <- mr_knee(g) end
+    if b > 190.0 then b <- mr_knee(b) end
+    mr_sk_r <- r
+    mr_sk_g <- g
+    mr_sk_b <- b
 end
 
 -- The sky's colours at every MR_SKY_STEP pixels of the frame.
@@ -305,8 +327,8 @@ proc mr_draw_heavens() in any
         x = mr_mid_x + (mr_sun_x * mr_rt_x + mr_sun_z * mr_rt_z) * mr_focal / ahead
         y = mr_mid_y - (mr_sun_x * mr_up_x + mr_sun_y * mr_up_y + mr_sun_z * mr_up_z) * mr_focal / ahead
         low = 1.0 - mr_soft(mr_sun_y * 4.0)
-        mr_spot_put(x, y, mr_focal * 0.13, 0.0, mr_pack(250.0 - low * 130.0, 236.0 - low * 40.0, 200.0 + low * 55.0), 120.0, MR_P_LIGHT)
-        mr_spot_put(x, y, mr_focal * (0.017 + low * 0.004), 0.0, mr_pack(255.0 - low * 30.0, 250.0 - low * 6.0, 236.0 + low * 19.0), 250.0, MR_P_DISC)
+        mr_spot_put(x, y, mr_focal * 0.13, 0.0, mr_pack(250.0 - low * 130.0, 236.0 - low * 60.0, 200.0 + low * 20.0), 90.0 - low * 40.0, MR_P_LIGHT)
+        mr_spot_put(x, y, mr_focal * (0.017 + low * 0.004), 0.0, mr_pack(255.0 - low * 10.0, 252.0, 240.0 + low * 15.0), 256.0, MR_P_DISC)
     end
     t = mr_day as f64 * 24.0 + mr_hour
     a = t / 7.7 * MR_TAU + 1.0
@@ -326,27 +348,40 @@ proc mr_h_at(h: @f32, i: i64, j: i64) -> f64 in any
     return h[(y as u64) << 9 | x as u64] as f64
 end
 
--- Works out the points of ring l from its first column ci and row cj: near its edge each point slides onto the next ring's coarser ground, so that the two meet without a seam or a jump.
-proc mr_ring_points(w: @MrWorld, l: u64, ci: i64, cj: i64) in any
+-- The cells from the middle to the edge of ring l.
+proc mr_ring_cells(l: u64) -> u64 in any
+    if mr_coarse and l + 1 < MR_LEVELS then return MR_RING_COARSE end
+    return MR_RING
+end
+
+-- Whether a round of radius r around the ground point (dx, dz) from the camera may show, at any height the land has here.
+proc mr_ring_sees(dx: f64, dz: f64, r: f64) -> bool in any
+    zz = dx * mr_rg_nx + dz * mr_rg_nz + r
+    if zz < -mr_rg_more then return false end
+    return mr_absf(dx * mr_rt_x + dz * mr_rt_z) - r <= mr_maxf(zz, 0.0) * mr_rg_side + mr_rg_more
+end
+
+-- Works out the points of the block of ring l whose first cell is (i0, j0): near the ring's edge each point slides onto the next ring's coarser ground, so that the two meet without a seam or a jump.
+proc mr_ring_points(w: @MrWorld, l: u64, i0: u64, j0: u64) in any
     h = &w.h[0]
     step = (1 << l) as i64
     cell = MR_CELL * step as f64
     last = l + 1 == MR_LEVELS
-    half = MR_RING as f64 * cell
-    flat = float.sqrt(mr_fd_x * mr_fd_x + mr_fd_z * mr_fd_z) + 0.000001
-    nx = mr_fd_x / flat
-    nz = mr_fd_z / flat
-    side = mr_mid_x / mr_focal * 1.06
-    -- What lies further behind or aside than this shows at no height the land has here.
-    more = cell * 2.2 + 8.0 + mr_absf(mr_fd_y) * 60.0
-    for j in 0 .. MR_SIDE do
+    half = mr_rg_reach as f64 * cell
+    nx = mr_rg_nx
+    nz = mr_rg_nz
+    side = mr_rg_side
+    more = mr_rg_more
+    ci = mr_rg_ci
+    cj = mr_rg_cj
+    for j in j0 ..= j0 + MR_BLOCK do
         gj = cj + j as i64
         var vj = gj * step
         if vj < 0 then vj <- 0 end
         if vj > 511 then vj <- 511 end
         dz = vj as f64 * MR_CELL - mr_cam_z
         row = (vj as u64) << 9
-        for i in 0 .. MR_SIDE do
+        for i in i0 ..= i0 + MR_BLOCK do
             k = j * MR_SIDE + i
             gi = ci + i as i64
             var vi = gi * step
@@ -479,31 +514,66 @@ proc mr_land_lamped(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f6
     end
 end
 
--- Draws ring l of the land without the cells the finer ring inside it covers.
+-- Draws ring l of the land, block by block, without the cells the finer ring inside it covers.
 proc mr_ring(w: @MrWorld, l: u64) in any
     mr_at(0.0, 0.0, 0.0)
+    cell = MR_CELL * (1 << l) as f64
+    reach = mr_ring_cells(l)
+    ci = (mr_floorf(mr_cam_x / (2.0 * cell)) * 2.0) as i64 - reach as i64
+    cj = (mr_floorf(mr_cam_z / (2.0 * cell)) * 2.0) as i64 - reach as i64
+    mr_rg_reach <- reach
+    mr_rg_ci <- ci
+    mr_rg_cj <- cj
+    mr_rg_hi <- 1000
+    mr_rg_hj <- 1000
+    mr_rg_hole <- 0
+    if l > 0 then
+        mr_rg_hole <- mr_ring_cells(l - 1) as i64
+        mr_rg_hi <- mr_floorf(mr_cam_x / cell) as i64 - mr_rg_hole / 2 - ci
+        mr_rg_hj <- mr_floorf(mr_cam_z / cell) as i64 - mr_rg_hole / 2 - cj
+    end
+    flat = float.sqrt(mr_fd_x * mr_fd_x + mr_fd_z * mr_fd_z) + 0.000001
+    mr_rg_nx <- mr_fd_x / flat
+    mr_rg_nz <- mr_fd_z / flat
+    mr_rg_side <- mr_mid_x / mr_focal * 1.06
+    mr_rg_more <- cell * 2.2 + 8.0 + mr_absf(mr_fd_y) * 60.0
+    half = MR_BLOCK as f64 * 0.5
+    wide = MR_BLOCK as i64
+    for j0 in 0 .. reach * 2 by MR_BLOCK do
+        jn = j0 as i64
+        for i0 in 0 .. reach * 2 by MR_BLOCK do
+            in_ = i0 as i64
+            if in_ >= mr_rg_hi and in_ + wide <= mr_rg_hi + mr_rg_hole and jn >= mr_rg_hj and jn + wide <= mr_rg_hj + mr_rg_hole then continue end
+            x = ((ci + in_) as f64 + half) * cell - mr_cam_x
+            z = ((cj + jn) as f64 + half) * cell - mr_cam_z
+            if not mr_ring_sees(x, z, half * 1.42 * cell) then continue end
+            mr_ring_points(w, l, i0, j0)
+            mr_ring_faces(w, l, i0, j0)
+        end
+    end
+end
+
+-- Draws the cells of the block of ring l whose first cell is (i0, j0), two lit faces each.
+proc mr_ring_faces(w: @MrWorld, l: u64, i0: u64, j0: u64) in any
     step = (1 << l) as i64
     cell = MR_CELL * step as f64
-    ci = (mr_floorf(mr_cam_x / (2.0 * cell)) * 2.0) as i64 - MR_RING as i64
-    cj = (mr_floorf(mr_cam_z / (2.0 * cell)) * 2.0) as i64 - MR_RING as i64
-    mr_ring_points(w, l, ci, cj)
-    -- The finer ring's first column and row, counted in this ring's cells from its own first.
-    var hi: i64 = 1000
-    var hj: i64 = 1000
-    if l > 0 then
-        hi <- mr_floorf(mr_cam_x / cell) as i64 - MR_RING as i64 / 2 - ci
-        hj <- mr_floorf(mr_cam_z / cell) as i64 - MR_RING as i64 / 2 - cj
-    end
+    ci = mr_rg_ci
+    cj = mr_rg_cj
+    hi = mr_rg_hi
+    hj = mr_rg_hj
+    hole = mr_rg_hole
+    fw = mr_fw as f64
+    fh = mr_fh as f64
     col = &w.col[0]
     lamps = l == 0 and mr_lamps > 0
-    for j in 0 .. MR_SIDE - 1 do
+    for j in j0 .. j0 + MR_BLOCK do
         gj = cj + j as i64
         vj = gj * step
         if vj < 0 or vj >= 511 then continue end
         jn = j as i64
-        for i in 0 .. MR_SIDE - 1 do
+        for i in i0 .. i0 + MR_BLOCK do
             in_ = i as i64
-            if in_ >= hi and in_ < hi + MR_RING as i64 and jn >= hj and jn < hj + MR_RING as i64 then continue end
+            if in_ >= hi and in_ < hi + hole and jn >= hj and jn < hj + hole then continue end
             a = j * MR_SIDE + i
             b = a + 1
             c = a + MR_SIDE
@@ -514,6 +584,12 @@ proc mr_ring(w: @MrWorld, l: u64) in any
             zd = mr_gvz[d]
             if za == MR_HIDDEN or zb == MR_HIDDEN or zc == MR_HIDDEN or zd == MR_HIDDEN then continue end
             if za < MR_NEAR_Z and zb < MR_NEAR_Z and zc < MR_NEAR_Z and zd < MR_NEAR_Z then continue end
+            if za >= MR_NEAR_Z and zb >= MR_NEAR_Z and zc >= MR_NEAR_Z and zd >= MR_NEAR_Z then
+                if mr_gsx[a] < 0.0 and mr_gsx[b] < 0.0 and mr_gsx[c] < 0.0 and mr_gsx[d] < 0.0 then continue end
+                if mr_gsx[a] > fw and mr_gsx[b] > fw and mr_gsx[c] > fw and mr_gsx[d] > fw then continue end
+                if mr_gsy[a] < 0.0 and mr_gsy[b] < 0.0 and mr_gsy[c] < 0.0 and mr_gsy[d] < 0.0 then continue end
+                if mr_gsy[a] > fh and mr_gsy[b] > fh and mr_gsy[c] > fh and mr_gsy[d] > fh then continue end
+            end
             vi = (ci + in_) * step
             if vi < 0 or vi >= 511 then continue end
             var vi1 = vi + step
@@ -538,7 +614,7 @@ proc mr_ring(w: @MrWorld, l: u64) in any
                 m = mr_maxf(mr_absf(dx), mr_absf(dz))
                 if m < 90.0 then tone += ((grain & 31) as f64 - 15.5) * 0.0026 * (1.0 - m / 90.0) end
             end
-            fine = l == 0 and dx * dx + dz * dz < MR_FINE * MR_FINE
+            fine = l == 0 and not mr_coarse and dx * dx + dz * dz < MR_FINE * MR_FINE
             for t in 0 .. 2 do
                 var gx = (hb - ha) / cell
                 var gz = (hc - ha) / cell
@@ -631,6 +707,8 @@ end
 
 -- The rocks: the large ones from far away, the small ones only near by; first the shadows, then, with shades off, the rocks.
 proc mr_draw_rocks(w: @MrWorld, shades: bool) in any
+    var far = 26000.0
+    if mr_coarse then far <- 10000.0 end
     for i in 0 .. w.bigs do
         k = &w.rock[w.big[i]]
         x = k.x as f64
@@ -660,7 +738,7 @@ proc mr_draw_rocks(w: @MrWorld, shades: bool) in any
                 dx = x - mr_cam_x
                 dz = z - mr_cam_z
                 d2 = dx * dx + dz * dz
-                if d2 > size * size * 26000.0 or not mr_seen(x, k.y as f64, z, size) then continue end
+                if d2 > size * size * far or not mr_seen(x, k.y as f64, z, size) then continue end
                 if shades then
                     if d2 < 1600.0 then mr_shadow(w, x, z, size * 0.8, size * 0.8) end
                 else
@@ -945,7 +1023,7 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
     end
     if base then mr_draw_base(w, base2 > 90000.0) end
     mr_draw_rocks(w, false)
-    mr_draw_pebbles(w)
+    if not mr_coarse then mr_draw_pebbles(w) end
     if rover then mr_draw_rover(mr_suit_color[suit % MR_SUITS]) end
     if me then mr_draw_figure(suit) end
     mr_draw_whirls(w)

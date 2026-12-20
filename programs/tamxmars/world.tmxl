@@ -5,7 +5,6 @@ use "/lib/thread.tmxl"
 const MR_PI: f64 = 3.141592653589793
 const MR_TAU: f64 = 6.283185307179586
 const MR_HALF_PI: f64 = 1.5707963267948966
-const MR_NONE: u64 = 0xFFFFFFFFFFFFFFFF
 
 -- The grid: vertices along a side and in all, the metres between two, the metres of a side, and how near to the border one may go.
 const MR_N: u64 = 512

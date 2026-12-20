@@ -3,8 +3,7 @@
 use "raster.tmxl"
 use "walk.tmxl"
 
--- The points of a shape being built, and how many frames wait below the one in use.
-const MR_POINTS: u64 = 128
+-- How many frames may wait below the one in use.
 const MR_FRAMES: u64 = 8
 const MR_LAMPS: u64 = 8
 const MR_SUITS: u64 = 6
@@ -555,10 +554,39 @@ proc mr_draw_figure(suit: u64) in any
     mr_pop()
     mr_move(0.0, 0.80 + breath, 0.02)
     mr_turn_x(lean * 0.8)
-    mr_shell(0.0, 0.0, 0.0, 0.290, 0.285, 0.285, 0.0, MR_TAU, 12, -0.95, 1.58, 5, MR_C_SUIT, 0.0)
-    mr_shell(0.0, -0.01, 0.014, 0.296, 0.290, 0.296, -1.15, 1.15, 6, -0.50, 0.62, 3, mr_visor(), 0.22)
+    mr_draw_helmet()
     mr_box(0.0, 0.285, -0.03, 0.035, 0.022, 0.17, 0.8, 0.8, accent, 0.0)
     for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 0.292, -0.01, -0.02, 0.022, 0.075, 0.075, 0.9, 0.9, accent, 0.0) end
+end
+
+-- The helmet: a ball of seven bands whose faces before the eyes are the visor, its upper row with the sky in it.
+proc mr_draw_helmet() in any
+    n = 14
+    visor = mr_visor()
+    mr_inside(0.0, 0.0, 0.0)
+    for j in 0 ..= 6 do
+        t = -0.95 + j as f64 * 0.38
+        for i in 0 .. n do
+            a = (i as f64 + 0.5) * MR_TAU / n as f64
+            mr_v(j * n + i, mr_sin(a) * mr_cos(t) * 0.290, mr_sin(t) * 0.285, mr_cos(a) * mr_cos(t) * 0.290)
+        end
+    end
+    mr_v(7 * n, 0.0, 0.288, 0.0)
+    for i in 0 .. n do
+        k = (i + 1) % n
+        -- Face i runs from i + 1/2 to i + 3/2 of the way round, so 13 lies ahead.
+        front = i >= 11 or i <= 1
+        for j in 0 .. 6 do
+            var base = MR_C_SUIT
+            var glow = 0.0
+            if front and j >= 1 and j <= 3 then
+                base <- visor
+                glow <- 0.14 + (j - 1) as f64 * 0.10
+            end
+            mr_four(j * n + i, j * n + k, (j + 1) * n + k, (j + 1) * n + i, base, glow)
+        end
+        mr_face(6 * n + i, 6 * n + k, 7 * n, MR_C_SUIT, 0.0)
+    end
 end
 
 -- The visor's colour: dark amber with the sky's light in it.

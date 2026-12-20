@@ -179,6 +179,11 @@ proc mr_draw_title() in any
         mr_str_mid(mid, y + (10 * s) as i64, MR_W_UNDER, u, MR_C_CHOSEN, 256)
     end
     mr_draw_menu()
+    -- A saved file that cannot be used is named as long as the title shows, below the menu.
+    below = (mr_menu_top(mr_ow, mr_oh, u, items) + items * mr_menu_row(mr_oh, u) + 8 * u) as i64
+    if mr_kept == MR_SV_DAMAGED then mr_str_mid(mid, below, MR_W_DAMAGED, u, MR_C_CHOSEN, 256) end
+    if mr_kept == MR_SV_NEWER then mr_str_mid(mid, below, MR_W_NEWER, u, MR_C_CHOSEN, 256) end
+    if mr_kept == MR_SV_DAMAGED or mr_kept == MR_SV_NEWER then mr_str_mid(mid, below + (11 * u) as i64, MR_W_UNTOUCHED, u, MR_C_CHOSEN, 256) end
     mr_draw_help()
 end
 
@@ -249,9 +254,9 @@ proc mr_hint(w: @MrWorld) -> str in any
         if mr_absf(mr_rv.v) < 0.5 then return MR_W_HINT_OUT end
         return ""
     end
-    if mr_at_door(w) then return MR_W_HINT_SLEEP end
     if mr_rv.coming then return MR_W_HINT_CALL end
     if mr_at_rover() then return MR_W_HINT_IN end
+    if mr_at_door(w) then return MR_W_HINT_SLEEP end
     if not mr_mouse_on then return MR_W_HINT_CLICK end
     return ""
 end
@@ -292,7 +297,6 @@ proc mr_draw_screens(w: @MrWorld) in any
     mid = (mr_ow / 2) as i64
     if mr_state == MR_ST_TITLE or mr_state == MR_ST_ASK then
         mr_draw_title()
-        mr_draw_say(mr_menu_top(mr_ow, mr_oh, u, mr_items()) as i64 - (14 * u) as i64)
         return
     end
     mr_draw_clock()
@@ -300,10 +304,14 @@ proc mr_draw_screens(w: @MrWorld) in any
     if mr_state == MR_ST_PAUSE then
         s = mr_fit(MR_W_PAUSED.len, 2 * u + 1, mr_ow, 80)
         y = mr_menu_top(mr_ow, mr_oh, u, mr_items())
-        if y > 10 * s + 24 * u then mr_str_mid(mid, (y - 10 * s - 6 * u) as i64, MR_W_PAUSED, s, 0xFFE9CF, 256) end
+        if y > 10 * s + 40 * u then
+            mr_str_mid(mid, (y - 10 * s - 6 * u) as i64, MR_W_PAUSED, s, 0xFFE9CF, 256)
+            mr_draw_say((y - 10 * s - 20 * u) as i64)
+        else
+            mr_draw_say((y + mr_items() * mr_menu_row(mr_oh, u) + 8 * u) as i64)
+        end
         mr_draw_menu()
         mr_draw_help()
-        mr_draw_say((y - 14 * u) as i64)
         return
     end
     if mr_region_t > 0.0 then

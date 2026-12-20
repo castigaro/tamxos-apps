@@ -7,7 +7,7 @@ const MR_PREFS_NAME: str = "tamxmars.cfg"
 const MR_SAVE_MARK: str = "TXMARS\x1a\n"
 const MR_SAVE_FORMAT: u64 = 1
 const MR_SAVE_HEAD: u64 = 32
-const MR_SAVE_FIELDS: u64 = 14
+const MR_SAVE_FIELDS: u64 = 13
 -- No saved world is longer, in any format.
 const MR_SAVE_MAX: u64 = 65536
 
@@ -32,7 +32,6 @@ record MrSave
     suit     : u64
     look     : u64
     played   : u64
-    spare    : u64
 end
 
 -- The player's settings: the volumes from 0 to 10, the mouse's speed from 1 to 10 and the suit's colour.
@@ -85,7 +84,6 @@ proc mr_save_take(w: @MrWorld, suit: u64, played: u64, s: @MrSave) in any
     s.suit <- suit
     s.look <- mr_angle_out(mr_eye.want_yaw)
     s.played <- played
-    s.spare <- 0
 end
 
 -- Puts the figure, the rover, the hour and the camera where a saved world left them, on a world already built from its seed.
@@ -108,7 +106,7 @@ end
 
 -- Writes a saved world into p, which holds MR_SAVE_HEAD + 8 * MR_SAVE_FIELDS bytes; its length.
 proc mr_save_write(s: @MrSave, p: @u8) -> u64 in any
-    var v: [u64; 14]
+    var v: [u64; 13]
     v[0] <- s.seed
     v[1] <- s.day
     v[2] <- s.hour
@@ -122,7 +120,6 @@ proc mr_save_write(s: @MrSave, p: @u8) -> u64 in any
     v[10] <- s.suit
     v[11] <- s.look
     v[12] <- s.played
-    v[13] <- s.spare
     for i in 0 .. MR_SAVE_FIELDS do mr_put64(p, MR_SAVE_HEAD + i * 8, v[i]) end
     n = MR_SAVE_FIELDS * 8
     for i in 0 .. 8 do p[i] <- MR_SAVE_MARK.bytes[i] end
@@ -143,7 +140,7 @@ proc mr_save_read(p: @u8, n: u64, s: @MrSave) -> u64 in any
     if len != n - MR_SAVE_HEAD or mr_get64(p, 24) != mr_save_sum(p, format, len) then return MR_SV_DAMAGED end
     if format > MR_SAVE_FORMAT then return MR_SV_NEWER end
     if format == 0 or len != MR_SAVE_FIELDS * 8 then return MR_SV_DAMAGED end
-    var v: [u64; 14]
+    var v: [u64; 13]
     for i in 0 .. MR_SAVE_FIELDS do v[i] <- mr_get64(p, MR_SAVE_HEAD + i * 8) end
     -- Whole numbers that no stay could hold are refused even behind a right checksum.
     most = (MR_SPAN * 1000.0) as u64
@@ -163,7 +160,6 @@ proc mr_save_read(p: @u8, n: u64, s: @MrSave) -> u64 in any
     s.suit <- v[10]
     s.look <- v[11]
     s.played <- v[12]
-    s.spare <- v[13]
     return MR_SV_GOOD
 end
 
