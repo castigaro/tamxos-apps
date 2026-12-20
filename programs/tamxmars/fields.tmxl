@@ -4,6 +4,8 @@ use "render.tmxl"
 use "layout.tmxl"
 use "text.tmxl"
 
+-- What the cross that closes a page does.
+const MR_A_CLOSE: u64 = 18
 const MR_C_TEXT: u32 = 0xF6ECDC
 const MR_C_QUIET: u32 = 0xD8BFAE
 const MR_C_DIM: u32 = 0x9A8488
@@ -151,7 +153,7 @@ proc mr_pick_hold() in any
     mr_pick_to(mr_fld[0].act, mr_fld[0].arg)
 end
 
--- Picks the nearest field in a direction, dx and dy from -1 to 1: what lies straight ahead counts as nearer than what lies aside; nothing there leaves the pick.
+-- Picks the nearest field in a direction, dx and dy from -1 to 1: what lies straight ahead counts as nearer than what lies aside, and the cross that closes a page comes last, since Esc does the same; from the end of a column up or down goes on at its other end, and nothing there leaves the pick.
 proc mr_pick_move(dx: f64, dy: f64) in any
     at = mr_field_picked()
     if at == MR_NONE then
@@ -174,10 +176,23 @@ proc mr_pick_move(dx: f64, dy: f64) in any
         if ahead < half * 0.5 then continue end
         wide = (p.w as f64 * mr_absf(dy) + p.h as f64 * mr_absf(dx) + f.w as f64 * mr_absf(dy) + f.h as f64 * mr_absf(dx)) * 0.5
         aside = mr_absf(ex * dy) + mr_absf(ey * dx)
-        v = mr_maxf(ahead - half, 0.0) + mr_maxf(aside - wide * 0.8, 0.0) * 3.0 + aside * 0.05
+        var v = mr_maxf(ahead - half, 0.0) + mr_maxf(aside - wide * 0.8, 0.0) * 3.0 + aside * 0.05
+        if f.act == MR_A_CLOSE then v += mr_ow as f64 * 0.3 end
         if v < best then
             best <- v
             to <- i
+        end
+    end
+    if to == MR_NONE and dy != 0.0 then
+        best <- 0.0
+        for i in 0 .. mr_flds do
+            f = &mr_fld[i]
+            ex = f.x as f64 + f.w as f64 * 0.5 - px
+            back = (py - f.y as f64 - f.h as f64 * 0.5) * dy
+            if back > best and f.act != MR_A_CLOSE and mr_absf(ex) < (p.w + f.w) as f64 * 0.4 then
+                best <- back
+                to <- i
+            end
         end
     end
     if to != MR_NONE then mr_pick_to(mr_fld[to].act, mr_fld[to].arg) end

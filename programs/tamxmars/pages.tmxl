@@ -2,7 +2,7 @@
 
 use "screens.tmxl"
 
--- What a field does, with its number.
+-- What a field does, with its number; 18 is MR_A_CLOSE.
 const MR_A_NONE: u64 = 0
 const MR_A_PAGE: u64 = 1
 const MR_A_BACK: u64 = 2
@@ -21,7 +21,6 @@ const MR_A_SUIT: u64 = 14
 const MR_A_NAME: u64 = 15
 const MR_A_BEGIN: u64 = 16
 const MR_A_TAB: u64 = 17
-const MR_A_CLOSE: u64 = 18
 const MR_A_ITEM: u64 = 19
 const MR_A_GOAL: u64 = 20
 const MR_A_LENS: u64 = 21

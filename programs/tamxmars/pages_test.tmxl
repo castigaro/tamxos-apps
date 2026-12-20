@@ -576,6 +576,13 @@ proc t_back() -> u64 in any
             if stay == 0 and mr_page != MR_PG_TITLE and mr_page != MR_PG_LANG then return t_fail(6, 20 + p) end
         end
     end
+    -- A menu goes on at its other end.
+    mr_page_open(MR_PG_PAUSE)
+    mr_page_make(w)
+    mr_page_key(w, MR_K_UP, true)
+    if not mr_picked(MR_A_LEAVE, 0) then return t_fail(6, 38) end
+    mr_page_key(w, MR_K_DOWN, true)
+    if not mr_picked(MR_A_RESUME, 0) then return t_fail(6, 39) end
     -- The three worlds: an empty one asks for a name, a good one is loaded, a damaged one only deleted, and that only after the question.
     mr_stay_on <- false
     mr_slot_at[0].kept <- MR_SV_GOOD
@@ -768,7 +775,13 @@ proc t_player(test: u64, window: u64, fingers: bool) -> u64 in any
     t_stand(MR_BOARD_X, MR_BOARD_Z - 1.4, 0.0)
     t_use()
     if mr_page != MR_PG_BOARD then return t_fail(test, 1) end
-    if not t_press(MR_A_ITEM, 1) or not t_press(MR_A_GOAL, 1) or mr_goal_now() != 1 then return t_fail(test, 2) end
+    if not t_press(MR_A_ITEM, 1) then return t_fail(test, 2) end
+    -- The way from a job to what marks it is one arrow.
+    if not fingers then
+        mr_page_key(w, MR_K_RIGHT, true)
+        if not mr_picked(MR_A_GOAL, 1) then return t_fail(test, 28) end
+    end
+    if not t_press(MR_A_GOAL, 1) or mr_goal_now() != 1 then return t_fail(test, 29) end
     if not t_press(MR_A_ITEM, MR_GOAL_TALE) or not t_press(MR_A_GOAL, MR_GOAL_TALE) or mr_goal_now() != MR_GOAL_TALE then return t_fail(test, 3) end
     if not t_press(MR_A_CLOSE, 0) or mr_page != MR_PG_PLAY then return t_fail(test, 4) end
     -- Three finds, and the goal points to the lab once there are enough.
