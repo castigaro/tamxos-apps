@@ -5,11 +5,12 @@ use "play.tmxl"
 const MR_SLOTS: u64 = 3
 const MR_PREFS_NAME: str = "tamxmars.cfg"
 const MR_SAVE_MARK: str = "TXMARS\x1a\n"
--- The second format adds the stay's table behind the first one's words; new words come only at its end.
-const MR_SAVE_FORMAT: u64 = 2
+-- The second format adds the stay's table behind the first one's words, the third what the screens remember; new words come only at its end.
+const MR_SAVE_FORMAT: u64 = 3
 const MR_SAVE_HEAD: u64 = 32
 const MR_SAVE_FIELDS: u64 = 13
 const MR_SAVE_WORDS: u64 = MR_SAVE_FIELDS + MR_G_WORDS
+const MR_SAVE_WORDS_2: u64 = MR_SAVE_FIELDS + MR_G_WORDS_2
 const MR_SAVE_BYTES: u64 = MR_SAVE_HEAD + MR_SAVE_WORDS * 8
 -- No saved world is longer, in any format.
 const MR_SAVE_MAX: u64 = 65536
@@ -38,13 +39,15 @@ record MrSave
     format   : u64
 end
 
--- The player's settings: the volumes from 0 to 10, the mouse's speed from 1 to 10, the suit's colour and the language.
+-- The player's settings: the volumes from 0 to 10, the mouse's speed from 1 to 10, the suit's colour, the language with 2 for none chosen yet, the slot played last, and whether the music plays.
 record MrPrefs
     music   : u64
     effects : u64
     mouse   : u64
     suit    : u64
     lang    : u64
+    slot    : u64
+    tune    : u64
 end
 
 -- The file of slot 0 to 2.
@@ -153,6 +156,17 @@ proc mr_save_write(s: @MrSave, g: @u64, p: @u8) -> u64 in any
     return MR_SAVE_HEAD + n
 end
 
+-- How many words a file of a format holds behind its head, 0 for none.
+proc mr_save_len(format: u64) -> u64 in any
+    match format
+    case 1 then return MR_SAVE_FIELDS
+    case 2 then return MR_SAVE_WORDS_2
+    case 3 then return MR_SAVE_WORDS
+    else return 0
+    end
+    return 0
+end
+
 -- Whether a table holds only what a stay can: every word within its bounds, the cargo within the baskets, and every job with a place left to go to.
 proc mr_g_sound(g: @u64) -> bool in any
     for k in 0 .. MR_G_WORDS do
@@ -177,7 +191,7 @@ proc mr_save_read(p: @u8, n: u64, s: @MrSave, g: @u64) -> u64 in any
     len = mr_get64(p, 16)
     if len != n - MR_SAVE_HEAD or mr_get64(p, 24) != mr_save_sum(p, format, len) then return MR_SV_DAMAGED end
     if format > MR_SAVE_FORMAT then return MR_SV_NEWER end
-    if format == 0 or (format == 1 and len != MR_SAVE_FIELDS * 8) or (format == 2 and len != MR_SAVE_WORDS * 8) then return MR_SV_DAMAGED end
+    if format == 0 or len != mr_save_len(format) * 8 then return MR_SV_DAMAGED end
     var v: [u64; 13]
     for i in 0 .. MR_SAVE_FIELDS do v[i] <- mr_get64(p, MR_SAVE_HEAD + i * 8) end
     -- Whole numbers that no stay could hold are refused even behind a right checksum.
@@ -186,7 +200,10 @@ proc mr_save_read(p: @u8, n: u64, s: @MrSave, g: @u64) -> u64 in any
     if v[1] == 0 or v[1] > 1000000000 or v[2] >= 24000 or v[9] > 1 then return MR_SV_DAMAGED end
     if v[3] > most or v[4] > most or v[6] > most or v[7] > most or v[5] > turn or v[8] > turn or v[11] > turn then return MR_SV_DAMAGED end
     if format > 1 then
-        for k in 0 .. MR_G_WORDS do g[k] <- mr_get64(p, MR_SAVE_HEAD + (MR_SAVE_FIELDS + k) * 8) end
+        for k in 0 .. MR_G_WORDS do
+            g[k] <- 0
+            if MR_SAVE_FIELDS + k < len / 8 then g[k] <- mr_get64(p, MR_SAVE_HEAD + (MR_SAVE_FIELDS + k) * 8) end
+        end
         if not mr_g_sound(g) then return MR_SV_DAMAGED end
     end
     s.format <- format
@@ -211,7 +228,9 @@ proc mr_prefs_default(f: @MrPrefs) in any
     f.effects <- 8
     f.mouse <- 5
     f.suit <- 0
-    f.lang <- 0
+    f.lang <- 2
+    f.slot <- 0
+    f.tune <- 1
 end
 
 -- Adds a line of a word and a number up to 99 to p at n; the length after it.
@@ -230,13 +249,15 @@ proc mr_prefs_line(p: @u8, n: u64, word: str, v: u64) -> u64 in any
     return at + 2
 end
 
--- Writes the settings as lines into p, at most 64 bytes; their length.
+-- Writes the settings as lines into p, at most 80 bytes; their length.
 proc mr_prefs_write(f: @MrPrefs, p: @u8) -> u64 in any
     var n = mr_prefs_line(p, 0, "music", f.music)
     n <- mr_prefs_line(p, n, "effects", f.effects)
     n <- mr_prefs_line(p, n, "mouse", f.mouse)
     n <- mr_prefs_line(p, n, "suit", f.suit)
-    return mr_prefs_line(p, n, "lang", f.lang)
+    if f.lang < 2 then n <- mr_prefs_line(p, n, "lang", f.lang) end
+    n <- mr_prefs_line(p, n, "slot", f.slot)
+    return mr_prefs_line(p, n, "tune", f.tune)
 end
 
 -- The number after word at the start of a line of the n bytes at p, or old where there is none up to most.
@@ -273,4 +294,6 @@ proc mr_prefs_read(p: @u8, n: u64, f: @MrPrefs) in any
     if f.mouse == 0 then f.mouse <- 1 end
     f.suit <- mr_prefs_find(p, n, "suit", 5, f.suit)
     f.lang <- mr_prefs_find(p, n, "lang", 1, f.lang)
+    f.slot <- mr_prefs_find(p, n, "slot", MR_SLOTS - 1, f.slot)
+    f.tune <- mr_prefs_find(p, n, "tune", 1, f.tune)
 end

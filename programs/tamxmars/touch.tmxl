@@ -1,0 +1,107 @@
+-- TamX Mars on a phone: the web desktop's fingers over the land. A finger on the left half walks or drives the way it is dragged, farther is running; one on the right half looks about; the buttons stand for E, the jump, F, R, the notebook and the menu. It uses no services, so mars_test.tmxl tries it on the host.
+
+use "layout.tmxl"
+use "world.tmxl"
+
+const MR_NO_FINGER: u64 = 0xFFFFFFFFFFFFFFFF
+-- How far a finger goes for a full walk, in shares of a button, how much farther for running, and the radians a pixel turns the camera on a window 274 pixels wide.
+const MR_STICK: f64 = 0.62
+const MR_STICK_RUN: f64 = 1.55
+const MR_LOOK_SPAN: f64 = 2.6
+
+-- The finger that walks, with where it began and where it is; the one that looks, and the one on the jump.
+static mr_fg_walk : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_fg_x0 : f64
+static mr_fg_y0 : f64
+static mr_fg_x : f64
+static mr_fg_y : f64
+static mr_fg_look : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_fg_lx : f64
+static mr_fg_ly : f64
+static mr_fg_jump : u64 = 0xFFFFFFFFFFFFFFFF
+-- What the fingers wish: ahead and to the right, running, and the camera's turn since it was last taken.
+static mr_fg_ahead : f64
+static mr_fg_side : f64
+static mr_fg_run : bool
+static mr_fg_turn_x : f64
+static mr_fg_turn_y : f64
+
+-- Forgets every finger, as when a page opens under them.
+proc mr_fingers_clear() in any
+    mr_fg_walk <- MR_NO_FINGER
+    mr_fg_look <- MR_NO_FINGER
+    mr_fg_jump <- MR_NO_FINGER
+    mr_fg_ahead <- 0.0
+    mr_fg_side <- 0.0
+    mr_fg_run <- false
+    mr_fg_turn_x <- 0.0
+    mr_fg_turn_y <- 0.0
+end
+
+-- Works out the walk from how far its finger was dragged.
+proc mr_finger_walk(w: u64, h: u64) in any
+    r = mr_button_size(w, h) as f64 * MR_STICK
+    dx = (mr_fg_x - mr_fg_x0) / r
+    dy = (mr_fg_y0 - mr_fg_y) / r
+    d = float.sqrt(dx * dx + dy * dy)
+    mr_fg_run <- d > MR_STICK_RUN
+    mr_fg_ahead <- 0.0
+    mr_fg_side <- 0.0
+    -- A finger that only rests does not walk.
+    if d < 0.18 then return end
+    k = mr_minf(1.0, d) / d
+    mr_fg_ahead <- dy * k
+    mr_fg_side <- dx * k
+end
+
+-- A finger's press, move or release (1, 2, 3) at (x, y) over the land in a window w x h; the button pressed, MR_BUTTONS for none.
+proc mr_finger(n: u64, phase: u64, x: i64, y: i64, w: u64, h: u64) -> u64 in any
+    fx = x as f64
+    fy = y as f64
+    if phase == 1 then
+        var r: MrRect
+        for k in 0 .. MR_BUTTONS do
+            mr_button(k, w, h, &r)
+            if x < r.x as i64 or y < r.y as i64 or x >= (r.x + r.w) as i64 or y >= (r.y + r.h) as i64 then continue end
+            if k == MR_B_JUMP then mr_fg_jump <- n end
+            return k
+        end
+        if fx < w as f64 * 0.5 then
+            if mr_fg_walk != MR_NO_FINGER then return MR_BUTTONS end
+            mr_fg_walk <- n
+            mr_fg_x0 <- fx
+            mr_fg_y0 <- fy
+            mr_fg_x <- fx
+            mr_fg_y <- fy
+        elif mr_fg_look == MR_NO_FINGER then
+            mr_fg_look <- n
+            mr_fg_lx <- fx
+            mr_fg_ly <- fy
+        end
+        return MR_BUTTONS
+    end
+    if phase == 3 then
+        if n == mr_fg_walk then
+            mr_fg_walk <- MR_NO_FINGER
+            mr_fg_ahead <- 0.0
+            mr_fg_side <- 0.0
+            mr_fg_run <- false
+        end
+        if n == mr_fg_look then mr_fg_look <- MR_NO_FINGER end
+        if n == mr_fg_jump then mr_fg_jump <- MR_NO_FINGER end
+        return MR_BUTTONS
+    end
+    if n == mr_fg_walk then
+        mr_fg_x <- fx
+        mr_fg_y <- fy
+        mr_finger_walk(w, h)
+    elif n == mr_fg_look then
+        -- Across the smaller side of the window the camera turns by the same angle on every phone.
+        k = MR_LOOK_SPAN / mr_minf(w as f64, h as f64 * 1.3)
+        mr_fg_turn_x += (fx - mr_fg_lx) * k
+        mr_fg_turn_y -= (fy - mr_fg_ly) * k * 0.8
+        mr_fg_lx <- fx
+        mr_fg_ly <- fy
+    end
+    return MR_BUTTONS
+end

@@ -1,0 +1,391 @@
+-- TamX Mars' pages around a stay: the choice of the language, the title, the three worlds, the settings, the rover's name, the keys, the menu, the morning and the events that ask for an answer.
+
+use "pages.tmxl"
+
+static mr_key_word : [u64; 11] = [MR_W_K_GO, MR_W_K_LOOK, MR_W_K_RUN, MR_W_K_JUMP, MR_W_K_USE, MR_W_K_SCAN, MR_W_K_CALL, MR_W_K_MAP, MR_W_K_BOOK, MR_W_K_MENU, MR_W_K_FULL]
+static mr_key_does : [u64; 11] = [MR_W_D_GO, MR_W_D_LOOK, MR_W_D_RUN, MR_W_D_JUMP, MR_W_D_USE, MR_W_D_SCAN, MR_W_D_CALL, MR_W_D_MAP, MR_W_D_BOOK, MR_W_D_MENU, MR_W_D_FULL]
+-- The same for fingers: the halves and the buttons.
+static mr_tip_word : [u64; 7] = [MR_W_F_LEFT, MR_W_F_RIGHT, MR_W_K_USE, MR_W_K_SCAN, MR_W_K_CALL, MR_W_F_ARROW, MR_W_F_BOOK]
+static mr_tip_does : [u64; 7] = [MR_W_DF_LEFT, MR_W_DF_RIGHT, MR_W_D_USE, MR_W_D_SCAN, MR_W_D_CALL, MR_W_D_JUMP, MR_W_DF_BOOK]
+
+-- The slot that goes on: the one played last, else the first with a good world, MR_SLOTS for none.
+proc mr_slot_last() -> u64 in any
+    k = mr_prefs.slot % MR_SLOTS
+    if mr_slot_at[k].kept == MR_SV_GOOD then return k end
+    for i in 0 .. MR_SLOTS do
+        if mr_slot_at[i].kept == MR_SV_GOOD then return i end
+    end
+    return MR_SLOTS
+end
+
+-- The name of the game over a menu of items.
+proc mr_title_put(items: u64) in any
+    if not mr_show then return end
+    u = mr_u_now()
+    mid = (mr_ow / 2) as i64
+    s = mr_title_size(mr_ow, mr_oh, u, items)
+    y = mr_title_y(mr_ow, mr_oh, u, items) as i64
+    mr_write_mid(mid, y, MR_W_TITLE, s, MR_C_TITLE, 256)
+    mr_write_mid(mid, y + (10 * s) as i64, MR_W_UNDER, u, MR_C_CHOSEN, 256)
+end
+
+-- The first start asks which language it shall be, in both.
+proc mr_page_lang() in any
+    u = mr_u_now()
+    y = mr_menu_top(mr_ow, mr_oh, u, 2)
+    mr_title_put(2)
+    mr_rows_ground(y, 2)
+    mr_row_word(y, 0, MR_A_LANG, MR_ENGLISH, MR_W_LANG_EN)
+    mr_row_word(y, 1, MR_A_LANG, MR_GERMAN, MR_W_LANG_DE)
+end
+
+-- The title over the land: go on or begin, the worlds, the settings, the keys, the end.
+proc mr_page_title() in any
+    u = mr_u_now()
+    y = mr_menu_top(mr_ow, mr_oh, u, 5)
+    mr_title_put(5)
+    mr_rows_ground(y, 5)
+    if mr_slot_last() < MR_SLOTS then
+        mr_row_word(y, 0, MR_A_CONTINUE, 0, MR_W_CONTINUE)
+    elif mr_slot_free() < MR_SLOTS then
+        mr_row_word(y, 0, MR_A_SLOT, mr_slot_free(), MR_W_NEW)
+    else
+        mr_row_word(y, 0, MR_A_PAGE, MR_PG_SLOTS, MR_W_NEW)
+    end
+    mr_row_word(y, 1, MR_A_PAGE, MR_PG_SLOTS, MR_W_WORLDS)
+    mr_row_word(y, 2, MR_A_PAGE, MR_PG_SETTINGS, MR_W_SETTINGS)
+    mr_row_word(y, 3, MR_A_PAGE, MR_PG_KEYS, MR_W_KEYS)
+    mr_row_word(y, 4, MR_A_QUIT, 0, MR_W_QUIT)
+    mr_help_lines()
+end
+
+-- A menu's first row when it stands alone in the middle, with a heading over it where there is room.
+proc mr_menu_alone(items: u64, word: u64) -> u64 in any
+    u = mr_u_now()
+    tall = items * mr_row_h(u)
+    var y = (mr_oh - tall) / 2
+    s = mr_fit(mr_word_len(word), 2 * u, mr_ow, 80)
+    if mr_oh > tall + 2 * (10 * s + 10 * u) then
+        y += 6 * u
+        if mr_show then mr_write_mid((mr_ow / 2) as i64, (y - 10 * s - 8 * u) as i64, word, s, MR_C_TITLE, 256) end
+    end
+    mr_rows_ground(y, items)
+    return y
+end
+
+proc mr_page_settings() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    y = mr_menu_alone(6, MR_W_SETTINGS)
+    f = &mr_prefs
+    mr_steps(mr_row_value(y, 0, MR_A_SET, MR_SE_VOLUME, MR_W_MUSIC), y, f.music, MR_C_QUIET)
+    mr_steps(mr_row_value(y, 1, MR_A_SET, MR_SE_EFFECTS, MR_W_EFFECTS), y + h, f.effects, MR_C_QUIET)
+    mr_steps(mr_row_value(y, 2, MR_A_SET, MR_SE_MOUSE, MR_W_MOUSE), y + 2 * h, f.mouse, MR_C_QUIET)
+    x = mr_row_value(y, 3, MR_A_SET, MR_SE_LANG, MR_W_LANG)
+    mr_word_one(x, y + 3 * h, 72 * u, h, MR_W_LANG_NAME, u, MR_C_TEXT, MR_LEFT)
+    x2 = mr_row_value(y, 4, MR_A_SET, MR_SE_SUIT, MR_W_SUIT)
+    mr_fill(x2, y + 4 * h + (h - 10 * u) / 2, 10 * u, 10 * u, mr_suit_color[f.suit % MR_SUITS], 256)
+    mr_word_one(x2 + 14 * u, y + 4 * h, 56 * u, h, MR_W_COLOR + f.suit % MR_SUITS, u, MR_C_TEXT, MR_LEFT)
+    mr_row_word(y, 5, MR_A_BACK, 0, MR_W_BACK)
+end
+
+-- The menu during a stay.
+proc mr_page_pause() in any
+    y = mr_menu_alone(6, MR_W_PAUSED)
+    mr_row_word(y, 0, MR_A_RESUME, 0, MR_W_RESUME)
+    mr_row_word(y, 1, MR_A_SAVE, 0, MR_W_SAVE)
+    u = mr_u_now()
+    color = mr_row(y, 2, MR_A_TUNE, 0)
+    mr_line_n <- 0
+    mr_line_word(MR_W_MUSIC)
+    mr_line_letter(':')
+    mr_line_letter(' ')
+    if mr_prefs.tune != 0 then mr_line_word(MR_W_ON) else mr_line_word(MR_W_OFF) end
+    mr_line_one((mr_ow - 182 * u) / 2, y + 2 * mr_row_h(u), 182 * u, mr_row_h(u), u, color, MR_MID)
+    mr_row_word(y, 3, MR_A_PAGE, MR_PG_SETTINGS, MR_W_SETTINGS)
+    mr_row_word(y, 4, MR_A_PAGE, MR_PG_KEYS, MR_W_KEYS)
+    mr_row_word(y, 5, MR_A_LEAVE, 0, MR_W_LEAVE)
+end
+
+-- The keys and what they do, or the fingers' ways.
+proc mr_page_keys() in any
+    var n: u64 = 11
+    if mr_touch_on then n <- 7 end
+    u = mr_u_now()
+    mr_sheet_begin(350, 34 + n * 13)
+    mr_head_plain(MR_W_KEYS)
+    b = &mr_bod
+    two = b.w >= 41 * 8 * u
+    for i in 0 .. n do
+        var k = mr_key_word[i]
+        var d = mr_key_does[i]
+        if mr_touch_on then
+            k <- mr_tip_word[i]
+            d <- mr_tip_does[i]
+        end
+        step = b.h / n
+        y = b.y + i * step
+        if two then
+            mr_word_one(b.x, y, 13 * 8 * u, step, k, u, MR_C_CHOSEN, MR_LEFT)
+            mr_word_one(b.x + 14 * 8 * u, y, b.w - 14 * 8 * u, step, d, u, MR_C_TEXT, MR_LEFT)
+        else
+            mr_word_one(b.x, y, b.w, 10 * u, k, u, MR_C_CHOSEN, MR_LEFT)
+            mr_word_one(b.x, y + 11 * u, b.w, 10 * u, d, u, MR_C_TEXT, MR_LEFT)
+        end
+    end
+end
+
+-- Ten small houses, those that stand in the colour of their walls.
+proc mr_row_houses(n: @MrSlotNote, x: u64, y: u64, w: u64) in any
+    u = mr_u_now()
+    step = mr_leastu(w / 10, 12 * u)
+    side = step - u - 1
+    for m in 0 .. MR_MODS do
+        hx = x + (w - step * 10) / 2 + m * step
+        var c = mr_mix(MR_C_CELL, MR_C_EDGE, 110)
+        if n.wall[m] != 0 then c <- mr_color_of(n.seed, n.wall[m] - 1) end
+        mr_fill(hx, y + side / 3, side, side - side / 3, c, 256)
+        for k in 0 .. side / 3 do mr_fill(hx + side / 2 - k * 3 / 2 - 1, y + k, k * 3 + 2, 1, mr_mix(c, 0x402820, 130), 256) end
+    end
+end
+
+-- The three worlds: a card for each with its day, its houses and its rover's name, and beside it the button that deletes it.
+proc mr_page_slots() in any
+    u = mr_u_now()
+    mr_sheet_begin(440, 150)
+    mr_head_plain(MR_W_WORLDS)
+    b = &mr_bod
+    across = b.w * 10 > b.h * 16
+    gap = 4 * u
+    small = mr_row_h(u)
+    for k in 0 .. MR_SLOTS do
+        n = &mr_slot_at[k]
+        var r: MrRect
+        if across then
+            cw = (b.w - 2 * gap) / 3
+            mr_set_rect(&r, b.x + k * (cw + gap), b.y, cw, b.h - small - gap)
+        else
+            ch = (b.h - 2 * gap) / 3
+            mr_set_rect(&r, b.x, b.y + k * (ch + gap), b.w - small - gap, ch)
+        end
+        on = n.kept != MR_SV_DAMAGED and n.kept != MR_SV_NEWER
+        picked = mr_field(r.x, r.y, r.w, r.h, MR_A_SLOT, k, on)
+        mr_cell(r.x, r.y, r.w, r.h, picked, on)
+        mr_slot_card(n, k, &r)
+        if n.kept == MR_SV_NONE then continue end
+        if across then
+            mr_button_word(r.x, r.y + r.h + gap, r.w, small, MR_A_AWAY, k, true, MR_W_AWAY)
+        else
+            mr_button_sign(r.x + r.w + gap, r.y + (r.h - small) / 2, small, small, MR_A_AWAY, k, true, MR_IC_CLOSE, false)
+        end
+    end
+end
+
+-- What a world's card tells.
+proc mr_slot_card(n: @MrSlotNote, k: u64, r: @MrRect) in any
+    u = mr_u_now()
+    e = 4 * u
+    w = r.w - 2 * e
+    line = 11 * u
+    need = 4 * line + 10 * u
+    var y = r.y + e
+    if r.h > need + 2 * e then y <- r.y + (r.h - need) / 2 end
+    mr_line_set(MR_W_PLACE, MR_NONE, k + 1)
+    mr_line_one(r.x + e, y, w, 8 * u, u, MR_C_QUIET, MR_MID)
+    y += line + u
+    if n.kept == MR_SV_NONE then
+        mr_word_one(r.x + e, y, w, 8 * u, MR_W_EMPTY, u, MR_C_DIM, MR_MID)
+        mr_word_one(r.x + e, y + line + u, w, 8 * u, MR_W_START_HERE, u, MR_C_CHOSEN, MR_MID)
+        return
+    end
+    if n.kept != MR_SV_GOOD then
+        var why = MR_W_BROKEN
+        if n.kept == MR_SV_NEWER then why <- MR_W_FROM_NEWER end
+        mr_word_one(r.x + e, y, w, 8 * u, why, u, 0xFF9A5C, MR_MID)
+        mr_word_para(r.x + e, y + line + u, w, 22 * u, MR_W_STAYS, u, MR_C_DIM, MR_MID)
+        return
+    end
+    -- The rover's name between two marks in the suit's colour.
+    var len = n.name_n
+    if len == 0 then len <- mr_word_len(MR_W_NO_NAME) end
+    var s = u
+    if len * 8 * (u + 1) + 24 * u <= w then s <- u + 1 end
+    if n.name_n > 0 then mr_one(r.x + e, y, w, 8 * s, &n.name[0], n.name_n, s, MR_C_TEXT, MR_MID) else mr_word_one(r.x + e, y, w, 8 * s, MR_W_NO_NAME, u, MR_C_DIM, MR_MID) end
+    half = (len * 4 * s + 10 * u) as i64
+    if len * 8 * s + 28 * u <= w and mr_show then
+        mid = (r.x + r.w / 2) as i64
+        mr_diamond(mid - half, (y + 4 * s) as i64, 3 * u, mr_suit_color[n.suit], 256)
+        mr_diamond(mid + half, (y + 4 * s) as i64, 3 * u, mr_suit_color[n.suit], 256)
+    end
+    y += 11 * s
+    mr_line_n <- 0
+    mr_line_word(MR_W_DAY)
+    mr_line_number(n.day)
+    mr_line_one(r.x + e, y, w, 8 * u, u, MR_C_CHOSEN, MR_MID)
+    y += line + 2 * u
+    mr_row_houses(n, r.x + e, y, w)
+end
+
+-- The question before a world is deleted.
+proc mr_page_away() in any
+    u = mr_u_now()
+    mr_sheet_high(250, 26 * u + 76 * u + mr_row_h(u))
+    b = &mr_bod
+    n = &mr_slot_at[mr_page_slot % MR_SLOTS]
+    h = mr_row_h(u)
+    var r: MrRect
+    mr_set_rect(&r, b.x, b.y + 26 * u, b.w, b.h - 26 * u - h - 6 * u)
+    mr_word_para(b.x, b.y + 2 * u, b.w, 24 * u, MR_W_ASK_AWAY, u, MR_C_TEXT, MR_MID)
+    mr_slot_card(n, mr_page_slot, &r)
+    half = (b.w - 4 * u) / 2
+    mr_button_word(b.x, b.y + b.h - h, half, h, MR_A_BACK, 0, true, MR_W_NO)
+    mr_button_word(b.x + half + 4 * u, b.y + b.h - h, half, h, MR_A_AWAY_YES, 0, true, MR_W_YES_AWAY)
+end
+
+-- The rover's name, typed or picked, and the colour of the suit.
+proc mr_page_name() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    var gap = 4 * u
+    if mr_oh < 300 then gap <- 2 * u end
+    mr_sheet_high(300, 25 * u + 5 * h + 6 * gap + 10 * u)
+    b = &mr_bod
+    cols = 3
+    var y = b.y
+    y <- mr_word_para(b.x, y, b.w, 22 * u, MR_W_NAME_ASK, u, MR_C_TEXT, MR_MID) + 2 * u
+    -- The name on a plate, with the mark where the next letter comes.
+    pw = mr_leastu(b.w, 240 * u)
+    px = b.x + (b.w - pw) / 2
+    mr_plate(px, y, pw, h, u, 0x2C1F2A, 256)
+    mr_rim(px, y, pw, h, u, u, MR_C_HERE, 256)
+    var s = u + 1
+    if mr_typed_n > 0 then
+        mr_one(px, y, pw, h, &mr_typed[0], mr_typed_n, s, MR_C_CHOSEN, MR_MID)
+    else
+        mr_word_one(px + 2 * u, y, pw - 4 * u, h, MR_W_PICK_NAME, u, MR_C_DIM, MR_MID)
+    end
+    t = mr_sway * 1.2
+    if t - mr_floorf(t) < 0.55 and mr_typed_n > 0 and mr_typed_n < MR_NAME_MOST then
+        while s > 1 and mr_typed_n * 8 * s > pw do s -= 1 end
+        mr_fill(px + pw / 2 + mr_typed_n * 4 * s + s, y + (h - 8 * s) / 2, s, 8 * s, MR_C_CHOSEN, 256)
+    end
+    y += h + gap
+    cw = (b.w - (cols - 1) * gap) / cols
+    for i in 0 .. 6 do mr_button_word(b.x + (i % cols) * (cw + gap), y + (i / cols) * (h + gap), cw, h, MR_A_NAME, i, true, MR_W_NAME_1 + i) end
+    y += 2 * (h + gap)
+    mr_word_one(b.x, y, b.w, 9 * u, MR_W_YOUR_SUIT, u, MR_C_QUIET, MR_MID)
+    y += 10 * u
+    sw = mr_leastu((b.w - 5 * gap) / 6, 40 * u)
+    sx = b.x + (b.w - 6 * sw - 5 * gap) / 2
+    for i in 0 .. MR_SUITS do
+        x = sx + i * (sw + gap)
+        picked = mr_field(x, y, sw, h, MR_A_SUIT, i, true)
+        mr_cell(x, y, sw, h, picked, true)
+        mr_plate(x + 3 * u, y + 3 * u, sw - 6 * u, h - 6 * u, u, mr_suit_color[i], 256)
+        if i == mr_prefs.suit then mr_rim(x, y, sw, h, u, u, 0xFFFFFF, 256) end
+    end
+    y += h + 2 * gap
+    bw = mr_leastu(b.w, 130 * u)
+    mr_button_word(b.x + (b.w - bw) / 2, y, bw, h, MR_A_BEGIN, 0, mr_typed_n > 0, MR_W_BEGIN)
+end
+
+-- The calm card of a new morning: the day, the weather, what the night or the station brought.
+proc mr_page_morning() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    var wide = 300
+    if mr_mo_night == MR_NONE and mr_news == 0 then wide <- 250 end
+    -- Its height follows what it has to tell.
+    var r: MrRect
+    mr_sheet(mr_ow, mr_oh, u, wide, 400, &r)
+    cols = (r.w - 2 * (4 * u + 2)) / (8 * u)
+    var lines = mr_line_count(mr_word(MR_W_WEATHER_NOTE + mr_weather), mr_word_len(MR_W_WEATHER_NOTE + mr_weather), cols)
+    if mr_mo_night != MR_NONE then lines += 1 + mr_line_count(mr_word(MR_W_NIGHT + mr_mo_night), mr_word_len(MR_W_NIGHT + mr_mo_night), cols) end
+    for i in 0 .. 4 do
+        if (mr_news >> i) & 1 != 0 and mr_mo_night == MR_NONE then lines += 1 + mr_line_count(mr_word(MR_W_NEWS + i), mr_word_len(MR_W_NEWS + i), cols) end
+    end
+    mr_sheet_high(wide, lines * 11 * u + h + 72 * u)
+    b = &mr_bod
+    var y = b.y + 6 * u
+    mr_line_n <- 0
+    mr_line_word(MR_W_DAY)
+    mr_line_number(mr_day)
+    mr_line_one(b.x, y, b.w, 8 * (2 * u + 1), 2 * u + 1, MR_C_TITLE, MR_MID)
+    y += 8 * (2 * u + 1) + 4 * u
+    n = mr_word_len(MR_W_WEATHER + mr_weather)
+    x = b.x + (b.w - n * 8 * u - 22 * u) / 2
+    mr_sign(x, y, MR_IC_SUN + mr_weather, u, MR_C_CHOSEN, 256)
+    mr_word_one(x + 22 * u, y, n * 8 * u, 16 * u, MR_W_WEATHER + mr_weather, u, MR_C_CHOSEN, MR_LEFT)
+    y += 20 * u
+    bottom = b.y + b.h - h - 4 * u
+    y <- mr_word_para(b.x, y, b.w, bottom - y, MR_W_WEATHER_NOTE + mr_weather, u, MR_C_TEXT, MR_MID) + 3 * u
+    if mr_mo_night != MR_NONE or mr_news != 0 then mr_fill(b.x + b.w / 2 - 20 * u, y, 40 * u, u, MR_C_EDGE, 256) end
+    y += 6 * u
+    if mr_mo_night != MR_NONE then
+        y <- mr_word_para(b.x, y, b.w, bottom - y, MR_W_NIGHT + mr_mo_night, u, 0xBFE4E0, MR_MID)
+    else
+        for i in 0 .. 4 do
+            if (mr_news >> i) & 1 != 0 and y < bottom then y <- mr_word_room(b.x, y, b.w, bottom - y, MR_W_NEWS + i, u, 0xBFE4E0, MR_MID) + 4 * u end
+        end
+    end
+    bw = mr_leastu(b.w, 130 * u)
+    mr_button_word(b.x + (b.w - bw) / 2, b.y + b.h - h, bw, h, MR_A_CLOSE, 0, true, MR_W_GO_OUT)
+end
+
+-- What a code of hex digits gives, as a line; false when it gives nothing one can count.
+proc mr_gift_line(code: u64) -> bool in any
+    n = (code >> 20) & 15
+    match (code >> 12) & 15
+    case MR_E_KNOW then mr_line_set(MR_W_GAIN_KNOW, MR_NONE, n)
+    case MR_E_ENERGY then mr_line_set(MR_W_GAIN_ENERGY, MR_NONE, n)
+    case MR_E_GOOD then mr_line_set(MR_W_GAIN_GOOD, MR_W_KIND + ((code >> 16) & 15), n)
+    case MR_E_MIXED then mr_line_set(MR_W_GAIN_MIXED, MR_NONE, n)
+    else return false
+    end
+    return true
+end
+
+-- An event in the land: what one sees, the answers, and what follows the one given.
+proc mr_page_event() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    k = mr_ans_k % MR_EVENTS
+    gap = 3 * u
+    answers = mr_ev_answers(k)
+    var r: MrRect
+    mr_sheet(mr_ow, mr_oh, u, 300, 400, &r)
+    cols = (r.w - 2 * (4 * u + 2)) / (8 * u)
+    text = MR_W_EVENT + k
+    -- As high as the longer of the question and its answers.
+    var tall = mr_line_count(mr_word(text), mr_word_len(text), cols) * 11 * u + answers * (h + gap) + 14 * u
+    for a in 0 .. answers do
+        after = MR_W_AFTER + k * 3 + a
+        t = mr_line_count(mr_word(after), mr_word_len(after), cols) * 11 * u + h + 34 * u
+        if t > tall then tall <- t end
+    end
+    mr_sheet(mr_ow, mr_oh, u, 300, 400, &mr_sht)
+    s = &mr_sht
+    s.h <- mr_leastu(tall + 8 * u, mr_oh - 8)
+    -- In the lower part of the window, so that what it tells of stays in sight above it.
+    s.y <- mr_oh - s.h - (mr_oh - s.h) / 8
+    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 232)
+    mr_rim(s.x, s.y, s.w, s.h, 2 * u, 1, MR_C_EDGE, 200)
+    e = 4 * u + 2
+    mr_set_rect(&mr_bod, s.x + e, s.y + e, s.w - 2 * e, s.h - 2 * e)
+    b = &mr_bod
+    if mr_ans == MR_NONE then
+        var y = b.y + b.h - answers * (h + gap) + gap
+        mr_word_para(b.x, b.y + 2 * u, b.w, y - b.y - 4 * u, text, u, MR_C_TEXT, MR_MID)
+        bw = mr_leastu(b.w, 280 * u)
+        for a in 0 .. answers do
+            mr_button_word(b.x + (b.w - bw) / 2, y, bw, h, MR_A_ANSWER, a, true, MR_W_ANSWER + k * 3 + a)
+            y += h + gap
+        end
+        return
+    end
+    var y = b.y + 2 * u
+    y <- mr_word_para(b.x, y, b.w, b.h - h - 18 * u, MR_W_AFTER + k * 3 + mr_ans, u, MR_C_TEXT, MR_MID) + 4 * u
+    if mr_gift_line(mr_ev_code[k * 3 + mr_ans]) then mr_line_one(b.x, y, b.w, 10 * u, u, MR_C_FINE, MR_MID) end
+    bw = mr_leastu(b.w, 130 * u)
+    mr_button_word(b.x + (b.w - bw) / 2, b.y + b.h - h, bw, h, MR_A_GO_ON, 0, true, MR_W_GO_ON)
+end

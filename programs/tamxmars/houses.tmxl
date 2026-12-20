@@ -1,0 +1,739 @@
+-- TamX Mars' new station as one sees it: ten houses on their prepared places, whose walls, roofs and floors take the colour and the pattern of the building materials chosen for them, from the marked ground over a house half built in its scaffold to the light in its windows by night. It only fills raster.tmxl's lists.
+
+use "things.tmxl"
+
+-- How near the middle of a prepared place one builds on it.
+const MR_BUILD_NEAR: f64 = 7.4
+
+-- The building materials' colours in this world.
+static mr_mat_now : [u32; 12]
+-- The building material the next faces are of: its colour, its pattern, whether it is there at all, the glow it has by itself, and the glow of the face asked for last.
+static mr_sk_color : u32
+static mr_sk_pat : u64
+static mr_sk_on : bool
+static mr_sk_own : f64
+static mr_sk_glow : f64
+-- Whether walls show from behind too, as long as a house has no roof.
+static mr_sk_both : bool
+-- The corners of a wall or a piece of roof.
+static mr_qx : [f64; 4]
+static mr_qy : [f64; 4]
+static mr_qz : [f64; 4]
+-- What the building page tries on: a module with a part of a material, MR_NONE for none.
+static mr_try_m : u64 = MR_NONE
+static mr_try_p : u64
+static mr_try_mat : u64
+
+-- Takes what a world decides of the houses: the colours of its building materials.
+proc mr_houses_use(seed: u64) in any
+    for m in 0 .. MR_MATS do mr_mat_now[m] <- mr_color_of(seed, m) end
+end
+
+-- The building material of a part of module m: what the building page tries on, or what was built; MR_NONE for none.
+proc mr_part_mat(m: u64, part: u64) -> u64 in any
+    if mr_try_m == m and mr_try_p == part and mr_try_mat < MR_MATS then return mr_try_mat end
+    k = mr_part(m, part)
+    if k == 0 then return MR_NONE end
+    return k - 1
+end
+
+-- The next faces are of a part of module m; false while it is missing.
+proc mr_skin(m: u64, part: u64) -> bool in any
+    k = mr_part_mat(m, part)
+    mr_sk_on <- k != MR_NONE
+    if not mr_sk_on then return false end
+    mr_sk_color <- mr_mat_now[k]
+    mr_sk_pat <- mr_mat_pattern[k]
+    mr_sk_own <- 0.02
+    if mr_mat_strength[k] == MR_ST_BRIGHT then mr_sk_own <- 0.05 + 0.40 * mr_night end
+    if mr_try_m == m and mr_try_p == part then mr_sk_own += 0.07 + 0.07 * mr_sin(mr_sway * 3.2) end
+    return true
+end
+
+-- The colour of the face in column i and row j as the material's pattern has it: courses, squares, stripes, specks or clear panes.
+proc mr_skin_at(i: u64, j: u64) -> u32 in any
+    mr_sk_glow <- mr_sk_own
+    var f = 1.0
+    grain = (mr_stir(i * 31 + j * 7 + 5) & 15) as f64
+    match mr_sk_pat
+    case 1 then
+        f <- 0.90 + grain * 0.013
+        if j & 1 != 0 then f -= 0.13 end
+    case 2 then
+        if (i + j) & 1 != 0 then return mr_mix(mr_sk_color, 0xFFF4E4, 120) end
+    case 3 then
+        if i & 1 != 0 then f <- 0.76 end
+    case 4 then f <- 0.80 + (grain - 7.0) * 0.032
+    case 5 then
+        mr_sk_glow <- mr_sk_own + 0.06
+        if (i + j) % 3 == 0 then return mr_mix(mr_sk_color, 0xFFFFFF, 90) end
+        if mr_night > 0.4 then return mr_mix(mr_sk_color, 0xFFD890, 110) end
+    else f <- 0.97 + grain * 0.004
+    end
+    return mr_pack(((mr_sk_color >> 16) & 0xFF) as f64 * f, ((mr_sk_color >> 8) & 0xFF) as f64 * f, (mr_sk_color & 0xFF) as f64 * f)
+end
+
+-- A face of four points of the skin, darker from behind where that shows.
+proc mr_skin_four(a: u64, b: u64, c: u64, d: u64, i: u64, j: u64) in any
+    base = mr_skin_at(i, j)
+    if mr_faces(a, b, c) or mr_faces(a, c, d) then
+        k = mr_lit(base, mr_nx, mr_ny, mr_nz, mr_wx[a], mr_wy[a], mr_wz[a], mr_sk_glow)
+        mr_three(a, b, c, k)
+        mr_three(a, c, d, k)
+    elif mr_sk_both then
+        k = mr_lit(mr_mix(base, 0x2A1C20, 120), 0.0, 0.6, 0.0, mr_wx[a], mr_wy[a], mr_wz[a], mr_sk_glow)
+        mr_three(a, b, c, k)
+        mr_three(a, c, d, k)
+    end
+end
+
+proc mr_corner(i: u64, x: f64, y: f64, z: f64) in any
+    mr_qx[i] <- x
+    mr_qy[i] <- y
+    mr_qz[i] <- z
+end
+
+-- The wall or roof between the four corners, low left, low right, high right, high left, in cols x rows pieces of the skin.
+proc mr_weave(cols: u64, rows: u64) in any
+    if not mr_sk_on then return end
+    for j in 0 ..= rows do
+        v = j as f64 / rows as f64
+        for i in 0 ..= cols do
+            u = i as f64 / cols as f64
+            mr_v(j * (cols + 1) + i, mr_lerpf(mr_lerpf(mr_qx[0], mr_qx[1], u), mr_lerpf(mr_qx[3], mr_qx[2], u), v), mr_lerpf(mr_lerpf(mr_qy[0], mr_qy[1], u), mr_lerpf(mr_qy[3], mr_qy[2], u), v), mr_lerpf(mr_lerpf(mr_qz[0], mr_qz[1], u), mr_lerpf(mr_qz[3], mr_qz[2], u), v))
+        end
+    end
+    for j in 0 .. rows do
+        for i in 0 .. cols do
+            a = j * (cols + 1) + i
+            mr_skin_four(a, a + 1, a + cols + 2, a + cols + 1, i, j)
+        end
+    end
+end
+
+-- A standing wall of the skin from (x0, z0) to (x1, z1).
+proc mr_wall(x0: f64, z0: f64, x1: f64, z1: f64, y0: f64, y1: f64, cols: u64, rows: u64) in any
+    mr_corner(0, x0, y0, z0)
+    mr_corner(1, x1, y0, z1)
+    mr_corner(2, x1, y1, z1)
+    mr_corner(3, x0, y1, z0)
+    mr_weave(cols, rows)
+end
+
+-- A ring of the skin about the middle with n sides and rows, from radius r0 at y0 to r1 at y1; from side first on, counted from the front, it leaves out gap sides.
+proc mr_ring_wall(y0: f64, r0: f64, y1: f64, r1: f64, n: u64, rows: u64, first: u64, gap: u64) in any
+    if not mr_sk_on then return end
+    for j in 0 ..= rows do
+        v = j as f64 / rows as f64
+        for i in 0 .. n do
+            a = (i as f64 - 0.5) * MR_TAU / n as f64
+            r = mr_lerpf(r0, r1, v)
+            mr_v(j * n + i, mr_sin(a) * r, mr_lerpf(y0, y1, v), mr_cos(a) * r)
+        end
+    end
+    for j in 0 .. rows do
+        for i in 0 .. n do
+            if (i + n - first) % n < gap then continue end
+            k = (i + 1) % n
+            mr_skin_four(j * n + i, j * n + k, (j + 1) * n + k, (j + 1) * n + i, i, j)
+        end
+    end
+end
+
+-- A cap of the skin over the middle at height cy: n sides and m rows of an ellipsoid up to its top, turned by way; from side first on it leaves out gap sides.
+proc mr_cap(cy: f64, rx: f64, ry: f64, n: u64, m: u64, way: f64, first: u64, gap: u64) in any
+    if not mr_sk_on then return end
+    for j in 0 .. m do
+        t = MR_HALF_PI * j as f64 / m as f64
+        for i in 0 .. n do
+            a = (i as f64 - 0.5) * MR_TAU / n as f64 + way
+            mr_v(j * n + i, mr_sin(a) * mr_cos(t) * rx, cy + mr_sin(t) * ry, mr_cos(a) * mr_cos(t) * rx)
+        end
+    end
+    mr_v(m * n, 0.0, cy + ry, 0.0)
+    for i in 0 .. n do
+        if (i + n - first) % n < gap then continue end
+        k = (i + 1) % n
+        for j in 0 .. m - 1 do mr_skin_four(j * n + i, j * n + k, (j + 1) * n + k, (j + 1) * n + i, i, j) end
+        mr_skin_four((m - 1) * n + i, (m - 1) * n + k, m * n, m * n, i, m - 1)
+    end
+end
+
+-- A round floor of the skin of radius r, h high, in n sides with an inner round.
+proc mr_floor_round(r: f64, h: f64, n: u64) in any
+    if not mr_sk_on then return end
+    for i in 0 .. n do
+        a = (i as f64 - 0.5) * MR_TAU / n as f64
+        mr_v(i, mr_sin(a) * r * 1.03, 0.0, mr_cos(a) * r * 1.03)
+        mr_v(n + i, mr_sin(a) * r, h, mr_cos(a) * r)
+        mr_v(2 * n + i, mr_sin(a) * r * 0.62, h, mr_cos(a) * r * 0.62)
+    end
+    mr_v(3 * n, 0.0, h, 0.0)
+    mr_inside(0.0, -1.0, 0.0)
+    for i in 0 .. n do
+        k = (i + 1) % n
+        mr_skin_four(i, k, n + k, n + i, i, 0)
+        mr_skin_four(n + i, n + k, 2 * n + k, 2 * n + i, i, 1)
+        mr_skin_four(2 * n + i, 2 * n + k, 3 * n, 3 * n, i, 2)
+    end
+end
+
+-- A floor with corners of half sizes hx and hz, h high.
+proc mr_floor_square(hx: f64, hz: f64, h: f64, cols: u64, rows: u64) in any
+    if not mr_sk_on then return end
+    mr_inside(0.0, -1.0, 0.0)
+    mr_corner(0, -hx, h, -hz)
+    mr_corner(1, hx, h, -hz)
+    mr_corner(2, hx, h, hz)
+    mr_corner(3, -hx, h, hz)
+    mr_weave(cols, rows)
+    mr_wall(-hx, hz, hx, hz, 0.0, h, 4, 1)
+    mr_wall(-hx, -hz, hx, -hz, 0.0, h, 4, 1)
+    mr_wall(-hx, -hz, -hx, hz, 0.0, h, 4, 1)
+    mr_wall(hx, -hz, hx, hz, 0.0, h, 4, 1)
+end
+
+-- A window: the sky in it by day, warm light by night.
+proc mr_pane(x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64) in any
+    var c: u32 = 0x6C94B0
+    if mr_night > 0.35 then c <- 0xFFD890 end
+    mr_box(x, y, z, hx, hy, hz, 1.0, 1.0, c, 0.14 + 0.62 * mr_night)
+end
+
+-- A door of a colour in a light frame, its middle at (x, z) and its foot at y, looking to the front.
+proc mr_door(x: f64, y: f64, z: f64, color: u32) in any
+    mr_box(x, y + 1.06, z, 0.72, 1.06, 0.07, 1.0, 1.0, MR_C_WALL, 0.02)
+    mr_box(x, y + 0.98, z + 0.06, 0.56, 0.94, 0.05, 1.0, 1.0, color, 0.05 + 0.12 * mr_night)
+    mr_box(x, y + 1.38, z + 0.11, 0.24, 0.20, 0.02, 1.0, 1.0, 0xFFF0C0, 0.16 + 0.70 * mr_night)
+    mr_box(x + 0.38, y + 0.92, z + 0.12, 0.05, 0.05, 0.03, 1.0, 1.0, MR_C_SUNNY, 0.2)
+end
+
+-- The scaffold around a house not finished: four poles of height h at radius r, planks between them, and what will be built in next.
+proc mr_scaffold(r: f64, h: f64) in any
+    for i in 0 .. 4 do
+        a = i as f64 * MR_HALF_PI + 0.785
+        x = mr_sin(a) * r
+        z = mr_cos(a) * r
+        mr_box(x, h * 0.5, z, 0.055, h * 0.5, 0.055, 1.0, 1.0, 0xE0A83C, 0.04)
+        mr_push()
+        mr_move((x + mr_sin(a + MR_HALF_PI) * r) * 0.5, h * 0.86, (z + mr_cos(a + MR_HALF_PI) * r) * 0.5)
+        mr_turn_y(a + MR_HALF_PI + 0.785)
+        mr_box(0.0, 0.0, 0.0, 0.16, 0.04, r * 0.72, 1.0, 1.0, MR_C_PLANK, 0.02)
+        mr_pop()
+    end
+    mr_box(r * 0.95, 0.24, r * 0.2, 0.34, 0.24, 0.30, 0.95, 0.95, 0xB08A58, 0.0)
+    mr_box(r * 0.92, 0.60, r * 0.2, 0.22, 0.13, 0.20, 0.95, 0.95, 0x8C929C, 0.0)
+end
+
+-- The ground prepared for a house: a ring of stones, four flags, and a sign with the drawing of what may stand here; open says whether the knowledge for it is there.
+proc mr_draw_ground_plan(r: f64, open: bool) in any
+    for i in 0 .. 10 do
+        a = i as f64 * 0.6283 + 0.31
+        mr_lump(mr_sin(a) * r, 0.06, mr_cos(a) * r, 0.15 + (i % 3) as f64 * 0.04, 0.7, i % 6, 0xD8C4B0, 0.02)
+    end
+    for i in 0 .. 4 do
+        a = i as f64 * MR_HALF_PI + 0.785
+        mr_push()
+        mr_move(mr_sin(a) * r * 0.94, 0.0, mr_cos(a) * r * 0.94)
+        mr_box(0.0, 0.70, 0.0, 0.028, 0.70, 0.028, 0.8, 0.8, MR_C_WALL, 0.02)
+        mr_turn_y(mr_sin(mr_sway * 2.3 + i as f64) * 0.35 + 0.8)
+        var c: u32 = 0x9A8A88
+        if open then c <- MR_C_CLOTH end
+        mr_box(0.0, 1.24, -0.24, 0.012, 0.13, 0.22, 1.0, 0.6, c, 0.10)
+        mr_pop()
+    end
+    mr_box(-0.55, 0.45, r * 0.9, 0.035, 0.45, 0.035, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_box(0.55, 0.45, r * 0.9, 0.035, 0.45, 0.035, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_push()
+    mr_move(0.0, 1.05, r * 0.9)
+    mr_turn_x(0.30)
+    mr_box(0.0, 0.0, 0.0, 0.78, 0.40, 0.035, 1.0, 1.0, 0x2B4A78, 0.10 + 0.14 * mr_night)
+    -- A few white lines of a plan: a ground line, two walls and a round roof.
+    for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 0.30, -0.10, 0.042, 0.014, 0.15, 0.006, 1.0, 1.0, 0xE8F0FF, 0.45) end
+    mr_box(0.0, -0.25, 0.042, 0.42, 0.014, 0.006, 1.0, 1.0, 0xE8F0FF, 0.45)
+    for i in 0 .. 5 do
+        a = (i as f64 + 0.5) * MR_PI / 5.0
+        mr_push()
+        mr_move(mr_cos(a) * 0.29, 0.05 + mr_sin(a) * 0.20, 0.042)
+        mr_turn_z(a - MR_HALF_PI)
+        mr_box(0.0, 0.0, 0.0, 0.095, 0.013, 0.006, 1.0, 1.0, 0xE8F0FF, 0.45)
+        mr_pop()
+    end
+    mr_pop()
+end
+
+proc mr_house_dome(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(5.2, 0.24, 14) end
+    mr_inside(0.0, 1.5, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_ring_wall(0.2, 4.7, 1.9, 4.6, 14, 3, 0, 0)
+        mr_door(0.0, 0.2, 4.62, MR_C_TEAL)
+        for i in 0 .. 2 do
+            mr_push()
+            mr_turn_y((i as f64 * 2.0 - 1.0) * 0.8976)
+            mr_pane(0.0, 1.15, 4.56, 0.78, 0.42, 0.07)
+            mr_pop()
+        end
+    end
+    mr_inside(0.0, 1.5, 0.0)
+    if mr_skin(m, MR_PA_ROOF) then
+        mr_cap(1.9, 4.62, 2.5, 14, 4, 0.0, 0, 0)
+        mr_tube(0.0, 0.0, 1.82, 4.78, 4.78, 2.0, 4.74, 4.74, 14, MR_C_TEAL, 0.02, 0)
+        mr_tube(0.0, 0.0, 4.28, 0.72, 0.72, 4.56, 0.55, 0.55, 8, MR_C_SUNNY, 0.10 + 0.5 * mr_night, 1)
+        -- The very large window looks out over the land.
+        mr_push()
+        mr_move(0.0, 2.95, 4.08)
+        mr_turn_x(0.70)
+        mr_pane(0.0, 0.0, 0.0, 1.15, 0.62, 0.08)
+        mr_box(0.0, 0.0, 0.07, 0.04, 0.62, 0.04, 1.0, 1.0, MR_C_WALL, 0.0)
+        mr_pop()
+    end
+end
+
+proc mr_house_green(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_square(3.4, 4.6, 0.22, 6, 8) end
+    mr_inside(0.0, 1.2, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_wall(-3.0, -4.2, -3.0, 4.2, 0.2, 1.25, 8, 2)
+        mr_wall(3.0, -4.2, 3.0, 4.2, 0.2, 1.25, 8, 2)
+        for e in 0 .. 2 do
+            z = 4.2 - e as f64 * 8.4
+            mr_wall(-3.0, z, -0.7, z, 0.2, 1.25, 3, 2)
+            mr_wall(0.7, z, 3.0, z, 0.2, 1.25, 3, 2)
+            -- The round of the gable over it.
+            for i in 0 .. 6 do
+                a = i as f64 * MR_PI / 6.0
+                b = (i + 1) as f64 * MR_PI / 6.0
+                mr_corner(0, mr_cos(a) * 3.0, 1.25, z)
+                mr_corner(1, mr_cos(b) * 3.0, 1.25, z)
+                mr_corner(2, mr_cos(b) * 3.0, 1.25 + mr_sin(b) * 2.7, z)
+                mr_corner(3, mr_cos(a) * 3.0, 1.25 + mr_sin(a) * 2.7, z)
+                mr_weave(1, 2)
+            end
+            mr_box(0.0, 0.75, z, 0.75, 0.56, 0.04, 1.0, 1.0, MR_C_WALL, 0.0)
+        end
+        mr_door(0.0, 0.2, 4.24, 0x3FA864)
+    end
+    mr_inside(0.0, 1.2, 0.0)
+    if mr_skin(m, MR_PA_ROOF) then
+        for i in 0 .. 8 do
+            a = i as f64 * MR_PI / 8.0
+            b = (i + 1) as f64 * MR_PI / 8.0
+            mr_corner(0, mr_cos(a) * 3.05, 1.25 + mr_sin(a) * 2.75, -4.25)
+            mr_corner(1, mr_cos(a) * 3.05, 1.25 + mr_sin(a) * 2.75, 4.25)
+            mr_corner(2, mr_cos(b) * 3.05, 1.25 + mr_sin(b) * 2.75, 4.25)
+            mr_corner(3, mr_cos(b) * 3.05, 1.25 + mr_sin(b) * 2.75, -4.25)
+            mr_weave(6, 1)
+        end
+        for k in 0 .. 4 do
+            z = -4.25 + k as f64 * 2.833
+            for i in 0 .. 8 do
+                a = (i as f64 + 0.5) * MR_PI / 8.0
+                mr_push()
+                mr_move(mr_cos(a) * 3.05, 1.25 + mr_sin(a) * 2.78, z)
+                mr_turn_z(a - MR_HALF_PI)
+                mr_box(0.0, 0.0, 0.0, 0.62, 0.05, 0.07, 1.0, 1.0, MR_C_WALL, 0.02)
+                mr_pop()
+            end
+        end
+    end
+    -- What grows: pots along the walls from the floor on.
+    if mr_part_mat(m, MR_PA_FLOOR) == MR_NONE then return end
+    for i in 0 .. 6 do
+        x = (((i & 1) * 2) as f64 - 1.0) * 3.75
+        z = -2.6 + (i >> 1) as f64 * 2.6
+        mr_tube(x, z, 0.0, 0.22, 0.22, 0.32, 0.28, 0.28, 6, 0xB86040, 0.0, 1)
+        mr_lump(x, 0.52 + mr_sin(mr_sway * 0.9 + i as f64) * 0.02, z, 0.26 + (i % 3) as f64 * 0.06, 1.1, i % 6, MR_C_LEAF, 0.04)
+    end
+end
+
+proc mr_house_shop(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_square(4.3, 3.5, 0.22, 8, 6) end
+    mr_inside(0.0, 1.4, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_wall(-3.9, 3.1, 3.9, 3.1, 0.2, 2.5, 8, 4)
+        mr_wall(-3.9, -3.1, 3.9, -3.1, 0.2, 2.5, 8, 4)
+        mr_wall(-3.9, -3.1, -3.9, 3.1, 0.2, 2.5, 6, 4)
+        mr_wall(3.9, -3.1, 3.9, 3.1, 0.2, 2.5, 6, 4)
+        -- The wide gate with its stripes, a door beside it, a window at each side.
+        mr_box(-1.1, 1.20, 3.14, 1.55, 1.0, 0.06, 1.0, 1.0, 0x566270, 0.02)
+        for i in 0 .. 5 do mr_box(-2.35 + i as f64 * 0.625, 2.08, 3.21, 0.17, 0.10, 0.02, 1.0, 1.0, 0xF2B233, 0.10) end
+        mr_door(2.3, 0.2, 3.12, 0xF08A2C)
+        mr_pane(-3.94, 1.5, 0.0, 0.06, 0.42, 1.2)
+        mr_pane(3.94, 1.5, 0.0, 0.06, 0.42, 1.2)
+    end
+    if mr_skin(m, MR_PA_ROOF) then
+        for t in 0 .. 3 do
+            x0 = -3.95 + t as f64 * 2.634
+            mr_inside(x0 + 1.6, 2.6, 0.0)
+            mr_corner(0, x0, 2.5, 3.2)
+            mr_corner(1, x0, 2.5, -3.2)
+            mr_corner(2, x0 + 2.3, 3.7, -3.2)
+            mr_corner(3, x0 + 2.3, 3.7, 3.2)
+            mr_weave(6, 3)
+            for e in 0 .. 2 do
+                z = 3.15 - e as f64 * 6.3
+                mr_corner(0, x0, 2.5, z)
+                mr_corner(1, x0 + 2.6, 2.5, z)
+                mr_corner(2, x0 + 2.3, 3.7, z)
+                mr_corner(3, x0 + 2.3, 3.7, z)
+                mr_weave(2, 1)
+            end
+            mr_pane(x0 + 2.46, 3.08, 0.0, 0.05, 0.50, 2.9)
+        end
+        -- The crane at the corner.
+        mr_box(-4.5, 2.2, -2.6, 0.10, 2.2, 0.10, 1.0, 1.0, 0xF2B233, 0.04)
+        mr_box(-4.5, 4.35, -1.3, 0.08, 0.08, 1.7, 1.0, 1.0, 0xF2B233, 0.04)
+        mr_box(-4.5, 3.7, 0.2, 0.02, 0.62, 0.02, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(-4.5, 3.0, 0.2, 0.16, 0.12, 0.16, 1.0, 1.0, 0xC85A40, 0.04)
+    end
+end
+
+proc mr_house_garage(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then
+        mr_floor_square(3.5, 4.2, 0.18, 6, 8)
+        mr_corner(0, -1.7, 0.0, 5.3)
+        mr_corner(1, 1.7, 0.0, 5.3)
+        mr_corner(2, 1.7, 0.18, 4.2)
+        mr_corner(3, -1.7, 0.18, 4.2)
+        mr_inside(0.0, -1.0, 4.0)
+        mr_weave(4, 2)
+    end
+    mr_sk_both <- true
+    mr_inside(0.0, 1.2, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_wall(-3.0, -3.7, 3.0, -3.7, 0.15, 2.0, 6, 4)
+        mr_wall(-3.0, -3.7, -3.0, 3.9, 0.15, 2.0, 7, 4)
+        mr_wall(3.0, -3.7, 3.0, 3.9, 0.15, 2.0, 7, 4)
+        mr_wall(-3.0, 3.9, -1.9, 3.9, 0.15, 2.0, 1, 4)
+        mr_wall(1.9, 3.9, 3.0, 3.9, 0.15, 2.0, 1, 4)
+        for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 1.85, 1.1, 3.95, 0.09, 1.0, 0.09, 1.0, 1.0, 0xF2B233, 0.08) end
+        mr_pane(-3.05, 1.35, 0.6, 0.05, 0.32, 0.9)
+        mr_pane(3.05, 1.35, 0.6, 0.05, 0.32, 0.9)
+    end
+    mr_inside(0.0, 1.2, 0.0)
+    if mr_skin(m, MR_PA_ROOF) then
+        for i in 0 .. 6 do
+            a = i as f64 * MR_PI / 6.0
+            b = (i + 1) as f64 * MR_PI / 6.0
+            mr_corner(0, mr_cos(a) * 3.15, 2.0 + mr_sin(a) * 1.4, -3.85)
+            mr_corner(1, mr_cos(a) * 3.15, 2.0 + mr_sin(a) * 1.4, 4.3)
+            mr_corner(2, mr_cos(b) * 3.15, 2.0 + mr_sin(b) * 1.4, 4.3)
+            mr_corner(3, mr_cos(b) * 3.15, 2.0 + mr_sin(b) * 1.4, -3.85)
+            mr_weave(6, 1)
+            mr_corner(0, mr_cos(a) * 3.0, 2.0, -3.75)
+            mr_corner(1, mr_cos(b) * 3.0, 2.0, -3.75)
+            mr_corner(2, mr_cos(b) * 3.0, 2.0 + mr_sin(b) * 1.35, -3.75)
+            mr_corner(3, mr_cos(a) * 3.0, 2.0 + mr_sin(a) * 1.35, -3.75)
+            mr_weave(1, 1)
+        end
+        mr_box(0.0, 2.55, 4.2, 0.95, 0.20, 0.06, 1.0, 1.0, MR_C_TEAL, 0.05)
+        mr_box(0.0, 2.55, 4.27, 0.20, 0.10, 0.02, 1.0, 1.0, 0x9CF4FF, 0.4 + 0.5 * mr_night)
+    end
+end
+
+proc mr_house_well(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(2.8, 0.14, 12) end
+    mr_sk_both <- true
+    mr_inside(0.0, 0.6, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_ring_wall(0.12, 1.35, 0.95, 1.30, 10, 3, 0, 0)
+        mr_tube(0.0, 0.0, 0.93, 1.44, 1.44, 1.05, 1.40, 1.40, 10, MR_C_WALL, 0.0, 0)
+        -- The old ice glows up from below.
+        for i in 0 .. 10 do
+            a = i as f64 * 0.6283
+            mr_v(i, mr_sin(a) * 1.28, 0.72, mr_cos(a) * 1.28)
+        end
+        mr_inside(0.0, -1.0, 0.0)
+        for i in 1 .. 9 do mr_face(0, i, i + 1, 0x9CE0FF, 0.35 + 0.15 * mr_sin(mr_sway * 1.3)) end
+    end
+    if mr_skin(m, MR_PA_ROOF) then
+        for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 1.38, 1.25, 0.0, 0.08, 1.15, 0.08, 1.0, 1.0, MR_C_PLANK, 0.0) end
+        mr_push()
+        mr_move(0.0, 1.75, 0.0)
+        mr_turn_z(MR_HALF_PI)
+        mr_tube(0.0, 0.0, -1.5, 0.09, 0.09, 1.5, 0.09, 0.09, 6, MR_C_PLANK, 0.0, 3)
+        mr_pop()
+        mr_box(0.0, 1.46, 0.0, 0.018, 0.28, 0.018, 1.0, 1.0, 0xE8D8B8, 0.0)
+        mr_tube(0.0, 0.0, 0.98, 0.15, 0.15, 1.22, 0.19, 0.19, 7, 0x8C929C, 0.03, 2)
+        mr_inside(0.0, 2.0, 0.0)
+        mr_ring_wall(2.25, 2.15, 3.20, 0.05, 8, 3, 0, 0)
+    end
+end
+
+proc mr_house_stars(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(4.7, 0.24, 14) end
+    mr_inside(0.0, 1.6, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_ring_wall(0.2, 3.95, 2.5, 3.75, 12, 4, 0, 0)
+        mr_door(0.0, 0.2, 3.84, 0x8A63C8)
+        for i in 0 .. 3 do
+            mr_push()
+            mr_turn_y(MR_HALF_PI * (i + 1) as f64)
+            mr_pane(0.0, 1.5, 3.74, 0.42, 0.42, 0.08)
+            mr_pop()
+        end
+        mr_tube(0.0, 0.0, 2.46, 3.95, 3.95, 2.64, 3.95, 3.95, 12, MR_C_WALL, 0.0, 1)
+    end
+    way = mr_sway * 0.03 + 0.6
+    mr_inside(0.0, 2.4, 0.0)
+    if mr_skin(m, MR_PA_ROOF) then
+        mr_sk_both <- true
+        mr_cap(2.62, 3.72, 3.0, 12, 4, way, 0, 1)
+        -- The telescope looks out through the slit.
+        mr_push()
+        mr_move(0.0, 3.3, 0.0)
+        mr_turn_y(way)
+        mr_turn_x(0.62 - MR_HALF_PI)
+        mr_tube(0.0, 0.0, 0.6, 0.42, 0.42, 4.3, 0.42, 0.42, 10, 0xE8E4DC, 0.02, 0)
+        mr_tube(0.0, 0.0, 4.3, 0.50, 0.50, 4.62, 0.50, 0.50, 10, MR_C_SUNNY, 0.06, 0)
+        mr_tube(0.0, 0.0, 4.45, 0.46, 0.46, 4.48, 0.46, 0.46, 10, 0x283C68, 0.22, 1)
+        mr_pop()
+    end
+end
+
+proc mr_house_music(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(4.7, 0.24, 8) end
+    mr_inside(0.0, 1.3, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_ring_wall(0.2, 4.1, 2.1, 4.1, 8, 4, 0, 0)
+        mr_door(0.0, 0.2, 3.82, 0xD9527E)
+        -- Four windows of rising height on either side, like the pipes of an organ.
+        for e in 0 .. 2 do
+            mr_push()
+            mr_turn_y((e as f64 * 2.0 - 1.0) * 0.785)
+            for i in 0 .. 4 do mr_pane((i as f64 - 1.5) * 0.48, 0.85 + i as f64 * 0.11, 3.80, 0.15, 0.36 + i as f64 * 0.11, 0.06) end
+            mr_pop()
+        end
+    end
+    if mr_skin(m, MR_PA_ROOF) then
+        mr_inside(0.0, 1.8, 0.0)
+        mr_ring_wall(2.1, 4.45, 2.55, 3.3, 8, 1, 0, 0)
+        mr_cap(2.55, 3.3, 0.12, 8, 1, 0.0, 0, 0)
+        -- Three shells one behind the other, the largest in front, as over a stage.
+        mr_sk_both <- true
+        for s in 0 .. 3 do
+            k = 1.0 - s as f64 * 0.24
+            z = 1.9 - s as f64 * 1.55
+            mr_inside(0.0, 2.6, z - 0.5)
+            for j in 0 .. 3 do
+                for i in 0 .. 6 do
+                    t0 = j as f64 * 0.42
+                    t1 = t0 + 0.42
+                    a = i as f64 * MR_PI / 6.0
+                    b = a + MR_PI / 6.0
+                    mr_corner(0, mr_cos(a) * mr_cos(t0) * 2.9 * k, 2.5 + mr_sin(a) * mr_cos(t0) * 2.5 * k, z - mr_sin(t0) * 2.1 * k)
+                    mr_corner(1, mr_cos(b) * mr_cos(t0) * 2.9 * k, 2.5 + mr_sin(b) * mr_cos(t0) * 2.5 * k, z - mr_sin(t0) * 2.1 * k)
+                    mr_corner(2, mr_cos(b) * mr_cos(t1) * 2.9 * k, 2.5 + mr_sin(b) * mr_cos(t1) * 2.5 * k, z - mr_sin(t1) * 2.1 * k)
+                    mr_corner(3, mr_cos(a) * mr_cos(t1) * 2.9 * k, 2.5 + mr_sin(a) * mr_cos(t1) * 2.5 * k, z - mr_sin(t1) * 2.1 * k)
+                    mr_weave(1, 1)
+                end
+            end
+        end
+        mr_push()
+        mr_move(0.0, 2.6, 2.0)
+        mr_turn_x(-1.0)
+        mr_tube(0.0, 0.0, 0.0, 0.07, 0.07, 0.8, 0.14, 0.14, 8, MR_C_SUNNY, 0.08, 0)
+        mr_tube(0.0, 0.0, 0.8, 0.14, 0.14, 1.35, 0.66, 0.66, 8, 0xFFC84C, 0.10, 0)
+        mr_tube(0.0, 0.0, 1.31, 0.62, 0.62, 1.33, 0.62, 0.62, 8, 0x9C6A20, 0.05, 1)
+        mr_pop()
+    end
+end
+
+proc mr_house_mast(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(2.6, 0.24, 10) end
+    if mr_skin(m, MR_PA_WALL) then
+        -- Four legs that meet far up, with bands between them.
+        for j in 0 .. 9 do
+            y0 = 0.2 + j as f64 * 1.15
+            r0 = 1.35 - j as f64 * 0.125
+            mr_inside(0.0, y0 + 1.0, 0.0)
+            mr_ring_wall(y0 + 0.94, r0 - 0.10, y0 + 1.20, r0 - 0.13, 4, 1, 0, 0)
+            for i in 0 .. 4 do
+                mr_push()
+                mr_turn_y((i as f64 - 0.5) * MR_HALF_PI)
+                mr_move(0.0, y0 + 0.58, r0 - 0.06)
+                mr_turn_x(0.11)
+                mr_box(0.0, 0.0, 0.0, 0.065, 0.62, 0.065, 1.0, 1.0, mr_skin_at(i, j), mr_sk_glow)
+                mr_pop()
+            end
+        end
+    end
+    if mr_skin(m, MR_PA_ROOF) then
+        mr_sk_both <- true
+        for i in 0 .. 3 do
+            mr_push()
+            mr_turn_y(i as f64 * 2.1 + 0.4)
+            mr_move(0.0, 7.4 + i as f64 * 1.35, 0.75)
+            mr_turn_x(0.25)
+            mr_inside(0.0, 0.0, -0.8)
+            for k in 0 .. 8 do
+                a = k as f64 * 0.7854
+                mr_v(k, mr_sin(a) * 0.82, mr_cos(a) * 0.82, 0.22)
+                mr_v(8 + k, mr_sin(a) * 0.38, mr_cos(a) * 0.38, 0.04)
+            end
+            mr_v(16, 0.0, 0.0, 0.0)
+            for k in 0 .. 8 do
+                n = (k + 1) % 8
+                mr_skin_four(k, n, 8 + n, 8 + k, k, 0)
+                mr_skin_four(8 + k, 8 + n, 16, 16, k, 1)
+            end
+            mr_box(0.0, 0.0, 0.42, 0.03, 0.03, 0.40, 1.0, 1.0, MR_C_JOINT, 0.0)
+            mr_box(0.0, 0.0, 0.84, 0.07, 0.07, 0.07, 1.0, 1.0, MR_C_SUNNY, 0.25)
+            mr_pop()
+        end
+        mr_box(0.0, 12.2, 0.0, 0.05, 1.7, 0.05, 0.5, 0.5, MR_C_WALL, 0.0)
+        var on = 0.25
+        if mr_beacon() then on <- 1.0 end
+        mr_box(0.0, 13.95, 0.0, 0.14, 0.16, 0.14, 0.8, 0.8, 0x6CF0C0, on)
+    end
+end
+
+proc mr_house_tower(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_round(3.1, 0.26, 12) end
+    mr_inside(0.0, 4.0, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_ring_wall(0.2, 2.05, 7.6, 1.55, 10, 9, 0, 0)
+        mr_door(0.0, 0.2, 1.98, 0xF0C030)
+        -- The windows follow the stairs.
+        for i in 0 .. 6 do
+            mr_push()
+            mr_turn_y(0.9 + i as f64 * 0.75)
+            mr_pane(0.0, 2.1 + i as f64 * 0.88, 1.86 - i as f64 * 0.055, 0.20, 0.28, 0.06)
+            mr_pop()
+        end
+    end
+    if mr_skin(m, MR_PA_ROOF) then
+        mr_tube(0.0, 0.0, 7.45, 1.6, 1.6, 7.75, 2.65, 2.65, 10, MR_C_PLANK, 0.0, 2)
+        mr_tube(0.0, 0.0, 7.75, 2.65, 2.65, 7.85, 2.65, 2.65, 10, MR_C_WALL, 0.0, 1)
+        for i in 0 .. 10 do
+            a = i as f64 * 0.6283
+            mr_box(mr_sin(a) * 2.5, 8.35, mr_cos(a) * 2.5, 0.035, 0.5, 0.035, 1.0, 1.0, MR_C_WALL, 0.0)
+        end
+        for i in 0 .. 5 do
+            a = i as f64 * 1.2566 + 0.3
+            mr_box(mr_sin(a) * 1.9, 8.75, mr_cos(a) * 1.9, 0.06, 0.95, 0.06, 1.0, 1.0, MR_C_PLANK, 0.0)
+        end
+        mr_tube(0.0, 0.0, 8.78, 2.56, 2.56, 8.86, 2.56, 2.56, 10, MR_C_TEAL, 0.04, 0)
+        mr_box(0.0, 9.3, 0.0, 0.22, 0.22, 0.22, 1.0, 1.0, 0xFFE0A0, 0.25 + 0.75 * mr_night)
+        mr_inside(0.0, 9.0, 0.0)
+        mr_ring_wall(9.65, 2.75, 11.1, 0.06, 10, 3, 0, 0)
+        mr_push()
+        mr_move(0.0, 11.1, 0.0)
+        mr_turn_y(mr_sin(mr_sway * 2.0) * 0.3)
+        mr_box(0.0, 0.35, 0.0, 0.02, 0.35, 0.02, 1.0, 1.0, MR_C_WALL, 0.0)
+        mr_box(0.0, 0.55, -0.26, 0.012, 0.12, 0.24, 1.0, 0.6, MR_C_CLOTH, 0.12)
+        mr_pop()
+    end
+end
+
+proc mr_house_guest(m: u64) in any
+    if mr_skin(m, MR_PA_FLOOR) then mr_floor_square(4.0, 4.0, 0.24, 8, 8) end
+    mr_inside(0.0, 1.4, 0.0)
+    if mr_skin(m, MR_PA_WALL) then
+        mr_wall(-3.2, 2.6, 3.2, 2.6, 0.2, 2.3, 8, 4)
+        mr_wall(-3.2, -2.9, 3.2, -2.9, 0.2, 2.3, 8, 4)
+        mr_wall(-3.2, -2.9, -3.2, 2.6, 0.2, 2.3, 6, 4)
+        mr_wall(3.2, -2.9, 3.2, 2.6, 0.2, 2.3, 6, 4)
+        for e in 0 .. 2 do
+            x = 3.2 - e as f64 * 6.4
+            mr_corner(0, x, 2.3, 2.6)
+            mr_corner(1, x, 2.3, -2.9)
+            mr_corner(2, x, 4.0, -0.15)
+            mr_corner(3, x, 4.0, -0.15)
+            mr_weave(4, 2)
+        end
+        -- A round door, two round windows and a lantern.
+        mr_push()
+        mr_move(0.0, 1.22, 2.60)
+        mr_turn_x(-MR_HALF_PI)
+        mr_tube(0.0, 0.0, 0.0, 1.0, 1.0, 0.10, 1.0, 1.0, 12, MR_C_WALL, 0.0, 1)
+        mr_tube(0.0, 0.0, 0.08, 0.82, 0.82, 0.15, 0.82, 0.82, 12, 0x6C58B8, 0.06, 1)
+        mr_tube(0.0, 0.0, 0.14, 0.26, 0.26, 0.18, 0.26, 0.26, 10, 0xFFF0C0, 0.18 + 0.7 * mr_night, 1)
+        var c: u32 = 0x6C94B0
+        if mr_night > 0.35 then c <- 0xFFD890 end
+        for i in 0 .. 2 do
+            x = (i as f64 * 2.0 - 1.0) * 2.1
+            mr_tube(x, 0.0, 0.0, 0.52, 0.52, 0.09, 0.52, 0.52, 10, MR_C_WALL, 0.0, 1)
+            mr_tube(x, 0.0, 0.06, 0.40, 0.40, 0.12, 0.40, 0.40, 10, c, 0.14 + 0.62 * mr_night, 1)
+        end
+        mr_pop()
+        mr_box(1.22, 2.0, 2.78, 0.09, 0.13, 0.09, 1.0, 1.0, 0xFFE0A0, 0.2 + 0.8 * mr_night)
+    end
+    mr_inside(0.0, 1.4, 0.0)
+    if mr_skin(m, MR_PA_ROOF) then
+        for e in 0 .. 2 do
+            var z = 3.1
+            if e == 1 then z <- -3.4 end
+            mr_corner(0, -3.6, 2.15, z)
+            mr_corner(1, 3.6, 2.15, z)
+            mr_corner(2, 3.6, 4.15, -0.15)
+            mr_corner(3, -3.6, 4.15, -0.15)
+            mr_weave(8, 4)
+        end
+        mr_box(1.9, 3.95, -1.0, 0.30, 0.75, 0.30, 1.0, 1.0, 0xA86048, 0.0)
+        mr_box(1.9, 4.72, -1.0, 0.37, 0.07, 0.37, 1.0, 1.0, MR_C_WALL, 0.0)
+    end
+    if mr_part_mat(m, MR_PA_FLOOR) == MR_NONE then return end
+    -- The bench with two cups.
+    mr_box(-2.2, 0.62, 3.4, 0.85, 0.05, 0.24, 1.0, 1.0, MR_C_PLANK, 0.0)
+    mr_box(-2.8, 0.43, 3.4, 0.05, 0.17, 0.20, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_box(-1.6, 0.43, 3.4, 0.05, 0.17, 0.20, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_tube(-2.4, 3.4, 0.67, 0.06, 0.06, 0.82, 0.075, 0.075, 6, 0xF6ECDC, 0.05, 0)
+    mr_tube(-2.05, 3.4, 0.67, 0.06, 0.06, 0.82, 0.075, 0.075, 6, 0x3FD0C0, 0.05, 0)
+end
+
+-- Whether a module has a part or one is tried on.
+proc mr_begun(m: u64) -> bool in any
+    return mr_part_mat(m, 0) != MR_NONE or mr_part_mat(m, 1) != MR_NONE or mr_part_mat(m, 2) != MR_NONE
+end
+
+-- A module at its place, its door towards the base: the marked ground, a house half built in its scaffold, or the whole one.
+proc mr_draw_module(w: @MrWorld, m: u64) in any
+    x = mr_mod_x(w, m)
+    z = mr_mod_z(w, m)
+    mr_at(x, w.base_y, z)
+    mr_turn_y(mr_atan2(w.base_x - x, w.base_z - z))
+    r = mr_mod_r[m] as f64 / 10.0
+    if not mr_begun(m) then
+        mr_draw_ground_plan(r, mr_mod_open(m))
+        return
+    end
+    roof = mr_part_mat(m, MR_PA_ROOF) != MR_NONE
+    whole = roof and mr_part_mat(m, MR_PA_WALL) != MR_NONE and mr_part_mat(m, MR_PA_FLOOR) != MR_NONE
+    mr_sk_both <- not roof
+    match m
+    case MR_MO_DOME then mr_house_dome(m)
+    case MR_MO_GREEN then mr_house_green(m)
+    case MR_MO_SHOP then mr_house_shop(m)
+    case MR_MO_GARAGE then mr_house_garage(m)
+    case MR_MO_WELL then mr_house_well(m)
+    case MR_MO_STARS then mr_house_stars(m)
+    case MR_MO_MUSIC then mr_house_music(m)
+    case MR_MO_MAST then mr_house_mast(m)
+    case MR_MO_TOWER then mr_house_tower(m)
+    else mr_house_guest(m)
+    end
+    mr_sk_both <- false
+    if not whole then mr_scaffold(r * 1.02, mr_minf(mr_mod_h[m] as f64 / 10.0 + 0.4, 5.0)) end
+end
+
+-- The shadows of the houses that stand or are being built.
+proc mr_house_shadows(w: @MrWorld) in any
+    for m in 0 .. MR_MODS do
+        if mr_begun(m) then mr_shadow(w, mr_mod_x(w, m), mr_mod_z(w, m), mr_mod_r[m] as f64 * 0.09, mr_minf(mr_mod_h[m] as f64 / 10.0, 6.0)) end
+    end
+end
+
+-- The new station as the camera sees it: every place and every house in its sight.
+proc mr_draw_station(w: @MrWorld) in any
+    for m in 0 .. MR_MODS do
+        x = mr_mod_x(w, m)
+        z = mr_mod_z(w, m)
+        h = mr_mod_h[m] as f64 / 10.0
+        r = mr_maxf(mr_mod_r[m] as f64 / 10.0, h * 0.5) + 1.0
+        if not mr_begun(m) and mr_far(x, z, mr_cam_x, mr_cam_z, 190.0) then continue end
+        if not mr_seen(x, w.base_y + h * 0.5, z, r) then continue end
+        mr_draw_module(w, m)
+    end
+end

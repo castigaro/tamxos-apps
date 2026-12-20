@@ -1,0 +1,585 @@
+-- TamX Mars' things of the stay: the twelve raw materials and the keepsakes, each with a shape of its own, on the ground, in the rover's basket and as pictures of the pages, and what the jobs and the events put into the land. It only fills raster.tmxl's lists, so mars_test.tmxl draws it on the host.
+
+use "shapes.tmxl"
+use "play.tmxl"
+
+-- The pictures of the kinds for the pages: their side, and the number that marks a point without anything.
+const MR_PIC: u64 = 96
+const MR_PIC_NONE: u32 = 0xFF000000
+const MR_C_CLOTH: u32 = 0xF08A2C
+const MR_C_PLANK: u32 = 0xC9924C
+const MR_C_LEAF: u32 = 0x5CA850
+
+static mr_pic : [u32; 331776]
+static mr_pic_z : [u32; 9216]
+-- The place something waits at that asks for an answer, and which event it is, MR_NONE for none.
+static mr_spark_x : f64
+static mr_spark_z : f64
+static mr_spark_k : u64 = MR_NONE
+
+-- Makes the frame s times as large.
+proc mr_frame_size(s: f64) in any
+    for i in 0 .. 9 do mr_m[i] <- mr_m[i] * s end
+end
+
+proc mr_ball(x: f64, y: f64, z: f64, r: f64, n: u64, base: u32, glow: f64) in any
+    mr_shell(x, y, z, r, r, r, 0.0, MR_TAU, n, -1.571, 1.571, 4, base, glow)
+end
+
+-- A pointed crystal at (x, z) of height h and radius r, leaned to a side.
+proc mr_gem(x: f64, z: f64, h: f64, r: f64, lean: f64, way: f64, base: u32, glow: f64) in any
+    mr_push()
+    mr_move(x, 0.0, z)
+    mr_turn_y(way)
+    mr_turn_x(lean)
+    mr_tube(0.0, 0.0, -0.06, r, r, h * 0.68, r * 0.92, r * 0.92, 5, base, glow, 0)
+    mr_tube(0.0, 0.0, h * 0.68, r * 0.92, r * 0.92, h, 0.01, 0.01, 5, mr_mix(base, 0xFFFFFF, 60), glow, 0)
+    mr_pop()
+end
+
+-- A rough lump of one of the rocks' shapes.
+proc mr_lump(x: f64, y: f64, z: f64, size: f64, flat: f64, shape: u64, base: u32, glow: f64) in any
+    mr_inside(x, y, z)
+    at = shape * 36
+    for i in 0 .. 12 do
+        p = &mr_rk[at + i * 3]
+        mr_v(i, x + p[0] * size, y + p[1] * size * flat, z + p[2] * size)
+    end
+    for t in 0 .. 20 do mr_face(mr_ico[t * 3], mr_ico[t * 3 + 1], mr_ico[t * 3 + 2], base, glow) end
+end
+
+-- A box turned about its own middle.
+proc mr_chip(x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64, yaw: f64, lean: f64, base: u32, glow: f64) in any
+    mr_push()
+    mr_move(x, y, z)
+    mr_turn_y(yaw)
+    mr_turn_x(lean)
+    mr_box(0.0, 0.0, 0.0, hx, hy, hz, 1.0, 1.0, base, glow)
+    mr_pop()
+end
+
+-- A raw material at the frame's origin, about 40 cm of it, its foot at the ground.
+proc mr_draw_good(g: u64) in any
+    c = mr_good_color[g]
+    match g
+    case MR_GD_DUST then
+        mr_tube(0.0, 0.0, -0.02, 0.34, 0.34, 0.20, 0.10, 0.10, 8, 0xA83A22, 0.04, 0)
+        mr_tube(0.0, 0.0, 0.20, 0.10, 0.10, 0.28, 0.01, 0.01, 8, 0xD05A38, 0.06, 0)
+        mr_tube(0.28, 0.20, -0.02, 0.17, 0.17, 0.12, 0.01, 0.01, 7, 0xC04C2C, 0.05, 0)
+    case MR_GD_BASALT then
+        for i in 0 .. 4 do
+            a = i as f64 * 1.7
+            mr_tube(mr_sin(a) * 0.15, mr_cos(a) * 0.13, -0.04, 0.115, 0.115, 0.17 + (i * 7 % 4) as f64 * 0.085, 0.115, 0.115, 6, mr_mix(c, 0xA89CA4, 40), 0.03, 1)
+        end
+    case MR_GD_CLAY then
+        for i in 0 .. 3 do mr_chip(0.02 * i as f64, 0.06 + i as f64 * 0.11, 0.0, 0.27 - i as f64 * 0.045, 0.052, 0.21 - i as f64 * 0.03, i as f64 * 0.5, 0.0, mr_mix(c, 0x9C6A50, (i as u32 & 1) * 110), 0.04) end
+    case MR_GD_SULPHUR then
+        mr_gem(0.0, 0.0, 0.42, 0.11, 0.10, 0.0, c, 0.12)
+        mr_gem(0.16, 0.07, 0.30, 0.09, 0.45, 1.2, c, 0.12)
+        mr_gem(-0.14, 0.10, 0.26, 0.08, 0.5, 4.6, 0xD8B82C, 0.12)
+        mr_gem(0.02, -0.17, 0.22, 0.08, 0.5, 3.1, 0xF4E468, 0.12)
+    case MR_GD_GYPSUM then
+        for i in 0 .. 4 do mr_chip((i as f64 - 1.5) * 0.10, 0.20, ((i * 5) % 3) as f64 * 0.08 - 0.08, 0.032, 0.17 + ((i * 3) % 4) as f64 * 0.045, 0.12, 0.35 + i as f64 * 0.55, 0.25 - i as f64 * 0.16, c, 0.05) end
+    case MR_GD_BEADS then
+        for i in 0 .. 6 do
+            a = i as f64 * 1.257
+            if i == 5 then
+                mr_ball(0.0, 0.20, 0.0, 0.10, 6, c, 0.03)
+            else
+                mr_ball(mr_sin(a) * 0.17, 0.085, mr_cos(a) * 0.17, 0.095, 6, mr_mix(c, 0xFFFFFF, (i as u32 % 3) * 22), 0.03)
+            end
+        end
+    case MR_GD_GREEN then
+        mr_tube(0.0, 0.0, -0.02, 0.36, 0.26, 0.15, 0.16, 0.10, 8, 0x4E8A3C, 0.05, 0)
+        mr_tube(0.0, 0.0, 0.15, 0.16, 0.10, 0.22, 0.02, 0.02, 8, 0x86C060, 0.07, 0)
+        mr_tube(-0.24, 0.17, -0.02, 0.18, 0.14, 0.11, 0.01, 0.01, 7, c, 0.05, 0)
+    case MR_GD_SALT then
+        mr_chip(0.0, 0.12, 0.0, 0.14, 0.14, 0.14, 0.4, 0.0, c, 0.06)
+        mr_chip(0.22, 0.08, 0.08, 0.09, 0.09, 0.09, 1.0, 0.0, 0xF8DCE0, 0.06)
+        mr_chip(-0.17, 0.07, 0.14, 0.08, 0.08, 0.08, 0.1, 0.0, 0xFFFFFF, 0.06)
+        mr_chip(0.03, 0.32, 0.01, 0.065, 0.065, 0.065, 0.9, 0.0, 0xF8DCE0, 0.06)
+    case MR_GD_ICE then
+        mr_lump(0.0, 0.17, 0.0, 0.27, 0.85, 1, c, 0.14)
+        mr_lump(0.25, 0.08, 0.12, 0.13, 0.8, 3, 0xD8F0FF, 0.16)
+    case MR_GD_QUARTZ then
+        mr_gem(0.0, 0.0, 0.50, 0.085, 0.06, 0.5, c, 0.10)
+        mr_gem(0.13, 0.02, 0.34, 0.07, 0.38, 1.4, 0xE8F4FC, 0.10)
+        mr_gem(-0.11, 0.07, 0.38, 0.07, 0.32, 5.1, 0xC0D8E8, 0.10)
+        mr_gem(0.0, -0.13, 0.24, 0.06, 0.45, 3.3, c, 0.10)
+    case MR_GD_METEOR then
+        mr_lump(0.0, 0.18, 0.0, 0.30, 0.78, 4, c, 0.0)
+        mr_chip(0.10, 0.34, 0.10, 0.06, 0.012, 0.05, 0.4, 0.3, 0xC8B8A0, 0.15)
+        mr_chip(-0.12, 0.30, 0.14, 0.04, 0.012, 0.05, 1.0, 0.6, 0x9CA0B0, 0.12)
+    else
+        pulse = 0.45 + 0.20 * mr_sin(mr_sway * 1.6)
+        mr_gem(0.0, 0.0, 0.46, 0.09, 0.05, 0.2, c, pulse)
+        mr_gem(0.14, 0.05, 0.30, 0.07, 0.5, 1.3, 0x50D0C0, pulse)
+        mr_gem(-0.13, 0.04, 0.34, 0.07, 0.42, 4.9, 0xA8FFF0, pulse)
+    end
+end
+
+-- A keepsake at the frame's origin.
+proc mr_draw_keep(k: u64) in any
+    match k
+    case 0 then
+        mr_ball(-0.115, 0.33, 0.0, 0.145, 7, 0xC85560, 0.06)
+        mr_ball(0.115, 0.34, 0.0, 0.145, 7, 0xC85560, 0.06)
+        mr_tube(0.0, 0.0, 0.02, 0.02, 0.02, 0.30, 0.245, 0.125, 8, 0xB84854, 0.06, 0)
+    case 1 then
+        mr_ball(0.0, 0.20, 0.0, 0.21, 9, 0xD8C0A0, 0.04)
+        mr_tube(0.0, 0.0, 0.17, 0.213, 0.213, 0.22, 0.213, 0.213, 9, 0xA88868, 0.04, 0)
+    case 2 then
+        mr_push()
+        mr_move(0.0, 0.10, 0.0)
+        mr_turn_z(1.35)
+        mr_tube(0.0, 0.0, -0.24, 0.055, 0.055, 0.14, 0.055, 0.055, 6, 0x9AA2AC, 0.05, 2)
+        mr_tube(0.0, 0.0, 0.14, 0.13, 0.13, 0.24, 0.13, 0.13, 6, 0xC07A48, 0.05, 3)
+        mr_pop()
+    case 3 then
+        mr_tube(0.0, 0.0, -0.02, 0.30, 0.30, 0.40, 0.02, 0.02, 3, 0xB87858, 0.05, 0)
+    case 4 then
+        for i in 0 .. 7 do mr_chip(mr_sin(i as f64 * 0.9) * 0.10, 0.14 + (i % 3) as f64 * 0.05, mr_cos(i as f64 * 0.9) * 0.10, 0.14, 0.018, 0.12, i as f64 * 0.9, 0.95, mr_mix(0xE8B080, 0xB87850, (i as u32 % 3) * 70), 0.05) end
+    case 5 then
+        mr_push()
+        for i in 0 .. 4 do
+            mr_turn_z((((i & 1) * 2) as f64 - 1.0) * 0.55 * (1.0 - i as f64 * 0.1))
+            mr_tube(0.0, 0.0, -0.01, 0.062, 0.062, 0.145, 0.055, 0.055, 6, 0xA8C0B0, 0.12, 1)
+            mr_move(0.0, 0.135, 0.0)
+        end
+        mr_pop()
+    case 6 then
+        mr_tube(0.0, 0.0, 0.0, 0.17, 0.17, 0.12, 0.23, 0.23, 8, 0xB88850, 0.04, 2)
+        mr_tube(0.0, 0.0, 0.12, 0.23, 0.23, 0.27, 0.07, 0.07, 8, 0xD0A068, 0.04, 0)
+        mr_tube(0.0, 0.0, 0.27, 0.075, 0.075, 0.30, 0.075, 0.075, 8, 0xF0C030, 0.15, 0)
+        mr_tube(0.0, 0.0, 0.30, 0.06, 0.06, 0.38, 0.12, 0.12, 8, 0xD0A068, 0.04, 1)
+    case 7 then
+        mr_tube(0.0, 0.0, -0.02, 0.24, 0.24, 0.06, 0.08, 0.08, 8, 0xC88858, 0.03, 1)
+        mr_ball(0.0, 0.18, 0.0, 0.13, 9, 0x58D088, 0.34)
+    case 8 then
+        mr_box(0.0, 0.07, 0.0, 0.30, 0.07, 0.22, 0.95, 0.95, 0xB08468, 0.03)
+        for i in 0 .. 5 do mr_chip((i as f64 - 2.0) * 0.115, 0.155, 0.0, 0.030, 0.022, 0.19, 0.0, 0.0, 0xD8B090, 0.05) end
+    case 9 then
+        mr_lump(0.0, 0.17, 0.0, 0.28, 0.8, 2, 0xE0BC90, 0.04)
+        for i in 0 .. 5 do mr_chip(mr_sin(i as f64 * 1.3) * 0.16, 0.25 - (i % 2) as f64 * 0.05, mr_cos(i as f64 * 1.3) * 0.15, 0.036, 0.022, 0.036, i as f64, 0.4, 0x583020, 0.0) end
+    case 10 then
+        mr_box(0.0, 0.09, 0.0, 0.28, 0.09, 0.23, 0.92, 0.92, 0xA89088, 0.04)
+        for i in 0 .. 6 do mr_chip(((i * 5) % 7) as f64 * 0.075 - 0.22, 0.182, ((i * 3) % 5) as f64 * 0.08 - 0.15, 0.030, 0.006, 0.030, 0.3 * i as f64, 0.0, 0x685450, 0.0) end
+    case 11 then
+        mr_push()
+        mr_move(0.0, 0.03, 0.0)
+        mr_turn_x(-0.35)
+        for i in 0 .. 7 do
+            mr_push()
+            mr_turn_z((i as f64 - 3.0) * 0.36)
+            mr_box(0.0, 0.17, 0.0, 0.055, 0.16, 0.030, 1.15, 0.8, mr_mix(0xF0D4BC, 0xD09880, (i as u32 & 1) * 120), 0.06)
+            mr_pop()
+        end
+        mr_pop()
+    case 12 then
+        for i in 0 .. 6 do
+            h = 0.035 * (i + 1) as f64
+            mr_box(0.0, h, (i as f64 - 2.5) * 0.085, 0.15, h, 0.0425, 1.0, 1.0, mr_mix(0xC89878, 0xE8C8A0, (i as u32 & 1) * 140), 0.04)
+        end
+    case 13 then
+        mr_push()
+        mr_turn_z(0.32)
+        mr_box(0.0, 0.27, 0.0, 0.014, 0.27, 0.014, 1.0, 1.0, 0xE8E0D8, 0.08)
+        for i in 0 .. 5 do
+            y = 0.14 + i as f64 * 0.085
+            mr_chip(0.065, y, 0.0, 0.060 - i as f64 * 0.007, 0.030, 0.010, 0.0, 0.0, 0xFFFFFF, 0.10)
+            mr_chip(-0.065, y, 0.0, 0.060 - i as f64 * 0.007, 0.030, 0.010, 0.0, 0.0, 0xF0ECE8, 0.10)
+        end
+        mr_pop()
+    case 14 then
+        mr_gem(0.10, 0.0, 0.46, 0.08, 0.42, 4.712, 0xE0F0FA, 0.12)
+        mr_gem(-0.10, 0.0, 0.46, 0.08, 0.42, 1.571, 0xD0D8F8, 0.12)
+    case 15 then
+        mr_chip(0.0, 0.19, 0.0, 0.17, 0.17, 0.17, 0.6, 0.0, 0xB89A50, 0.12)
+    case 16 then
+        mr_ball(0.0, 0.17, 0.0, 0.17, 8, 0x403840, 0.02)
+        mr_tube(0.0, 0.0, 0.24, 0.155, 0.155, 0.48, 0.01, 0.01, 8, 0x50444C, 0.02, 0)
+        mr_chip(0.06, 0.26, 0.145, 0.018, 0.035, 0.006, 0.4, 0.3, 0xF0E0D8, 0.5)
+    case 17 then
+        up = 0.22 + mr_sin(mr_sway * 1.1) * 0.025
+        mr_lump(0.0, up, 0.0, 0.25, 0.7, 5, 0xD8D4D0, 0.05)
+        for i in 0 .. 5 do mr_chip(mr_sin(i as f64 * 1.3 + 0.4) * 0.17, up + 0.07 - (i % 2) as f64 * 0.06, mr_cos(i as f64 * 1.3 + 0.4) * 0.17, 0.026, 0.022, 0.026, i as f64, 0.5, 0x8A8480, 0.0) end
+    case 18 then
+        for i in 0 .. 10 do
+            t = i as f64 * 0.35
+            mr_chip(mr_cos(t) * 0.22, 0.05 + mr_sin(t) * 0.30, mr_sin(t * 1.7) * 0.07, 0.045, 0.016, 0.016, 0.0, 0.0, 0xFFD040, 0.5)
+        end
+    case 19 then
+        mr_push()
+        mr_turn_y(0.5)
+        mr_turn_x(0.3)
+        mr_tube(0.0, 0.0, -0.04, 0.20, 0.07, 0.28, 0.16, 0.06, 4, 0x242A38, 0.05, 0)
+        mr_tube(0.0, 0.0, 0.28, 0.16, 0.06, 0.48, 0.01, 0.01, 4, 0x3C4860, 0.14, 0)
+        mr_pop()
+    case 20 then
+        mr_lump(0.0, 0.16, 0.0, 0.25, 0.8, 3, 0xA8D4F0, 0.14)
+        mr_ball(0.02, 0.30, 0.08, 0.085, 7, 0xFFFFFF, 0.36)
+    case 21 then
+        for i in 0 .. 7 do
+            mr_push()
+            mr_move(0.0, 0.10, 0.0)
+            mr_turn_y(i as f64 * 0.898)
+            mr_turn_x(0.5)
+            mr_box(0.0, 0.0, 0.15, 0.048, 0.008, 0.13, 0.8, 1.0, 0xE8F6FF, 0.20)
+            mr_pop()
+        end
+        mr_ball(0.0, 0.12, 0.0, 0.06, 6, 0xB8E0F8, 0.30)
+    case 22 then
+        for i in 0 .. 9 do
+            a = i as f64 * 0.698
+            mr_push()
+            mr_move(mr_sin(a) * 0.17, 0.22 + mr_cos(a) * 0.17, 0.0)
+            mr_turn_z(-a)
+            mr_box(0.0, 0.0, 0.0, 0.072, 0.060, 0.075, 0.9, 0.9, mr_mix(0xB08468, 0x8C6450, (i as u32 % 3) * 60), 0.03)
+            mr_pop()
+        end
+    else
+        mr_tube(0.0, 0.0, 0.0, 0.15, 0.15, 0.28, 0.15, 0.15, 8, 0x3C4878, 0.16, 0)
+        mr_tube(0.0, 0.0, 0.28, 0.15, 0.15, 0.32, 0.12, 0.12, 8, 0xA8C0D0, 0.10, 0)
+        mr_tube(0.0, 0.0, 0.32, 0.135, 0.135, 0.39, 0.135, 0.135, 8, 0xF0B840, 0.10, 1)
+        for i in 0 .. 5 do mr_chip(mr_sin(i as f64 * 1.257) * 0.142, 0.06 + ((i * 2) % 5) as f64 * 0.045, mr_cos(i as f64 * 1.257) * 0.142, 0.014, 0.014, 0.014, i as f64, 0.5, 0xFFFFFF, 0.9) end
+    end
+end
+
+-- A find of a kind at the frame's origin.
+proc mr_draw_kind(kind: u64) in any
+    if kind < MR_GOODS then mr_draw_good(kind) else mr_draw_keep(kind - MR_GOODS) end
+end
+
+-- Draws every kind once into the pictures of the pages, in a light of their own; called while no frame is under way.
+proc mr_pics_make() in any
+    for kind in 0 .. MR_KINDS do
+        mr_camera(0.0, 0.50, -0.78, 0.0, -0.34, MR_PIC, MR_PIC)
+        mr_begin()
+        mr_lamps <- 0
+        mr_night <- 0.0
+        mr_haze <- 1.0e9
+        mr_sun_x <- -0.45
+        mr_sun_y <- 0.70
+        mr_sun_z <- -0.55
+        mr_sun_r <- 0.80
+        mr_sun_g <- 0.76
+        mr_sun_b <- 0.70
+        mr_amb_r <- 0.46
+        mr_amb_g <- 0.44
+        mr_amb_b <- 0.50
+        mr_at(0.0, 0.0, 0.0)
+        mr_turn_y(0.45)
+        mr_draw_kind(kind)
+        px = &mr_pic[kind * MR_PIC * MR_PIC]
+        mr_raster_all(px, &mr_pic_z[0])
+        for i in 0 .. MR_PIC * MR_PIC do
+            if mr_pic_z[i] == 0 then px[i] <- MR_PIC_NONE end
+        end
+    end
+end
+
+-- The board beside the dome's door: a small roof over the story's sheet in gold and the morning's jobs, the done ones in green.
+proc mr_draw_board(w: @MrWorld) in any
+    mr_at(w.base_x + MR_BOARD_X, w.base_y, w.base_z + MR_BOARD_Z)
+    mr_turn_y(MR_PI - 0.18)
+    for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 1.12, 1.05, 0.0, 0.065, 1.05, 0.065, 1.0, 1.0, MR_C_DARK, 0.0) end
+    mr_box(0.0, 1.42, 0.0, 1.06, 0.58, 0.045, 1.0, 1.0, 0x8C5C40, 0.0)
+    mr_box(0.0, 2.10, 0.08, 1.30, 0.06, 0.28, 1.0, 1.0, MR_C_TEAL, 0.02)
+    mr_box(0.0, 2.00, 0.12, 0.40, 0.03, 0.05, 1.0, 1.0, 0xFFF0C0, 0.2 + 0.8 * mr_night)
+    if mr_tale_now(mr_day) != MR_NONE then
+        mr_box(0.66, 1.46, 0.055, 0.30, 0.42, 0.010, 1.0, 1.0, 0xFFD27A, 0.06)
+        for i in 0 .. 4 do mr_box(0.66, 1.70 - i as f64 * 0.13, 0.068, 0.21, 0.016, 0.004, 1.0, 1.0, 0xA87430, 0.0) end
+    end
+    for k in 0 .. MR_JOBS do
+        x = 0.10 - k as f64 * 0.40
+        y = 1.50 - (k & 1) as f64 * 0.12
+        var c: u32 = 0xF4ECDF
+        if mr_job_done(k) then c <- 0x98C090 end
+        mr_box(x, y, 0.055, 0.165, 0.25, 0.010, 1.0, 1.0, c, 0.04)
+        for i in 0 .. 3 do mr_box(x, y + 0.12 - i as f64 * 0.11, 0.068, 0.11, 0.014, 0.004, 1.0, 1.0, 0x8A7878, 0.0) end
+        mr_box(x, y + 0.22, 0.070, 0.025, 0.025, 0.012, 1.0, 1.0, 0xE05A40, 0.1)
+    end
+end
+
+-- A lost probe of no nation: a box on four short legs with a panel, a dish and an arm that still moves; up says how far the dust has let it go, from 0 to 1.
+proc mr_draw_lost(up: f64) in any
+    mr_move(0.0, -0.95 * (1.0 - up), 0.0)
+    mr_turn_z(0.16)
+    for i in 0 .. 4 do mr_box(((i & 1) * 2) as f64 * 0.55 - 0.55, 0.16, (i >> 1) as f64 * 0.9 - 0.45, 0.05, 0.20, 0.05, 1.0, 1.0, MR_C_JOINT, 0.0) end
+    mr_box(0.0, 0.58, 0.0, 0.62, 0.26, 0.50, 0.9, 0.9, 0xC8B088, 0.0)
+    mr_box(0.0, 0.60, 0.46, 0.34, 0.14, 0.03, 1.0, 1.0, 0x343944, 0.0)
+    mr_box(0.12, 0.60, 0.50, 0.05, 0.05, 0.02, 1.0, 1.0, 0x7CF0C0, 0.3 + 0.5 * up * mr_soft(mr_sin(mr_sway * 2.2)))
+    mr_push()
+    mr_move(0.75, 0.86, 0.0)
+    mr_turn_z(0.35)
+    mr_box(0.5, 0.0, 0.0, 0.55, 0.025, 0.42, 1.0, 1.0, MR_C_PANEL, 0.03)
+    mr_pop()
+    mr_push()
+    mr_move(-0.15, 0.84, -0.1)
+    mr_box(0.0, 0.22, 0.0, 0.03, 0.24, 0.03, 1.0, 1.0, MR_C_JOINT, 0.0)
+    mr_move(0.0, 0.52, 0.0)
+    mr_turn_x(-0.9)
+    mr_tube(0.0, 0.0, 0.0, 0.05, 0.05, 0.16, 0.34, 0.34, 9, 0xE4E0D8, 0.02, 0)
+    mr_pop()
+    mr_push()
+    mr_move(-0.62, 0.72, 0.36)
+    mr_turn_z(0.9 + 0.35 * up * mr_sin(mr_sway * 1.4))
+    mr_box(0.0, 0.34, 0.0, 0.035, 0.34, 0.035, 1.0, 1.0, MR_C_JOINT, 0.0)
+    mr_box(0.0, 0.70, 0.0, 0.09, 0.05, 0.05, 1.0, 1.0, 0xF08A2C, 0.05)
+    mr_pop()
+end
+
+-- A sensor on three legs with a small light.
+proc mr_draw_sensor() in any
+    for i in 0 .. 3 do
+        mr_push()
+        mr_turn_y(i as f64 * 2.094)
+        mr_move(0.0, 0.46, 0.22)
+        mr_turn_x(-0.42)
+        mr_box(0.0, 0.0, 0.0, 0.025, 0.50, 0.025, 1.0, 1.0, MR_C_JOINT, 0.0)
+        mr_pop()
+    end
+    mr_tube(0.0, 0.0, 0.86, 0.13, 0.13, 1.12, 0.13, 0.13, 8, MR_C_WALL, 0.02, 3)
+    mr_tube(0.0, 0.0, 0.95, 0.135, 0.135, 1.02, 0.135, 0.135, 8, MR_C_TEAL, 0.05, 0)
+    mr_box(0.0, 1.17, 0.0, 0.035, 0.05, 0.035, 1.0, 1.0, 0x7CF0C0, 0.3 + 0.6 * mr_soft(mr_sin(mr_sway * 2.6)))
+end
+
+-- Something small and green in a ring of pebbles.
+proc mr_draw_sprout() in any
+    for i in 0 .. 5 do
+        a = i as f64 * 1.257
+        mr_lump(mr_sin(a) * 0.34, 0.03, mr_cos(a) * 0.34, 0.09, 0.7, i, 0xB08870, 0.0)
+    end
+    for i in 0 .. 5 do
+        mr_push()
+        mr_turn_y(i as f64 * 1.257 + 0.5)
+        mr_turn_x(0.55 + mr_sin(mr_sway * 1.2 + i as f64) * 0.05)
+        mr_box(0.0, 0.02, 0.17, 0.055, 0.012, 0.16, 0.7, 1.0, MR_C_LEAF, 0.10)
+        mr_pop()
+    end
+    mr_box(0.0, 0.16, 0.0, 0.014, 0.16, 0.014, 1.0, 1.0, 0x78C060, 0.08)
+    mr_ball(0.0, 0.34, 0.0, 0.055, 6, 0xF0E078, 0.20)
+end
+
+-- A gate of two poles with pennants, across the way its frame looks along; a passed one is green, the next one shines.
+proc mr_draw_gate(state: u64) in any
+    var c: u32 = 0xF08A2C
+    var glow = 0.12
+    if state == 0 then c <- 0x62C878 end
+    if state == 1 then glow <- 0.30 + 0.20 * mr_sin(mr_sway * 3.0) end
+    for i in 0 .. 2 do
+        x = (i as f64 * 2.0 - 1.0) * 2.5
+        mr_box(x, 1.1, 0.0, 0.045, 1.1, 0.045, 1.0, 1.0, MR_C_WALL, 0.02)
+        mr_box(x, 0.10, 0.0, 0.20, 0.10, 0.20, 0.6, 0.6, MR_C_DARK, 0.0)
+        mr_box(x, 1.30, 0.0, 0.052, 0.14, 0.052, 1.0, 1.0, c, glow)
+        mr_push()
+        mr_move(x, 1.95, 0.0)
+        mr_turn_y(mr_sin(mr_sway * 2.6 + i as f64) * 0.4)
+        mr_box(0.0, 0.0, -0.26, 0.012, 0.15, 0.24, 1.0, 0.5, c, glow)
+        mr_pop()
+    end
+end
+
+-- Puts the frame on the ground at (x, z).
+proc mr_on_ground(w: @MrWorld, x: f64, z: f64) in any
+    mr_at(x, mr_ground(w, x, z), z)
+end
+
+-- Whether something of a radius at a place of the ground shows within far metres of the camera.
+proc mr_shows(w: @MrWorld, x: f64, z: f64, r: f64, far: f64) -> bool in any
+    if mr_far(x, z, mr_cam_x, mr_cam_z, far) then return false end
+    return mr_seen(x, mr_ground(w, x, z) + r * 0.5, z, r)
+end
+
+-- What the board's jobs put into the land: the sensor once it stands, the probe in its dust, the sprout, the gates.
+proc mr_draw_jobs(w: @MrWorld) in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        done = j[MR_J_DONE] != 0
+        x = mr_job_x(j, 0)
+        z = mr_job_z(j, 0)
+        match j[MR_J_KIND]
+        case MR_JK_SENSOR then
+            if done and mr_shows(w, x, z, 1.2, 160.0) then
+                mr_on_ground(w, x, z)
+                mr_draw_sensor()
+            end
+        case MR_JK_PROBE then
+            if mr_shows(w, x, z, 1.8, 220.0) then
+                mr_on_ground(w, x, z)
+                mr_turn_y(x)
+                var up = 0.30
+                if j[MR_J_STEP] > 0 then up <- 1.0 end
+                mr_draw_lost(up)
+            end
+        case MR_JK_PLANT then
+            if mr_shows(w, x, z, 0.6, 90.0) then
+                mr_on_ground(w, x, z)
+                mr_draw_sprout()
+            end
+        case MR_JK_CAVE then
+            if done and mr_shows(w, x, z, 1.2, 160.0) then
+                mr_on_ground(w, x + 1.2, z)
+                mr_draw_sensor()
+            end
+        case MR_JK_GATES then
+            for i in 0 .. j[MR_J_MANY] do
+                gx = mr_job_x(j, i)
+                gz = mr_job_z(j, i)
+                if not mr_shows(w, gx, gz, 3.4, 260.0) then continue end
+                -- Across the way from the gate before, the first one across the way to the next.
+                var b = i
+                if i == 0 then b <- 1 end
+                mr_on_ground(w, gx, gz)
+                mr_turn_y(mr_atan2(mr_job_x(j, b) - mr_job_x(j, b - 1), mr_job_z(j, b) - mr_job_z(j, b - 1)))
+                var state: u64 = 2
+                if done or i < j[MR_J_STEP] then state <- 0 elif i == j[MR_J_STEP] then state <- 1 end
+                mr_draw_gate(state)
+            end
+        else
+        end
+    end
+end
+
+-- A small patch on the ground around (x, z) along the direction (dx, dz), half as wide and as long as it says.
+proc mr_strip_at(w: @MrWorld, x: f64, z: f64, dx: f64, dz: f64, wide: f64, long: f64, keep: u32) in any
+    for i in 0 .. 4 do
+        var u = -wide
+        var v = long
+        if i == 1 or i == 2 then u <- wide end
+        if i >= 2 then v <- -long end
+        gx = x + dz * u + dx * v
+        gz = z - dx * u + dz * v
+        mr_view(gx, mr_ground(w, gx, gz) + 0.02, gz)
+        mr_tx[i] <- mr_vx
+        mr_ty[i] <- mr_vy
+        mr_tz[i] <- mr_vz
+    end
+    mr_three(0, 1, 2, keep)
+    mr_three(0, 2, 3, keep)
+end
+
+-- The tracks a job follows: small neat prints, left and right in turn, from each place to the next that is known.
+proc mr_draw_prints(w: @MrWorld) in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] != MR_JK_TRACKS then continue end
+        mr_kind <- MR_K_SHADE
+        last = mr_leastu(j[MR_J_STEP] + 1, j[MR_J_MANY] - 1)
+        for i in 0 .. last do
+            x0 = mr_job_x(j, i)
+            z0 = mr_job_z(j, i)
+            dx = mr_job_x(j, i + 1) - x0
+            dz = mr_job_z(j, i + 1) - z0
+            long = float.sqrt(dx * dx + dz * dz) + 0.01
+            if mr_far(x0 + dx * 0.5, z0 + dz * 0.5, mr_cam_x, mr_cam_z, 60.0 + long * 0.5) then continue end
+            n = (long / 0.8) as u64 + 1
+            for q in 0 .. n do
+                t = q as f64 / n as f64
+                bend = (((q & 1) * 2) as f64 - 1.0) * 0.16 + mr_sin(t * 9.0) * 1.2
+                x = x0 + dx * t + dz / long * bend
+                z = z0 + dz * t - dx / long * bend
+                if mr_far(x, z, mr_cam_x, mr_cam_z, 48.0) or (x - mr_cam_x) * mr_fd_x + (z - mr_cam_z) * mr_fd_z < 0.0 then continue end
+                mr_strip_at(w, x, z, dx / long, dz / long, 0.07, 0.11, 150)
+                mr_strip_at(w, x + dx / long * 0.17, z + dz / long * 0.17, dx / long, dz / long, 0.10, 0.03, 160)
+            end
+        end
+        mr_kind <- MR_K_SOLID
+    end
+end
+
+-- The red dust on the base's panels while the sweeping waits.
+proc mr_draw_dusty(w: @MrWorld) in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] != MR_JK_PANELS or j[MR_J_DONE] != 0 then continue end
+        for i in j[MR_J_STEP] .. 4 do
+            mr_at(mr_job_x(j, i), w.base_y + 1.45, mr_job_z(j, i))
+            mr_turn_x(0.55)
+            mr_box(0.0, 0.10, 0.0, 2.25, 0.03, 1.30, 0.98, 0.98, 0xB06A44, 0.0)
+            mr_box(0.0, 0.13, -1.0, 2.0, 0.07, 0.30, 0.9, 0.5, 0xC07A50, 0.0)
+        end
+    end
+end
+
+-- What the event that waits looks like from near by.
+proc mr_draw_spark_thing(w: @MrWorld) in any
+    k = mr_spark_k
+    if k == MR_NONE or not mr_shows(w, mr_spark_x, mr_spark_z, 1.6, 140.0) then return end
+    mr_on_ground(w, mr_spark_x, mr_spark_z)
+    match k
+    case 1, 7 then
+        -- Stones in a circle with one missing, or small shiny things in a hollow.
+        for i in 0 .. 7 do
+            a = i as f64 * 0.7854
+            if k == 1 then
+                mr_lump(mr_sin(a) * 0.95, 0.10, mr_cos(a) * 0.95, 0.20, 0.8, i % 6, 0xC09A80, 0.02)
+            else
+                mr_chip(mr_sin(a) * (0.2 + i as f64 * 0.07), 0.05, mr_cos(a) * (0.2 + i as f64 * 0.07), 0.04 + i as f64 * 0.008, 0.03, 0.05, a, 0.2, mr_mix(0xE8E8F8, 0xFFD27A, (i as u32 % 3) * 100), 0.35)
+            end
+        end
+    case 4 then
+        for j in 0 .. 2 do
+            for i in 0 .. 5 - j do mr_chip((i as f64 - 2.0 + j as f64 * 0.5) * 0.44, 0.13 + j as f64 * 0.25, 0.0, 0.20, 0.115, 0.17, 0.05 * i as f64, 0.0, mr_mix(0xB87858, 0x8C5440, ((i + j) as u32 & 1) * 120), 0.0) end
+        end
+    case 5 then mr_draw_lost(0.8)
+    case 9 then mr_draw_sprout()
+    case 14 then
+        mr_turn_y(0.6)
+        mr_turn_z(0.12)
+        mr_box(0.0, 0.40, 0.0, 0.50, 0.42, 0.42, 1.0, 1.0, MR_C_PLANK, 0.02)
+        mr_box(0.0, 0.40, 0.0, 0.52, 0.07, 0.44, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(0.0, 0.83, 0.0, 0.20, 0.02, 0.14, 1.0, 1.0, 0xF6ECDC, 0.05)
+    else
+        mr_lump(0.0, 0.34, 0.0, 0.62, 0.8, k % 6, 0x9C6450, 0.02)
+        mr_lump(0.72, 0.16, 0.24, 0.30, 0.8, (k + 2) % 6, 0xA87058, 0.02)
+        if k == 0 then mr_chip(0.10, 0.52, 0.52, 0.05, 0.05, 0.03, 0.0, 0.0, 0x9CF4FF, 0.2 + 0.8 * mr_soft(mr_sin(mr_sway * 5.0) * 2.0)) end
+    end
+end
+
+-- What the stay adds to the rover: the pieces of the cargo in its baskets, eight on the rack, four more behind it and four before the seat once the larger baskets are there, the bar of headlights and the heating's coil.
+proc mr_draw_extras() in any
+    r = &mr_rv
+    mr_at(r.x, r.y, r.z)
+    mr_turn_y(r.yaw)
+    mr_turn_x(r.tilt)
+    mr_turn_z(r.roll)
+    if mr_up_has(MR_UP_LIGHTS) then
+        mr_box(-0.18, 1.08, 1.18, 0.34, 0.03, 0.03, 1.0, 1.0, MR_C_DARK, 0.0)
+        for i in 0 .. 3 do mr_box(-0.42 + i as f64 * 0.24, 1.15, 1.20, 0.085, 0.065, 0.05, 1.0, 1.0, 0xFFF2C8, 0.25 + 0.75 * mr_night) end
+    end
+    if mr_up_has(MR_UP_HEAT) then
+        for i in 0 .. 4 do mr_box(-0.79, 0.74, -0.95 + i as f64 * 0.11, 0.03, 0.10, 0.03, 1.0, 1.0, 0xFF8A40, 0.35) end
+    end
+    n = mr_g[MR_G_CARGO_N]
+    room = mr_cargo_room()
+    if room > MR_CARGO_BASE then
+        mr_box(0.0, 0.86, -1.64, 0.66, 0.03, 0.22, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(0.0, 0.99, -1.85, 0.66, 0.11, 0.02, 1.0, 1.0, 0xF08A2C, 0.03)
+    end
+    if room > MR_CARGO_BASE + MR_CARGO_MORE then
+        mr_box(0.0, 1.03, 1.02, 0.46, 0.03, 0.20, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(0.0, 1.13, 1.22, 0.46, 0.09, 0.02, 1.0, 1.0, 0xF08A2C, 0.03)
+    end
+    for i in 0 .. n do
+        var x = (i % 4) as f64 * 0.33 - 0.50
+        var y = 1.08
+        var z = -0.88 - (i / 4) as f64 * 0.30
+        if x < 0.0 then y <- 1.18 end
+        if i >= 8 then
+            y <- 0.89
+            z <- -1.64
+        end
+        if i >= 12 then
+            x <- (i % 4) as f64 * 0.23 - 0.35
+            y <- 1.06
+            z <- 1.02
+        end
+        mr_push()
+        mr_move(x, y, z)
+        mr_turn_y(i as f64 * 1.3)
+        mr_frame_size(0.46)
+        mr_draw_kind(mr_g[MR_G_CARGO + i])
+        mr_pop()
+    end
+end

@@ -1,0 +1,940 @@
+-- TamX Mars' pages of the lab, of the notebook and of building: the lens with its sliding lines, the oven, the book of building materials, the rover's parts, the shelf, the finds, the jobs of the board, what was noticed, the map, and the house that takes shape in the land while one chooses.
+
+use "menus.tmxl"
+
+const MR_BUILD_WIDE: u64 = 176
+
+-- A number of pieces against how many it takes: green when there are enough.
+proc mr_need(x: u64, y: u64, side: u64, good: u64, n: u64) -> u64 in any
+    u = mr_u_now()
+    have = mr_g[MR_G_STORE + good]
+    mr_pic_put(good, x, y, side, not mr_bit(MR_G_SEEN, good))
+    mr_line_n <- 0
+    mr_line_number(have)
+    mr_line_letter('/')
+    mr_line_number(n)
+    var c = MR_C_FINE
+    if have < n then c <- 0xFF9A5C end
+    return x + side + u + mr_line_one(x + side + u, y, 6 * 8 * u, side, u, c, MR_LEFT) + 6 * u
+end
+
+-- The lines under the lens: the sample's pale ones, and over them the three layers, of which one slides, those through shine and the others wait at the rim.
+proc mr_glass(x: u64, y: u64, w: u64, h: u64) in any
+    p = &mr_probe
+    u = mr_u_now()
+    mr_lens_w <- w
+    mr_field(x, y, w, h, MR_A_GLASS, 0, true)
+    if not mr_show then return end
+    mr_plate(x, y, w, h, 2 * u, 0x100A16, 256)
+    wide = 2 * u + 1
+    for l in 0 .. 3 do
+        c = mr_layer_color[l]
+        for i in 0 .. 4 do
+            at = mr_line_at(p.good, l, i)
+            bx = x + (at * 0.01 * (w - wide) as f64) as u64
+            if l < p.layer then
+                mr_fill(bx, y + 2 * u, wide, h - 4 * u, c, 256)
+                mr_fill(bx + wide / 3, y + 2 * u, wide - 2 * (wide / 3), h - 4 * u, 0xFFFFFF, 130)
+                continue
+            end
+            -- The pale lines of the layer that slides stand out from those still to come.
+            var pale: u32 = 34
+            if l == p.layer then pale <- 120 end
+            mr_fill(bx, y + 2 * u, wide, h - 4 * u, mr_mix(c, 0xE8E0D8, 120), pale)
+            off = at + p.off[l]
+            if off < 0.0 or off > 100.0 then continue end
+            lx = x + (off * 0.01 * (w - wide) as f64) as u64
+            if l == p.layer then
+                right = mr_absf(p.off[l]) <= 1.6
+                if right then mr_fill(lx - mr_leastu(lx - x, u), y + 2 * u, wide + 2 * u, h - 4 * u, c, 110) end
+                mr_fill(lx, y + 2 * u, wide, h - 4 * u, c, 236)
+            else
+                mr_fill(lx, y + 2 * u, wide, h / 7, c, 110)
+            end
+        end
+    end
+    mr_rim(x, y, w, h, 2 * u, u, MR_C_EDGE, 256)
+    -- Two small arrows say that it slides.
+    a = (110.0 + 80.0 * mr_sin(mr_sway * 2.4)) as u32
+    for k in 0 .. 5 * u do
+        mr_fill(x + 5 * u + k, y + h / 2 - k, 1, 2 * k + 1, MR_C_TEXT, a)
+        mr_fill(x + w - 5 * u - k, y + h / 2 - k, 1, 2 * k + 1, MR_C_TEXT, a)
+    end
+end
+
+proc mr_tab_lens() in any
+    u = mr_u_now()
+    b = &mr_bod
+    h = mr_row_h(u)
+    if mr_probe.on then
+        g = mr_probe.good
+        side = mr_leastu(30 * u, b.h / 4)
+        mr_pic_put(g, b.x, b.y, side, false)
+        mr_word_one(b.x + side + 4 * u, b.y, b.w - side - 34 * u, 10 * u, MR_W_KIND + g, u, MR_C_TEXT, MR_LEFT)
+        for l in 0 .. 3 do
+            var a: u32 = 70
+            if l < mr_probe.layer then a <- 256 elif l == mr_probe.layer then a <- 160 end
+            mr_fill(b.x + b.w - (3 - l) * 9 * u, b.y + u, 7 * u, 7 * u, mr_layer_color[l], a)
+        end
+        mr_word_para(b.x + side + 4 * u, b.y + 12 * u, b.w - side - 4 * u, side - 10 * u, MR_W_LENS_HOW, u, MR_C_QUIET, MR_LEFT)
+        mr_glass(b.x, b.y + side + 3 * u, b.w, b.h - side - 3 * u)
+        return
+    end
+    if mr_lens_got != MR_NONE then
+        g = mr_lens_got
+        room = b.h - h - 4 * u
+        side = mr_leastu(mr_leastu(room * 62 / 100, b.w * 36 / 100), 140 * u)
+        var tx = b.x + side + 8 * u
+        var ty = b.y + room * 16 / 100
+        var tw = b.w - side - 8 * u
+        if b.h > b.w then
+            mr_pic_put(g, b.x + (b.w - side) / 2, b.y, side, false)
+            tx <- b.x
+            ty <- b.y + side + 4 * u
+            tw <- b.w
+        else
+            mr_pic_put(g, b.x, b.y + (room - side) / 3, side, false)
+        end
+        mr_word_one(tx, ty, tw, 8 * (u + 1), MR_W_KIND + g, u + 1, MR_C_CHOSEN, MR_LEFT)
+        ty += 11 * (u + 1)
+        ty <- mr_word_para(tx, ty, tw, b.y + room - ty - 14 * u, MR_W_KIND_NOTE + g, u, MR_C_TEXT, MR_LEFT) + 3 * u
+        if mr_lens_gain > 0 then
+            mr_line_set(MR_W_GAIN_KNOW, MR_NONE, mr_lens_gain)
+            mr_line_one(tx, ty, tw, 8 * u, u, MR_C_FINE, MR_LEFT)
+        end
+        bw = mr_leastu(b.w, 150 * u)
+        var word = MR_W_GO_ON
+        if mr_good_new() != MR_NONE then word <- MR_W_LENS_NEXT end
+        mr_button_word(b.x + (b.w - bw) / 2, b.y + b.h - h, bw, h, MR_A_LENS, MR_NONE, true, word)
+        return
+    end
+    var any = false
+    for g in 0 .. MR_GOODS do
+        if mr_g[MR_G_STORE + g] > 0 then any <- true end
+    end
+    var say = MR_W_LENS_NONE
+    if any then say <- MR_W_LENS_ALL end
+    if mr_good_new() != MR_NONE then say <- MR_W_LENS_PICK end
+    y = mr_word_para(b.x, b.y, b.w, 34 * u, say, u, MR_C_TEXT, MR_LEFT) + 3 * u
+    var r: MrRect
+    mr_set_rect(&r, b.x, y, b.w, b.y + b.h - y)
+    mr_goods_grid(&r, MR_A_LENS, 0)
+end
+
+-- The twelve goods with what the store holds of them: for the lens those in the store, for the oven those analysed too, for the finds all.
+proc mr_goods_grid(r: @MrRect, act: u64, use_: u64) in any
+    u = mr_u_now()
+    mr_grid(r, MR_GOODS, 72 * u)
+    var c: MrRect
+    for g in 0 .. MR_GOODS do
+        n = mr_g[MR_G_STORE + g]
+        var on = true
+        var chosen = false
+        if use_ == 0 then on <- n > 0 end
+        if use_ == 1 then
+            on <- mr_sample_ready(g) or g == mr_ov_a or g == mr_ov_b
+            chosen <- g == mr_ov_a or g == mr_ov_b
+        end
+        if use_ == 2 then chosen <- g == mr_it_good end
+        mr_grid_cell(g, act, on, chosen, &c)
+        seen = mr_bit(MR_G_SEEN, g)
+        pad = c.w / 10 + 1
+        mr_pic_put(g, c.x + pad, c.y + pad / 2, c.w - 2 * pad, not seen)
+        if not on and seen then mr_plate(c.x, c.y, c.w, c.h, u, MR_C_SHEET, 120) end
+        if n > 0 then
+            mr_line_n <- 0
+            mr_line_number(n)
+            mr_line_one(c.x + u, c.y + c.h - 9 * u, c.w - 2 * u, 8 * u, u, MR_C_TEXT, MR_RIGHT)
+        end
+        if seen and n > 0 and not mr_bit(MR_G_KNOWN, g) then mr_plate(c.x + 2 * u, c.y + 2 * u, 5 * u, 5 * u, 1, MR_C_CHOSEN, 256) end
+        -- Beside the first good of the oven: those tried with it already.
+        if use_ == 1 and mr_ov_a != MR_NONE and g != mr_ov_a and mr_bit(MR_G_TRIED + mr_ov_a, g) then
+            for k in 0 .. 5 * u do
+                mr_fill(c.x + 3 * u + k, c.y + 3 * u + k, u, u, 0xFF9A7C, 220)
+                mr_fill(c.x + 8 * u - k, c.y + 3 * u + k, u, u, 0xFF9A7C, 220)
+            end
+        end
+    end
+end
+
+-- The building material the two goods in the oven make, when one found that out already.
+proc mr_oven_known() -> u64 in any
+    if mr_ov_a == MR_NONE or mr_ov_b == MR_NONE then return MR_NONE end
+    m = mr_mat_of(mr_ov_a, mr_ov_b)
+    if m == MR_NONE or not mr_bit(MR_G_MATS, m) then return MR_NONE end
+    return m
+end
+
+-- Whether a heat was tried with the two goods in the oven and was not the right one.
+proc mr_oven_tried(heat: u64) -> bool in any
+    if mr_ov_a == MR_NONE or mr_ov_b == MR_NONE then return false end
+    m = mr_mat_of(mr_ov_a, mr_ov_b)
+    return m != MR_NONE and mr_bit(MR_G_HEATS + m, heat) and not mr_bit(MR_G_MATS, m)
+end
+
+-- Whether the two goods were tried and make nothing at any heat.
+proc mr_oven_useless() -> bool in any
+    if mr_ov_a == MR_NONE or mr_ov_b == MR_NONE then return false end
+    return mr_bit(MR_G_TRIED + mr_ov_a, mr_ov_b) and mr_mat_of(mr_ov_a, mr_ov_b) == MR_NONE
+end
+
+-- The oven with its window: it glows while it works, and shows what came out.
+proc mr_oven_put(x: u64, y: u64, w: u64, h: u64) in any
+    if not mr_show then return end
+    u = mr_u_now()
+    mr_plate(x, y, w, h, 2 * u, 0x5C4650, 256)
+    mr_plate(x + 3 * u, y + 3 * u, w - 6 * u, h - 6 * u, u, 0x3A2A34, 256)
+    var glow = 0.10
+    if mr_ov_t > 0.0 then glow <- 0.25 + 0.75 * mr_sin((1.0 - mr_ov_t / MR_OVEN_SECS) * MR_PI) end
+    c = mr_mix(0x1C1014, mr_heat_color[mr_ov_heat % 3], (glow * 230.0) as u32)
+    ix = x + 6 * u
+    iy = y + 6 * u
+    iw = w - 12 * u
+    ih = h - 12 * u
+    mr_fill(ix, iy, iw, ih, c, 256)
+    side = mr_leastu(ih, iw / 2)
+    if mr_ov_t <= 0.0 and mr_ov_said != MR_NONE then
+        if mr_ov_said == MR_TR_NEW or mr_ov_said == MR_TR_KNOWN then
+            mr_swatch(ix + iw / 4, iy + ih / 6, iw / 2, ih * 2 / 3, mr_ov_mat)
+        else
+            mr_pic_put(MR_GD_DUST, ix + (iw - side) / 2, iy, side, true)
+        end
+        return
+    end
+    if mr_ov_a != MR_NONE then mr_pic_put(mr_ov_a, ix + iw / 2 - side, iy, side, false) end
+    if mr_ov_b != MR_NONE then mr_pic_put(mr_ov_b, ix + iw / 2, iy, side, false) end
+    if mr_ov_t > 0.0 then mr_fill(ix, iy, iw, ih, mr_heat_color[mr_ov_heat % 3], (glow * 110.0) as u32) end
+end
+
+proc mr_tab_oven() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    mr_share(&mr_bod, 48, 34, 6 * u, &mr_ra, &mr_rd)
+    mr_goods_grid(&mr_ra, MR_A_GOOD, 1)
+    mr_share_rest()
+    d = &mr_rd
+    gap = 3 * u
+    work = mr_ov_t > 0.0
+    both = mr_ov_a != MR_NONE and mr_ov_b != MR_NONE
+    known = mr_oven_known()
+    oh_ = mr_leastu(d.h - 2 * h - 2 * gap - 36 * u, 62 * u)
+    mr_oven_put(d.x, d.y, d.w, oh_)
+    var y = d.y + oh_ + gap
+    cw = (d.w - 2 * gap) / 3
+    for k in 0 .. 3 do
+        x = d.x + k * (cw + gap)
+        picked = mr_field(x, y, cw, h, MR_A_HEAT, k, not work)
+        mr_cell(x, y, cw, h, picked, not work)
+        mr_fill(x + 2 * u, y + h - 4 * u, cw - 4 * u, 2 * u, mr_heat_color[k], 256)
+        var c = MR_C_QUIET
+        if k == mr_ov_heat then
+            c <- MR_C_CHOSEN
+            mr_rim(x, y, cw, h, u, u, MR_C_HERE, 256)
+        end
+        if mr_oven_tried(k) then c <- MR_C_DIM end
+        mr_word_one(x + u, y, cw - 2 * u, h - 4 * u, MR_W_HEAT + k, u, c, MR_MID)
+        if mr_oven_tried(k) then mr_fill(x + cw / 5, y + (h - 4 * u) / 2, cw * 3 / 5, u, 0xFF9A7C, 256) end
+    end
+    y += h + gap
+    mr_button_word(d.x, y, d.w, h, MR_A_BAKE, 0, both and not work and known == MR_NONE and not mr_oven_useless() and mr_sample_ready(mr_ov_a) and mr_sample_ready(mr_ov_b), MR_W_BAKE)
+    y += h + gap
+    left = d.y + d.h - y
+    if work then
+        mr_word_para(d.x, y, d.w, left, MR_W_BAKING, u, MR_C_QUIET, MR_LEFT)
+    elif mr_ov_said != MR_NONE then
+        var c = MR_C_TEXT
+        if mr_ov_said == MR_TR_NEW then c <- MR_C_CHOSEN end
+        var name = MR_NONE
+        if mr_ov_mat != MR_NONE then name <- MR_W_MAT + mr_ov_mat end
+        mr_line_set(MR_W_TRY + mr_ov_said, name, 0)
+        if mr_ov_said == MR_TR_NOTHING and mr_ov_mat != MR_NONE then
+            mr_line_letter(' ')
+            mr_line_word(MR_W_MAT_HINT + mr_ov_mat)
+        end
+        mr_para(d.x, y, d.w, left, &mr_line[0], mr_line_n, u, c, MR_LEFT)
+    elif known != MR_NONE then
+        mr_line_set(MR_W_KNOWN_IT, MR_W_MAT + known, 0)
+        mr_para(d.x, y, d.w, left, &mr_line[0], mr_line_n, u, MR_C_FINE, MR_LEFT)
+    elif mr_oven_useless() then
+        mr_word_para(d.x, y, d.w, left, MR_W_TRIED_IT, u, MR_C_QUIET, MR_LEFT)
+    elif not mr_oven_ready() and not both then
+        var k = MR_W_OVEN_NONE
+        for g in 0 .. MR_GOODS do
+            if mr_sample_ready(g) then k <- MR_W_OVEN_MORE end
+        end
+        mr_word_para(d.x, y, d.w, left, k, u, MR_C_QUIET, MR_LEFT)
+    else
+        mr_word_para(d.x, y, d.w, left, MR_W_OVEN_HOW, u, MR_C_QUIET, MR_LEFT)
+    end
+end
+
+-- The twelve building materials: a sample of each one known, a question mark for one a hint speaks of, an empty page for the others.
+proc mr_tab_book() in any
+    u = mr_u_now()
+    mr_share(&mr_bod, 48, 38, 8 * u, &mr_ra, &mr_rd)
+    mr_grid(&mr_ra, MR_MATS, 70 * u)
+    var c: MrRect
+    for m in 0 .. MR_MATS do
+        mr_grid_cell(m, MR_A_ITEM, true, m == mr_it_mat, &c)
+        pad = c.w / 7 + 1
+        if mr_bit(MR_G_MATS, m) then
+            mr_swatch(c.x + pad, c.y + pad, c.w - 2 * pad, c.h - 2 * pad, m)
+        elif mr_bit(MR_G_HINTS, m) then
+            mark = "?"
+            mr_one(c.x, c.y, c.w, c.h, &mark.bytes[0], 1, 3 * u, MR_C_CHOSEN, MR_MID)
+        else
+            mr_plate(c.x + pad, c.y + pad, c.w - 2 * pad, c.h - 2 * pad, u, 0x2A1E28, 256)
+        end
+    end
+    mr_share_rest()
+    m = mr_it_mat
+    d = &mr_rd
+    var y = d.y
+    bottom = d.y + d.h
+    if not mr_bit(MR_G_MATS, m) then
+        var k = MR_W_SECRET
+        if mr_bit(MR_G_HINTS, m) then
+            k <- MR_W_MAT_HINT + m
+            mr_word_one(d.x, y, d.w, 8 * u, MR_W_HINT_WORD, u, MR_C_CHOSEN, MR_LEFT)
+            y += 13 * u
+        end
+        y <- mr_word_para(d.x, y, d.w, bottom - y, k, u, MR_C_TEXT, MR_LEFT) + 4 * u
+        if mr_g[MR_G_HEATS + m] == 0 then return end
+        mr_line_n <- 0
+        mr_line_word(MR_W_TRIED)
+        mr_line_letter(':')
+        for h in 0 .. 3 do
+            if not mr_bit(MR_G_HEATS + m, h) then continue end
+            mr_line_letter(' ')
+            mr_line_word(MR_W_HEAT + h)
+        end
+        if y + 8 * u <= bottom then mr_line_one(d.x, y, d.w, 8 * u, u, MR_C_QUIET, MR_LEFT) end
+        return
+    end
+    y <- mr_tell_picture(0, m + 1, false)
+    mr_word_one(d.x, y, d.w, 8 * u, MR_W_MAT + m, u, MR_C_CHOSEN, MR_LEFT)
+    y += 12 * u
+    mr_word_one(d.x, y, d.w, 8 * u, MR_W_STRENGTH + mr_mat_strength[m], u, MR_C_FINE, MR_LEFT)
+    y += 13 * u
+    -- What it is made of, and at which heat.
+    side = mr_leastu(24 * u, d.w / 5)
+    mr_pic_put(mr_pair_a[m], d.x, y, side, false)
+    plus = "+"
+    mr_one(d.x + side, y, 10 * u, side, &plus.bytes[0], 1, u, MR_C_QUIET, MR_MID)
+    mr_pic_put(mr_pair_b[m], d.x + side + 10 * u, y, side, false)
+    heat = mr_heat_of(mr_world.seed, m)
+    mr_word_one(d.x + 2 * side + 16 * u, y, d.w - 2 * side - 16 * u, side, MR_W_HEAT + heat, u, mr_heat_color[heat], MR_LEFT)
+    y += side + 5 * u
+    mr_word_para(d.x, y, d.w, bottom - y, MR_W_MAT_NOTE + m, u, MR_C_TEXT, MR_LEFT)
+end
+
+-- The rover's parts: what each brings, the knowledge it asks for and what it takes.
+proc mr_tab_rover() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    mr_share(&mr_bod, 45, 46, 8 * u, &mr_ra, &mr_rd)
+    a = &mr_ra
+    step = mr_leastu(a.h / MR_UPS, h + 4 * u)
+    for k in 0 .. MR_UPS do
+        y = a.y + k * step
+        high = step - u - 1
+        picked = mr_field(a.x, y, a.w, high, MR_A_ITEM, k, true)
+        mr_cell(a.x, y, a.w, high, picked, true)
+        if k == mr_it_up and not picked then mr_rim(a.x, y, a.w, high, u, u, MR_C_HERE, 256) end
+        var c = MR_C_QUIET
+        var sign = MR_IC_LOCK
+        if mr_up_open(k) then
+            c <- MR_C_TEXT
+            sign <- MR_IC_ROVER
+        end
+        if mr_up_has(k) then
+            c <- MR_C_FINE
+            sign <- MR_IC_CHECK
+        end
+        mr_sign(a.x + 3 * u, y + (high - 16 * u) / 2, sign, u, c, 256)
+        mr_word_one(a.x + 23 * u, y, a.w - 25 * u, high, MR_W_UP + k, u, c, MR_LEFT)
+    end
+    -- The rover's own name under its parts.
+    var name: [u8; 12]
+    n = mr_name_get(&name[0])
+    if n > 0 and a.h > MR_UPS * step + 22 * u then mr_one(a.x, a.y + MR_UPS * step + 4 * u, a.w, 16 * u, &name[0], n, u + 1, mr_suit_color[mr_prefs.suit % MR_SUITS], MR_MID) end
+    k = mr_it_up
+    d = &mr_rd
+    var y = d.y
+    mr_word_one(d.x, y, d.w, 8 * u, MR_W_UP + k, u, MR_C_CHOSEN, MR_LEFT)
+    y += 12 * u
+    foot = d.y + d.h - h
+    if mr_up_has(k) then
+        mr_word_para(d.x, y, d.w, foot - y, MR_W_UP_NOTE + k, u, MR_C_TEXT, MR_LEFT)
+        mr_word_one(d.x, foot, d.w, h, MR_W_FITTED, u, MR_C_FINE, MR_LEFT)
+        return
+    end
+    side = mr_leastu(20 * u, d.h / 5)
+    y <- mr_word_para(d.x, y, d.w, foot - y - side - 16 * u, MR_W_UP_NOTE + k, u, MR_C_TEXT, MR_LEFT) + 3 * u
+    if not mr_up_open(k) then
+        mr_line_set(MR_W_OPENS, MR_NONE, mr_up_know[k])
+        mr_para(d.x, y, d.w, foot - y, &mr_line[0], mr_line_n, u, MR_C_QUIET, MR_LEFT)
+        mr_line_n <- 0
+        mr_line_word(MR_W_KNOW)
+        mr_line_letter(' ')
+        mr_line_number(mr_g[MR_G_KNOW])
+        mr_line_one(d.x, foot, d.w, h, u, MR_C_CHOSEN, MR_LEFT)
+        return
+    end
+    x = mr_need(d.x, foot - side - 3 * u, side, mr_up_a[k], mr_up_an[k])
+    mr_need(x, foot - side - 3 * u, side, mr_up_b[k], mr_up_bn[k])
+    mr_button_word(d.x, foot, mr_leastu(d.w, 150 * u), h, MR_A_FIT, k, mr_up_can(k), MR_W_FIT)
+end
+
+-- The shelf with the keepsakes; the empty places say in which region one still lies.
+proc mr_tab_shelf() in any
+    u = mr_u_now()
+    mr_share(&mr_bod, 56, 48, 8 * u, &mr_ra, &mr_rd)
+    mr_grid(&mr_ra, MR_KEEPS, 60 * u)
+    var c: MrRect
+    for k in 0 .. MR_KEEPS do
+        has = mr_bit(MR_G_SHELF, k)
+        mr_grid_cell(k, MR_A_ITEM, true, k == mr_it_keep, &c)
+        pad = c.w / 12 + 1
+        mr_pic_put(MR_GOODS + k, c.x + pad, c.y + pad / 2, c.w - 2 * pad, not has)
+        mr_fill(c.x + u, c.y + c.h - 3 * u, c.w - 2 * u, u, 0x8C6448, 256)
+    end
+    mr_share_rest()
+    k = mr_it_keep
+    d = &mr_rd
+    has = mr_bit(MR_G_SHELF, k)
+    var y = mr_tell_picture(MR_GOODS + k, 0, not has)
+    if not has then
+        mr_line_set(MR_W_STILL_OUT, MR_W_REGION + k / 4, 0)
+        mr_para(d.x, y, d.w, d.y + d.h - y, &mr_line[0], mr_line_n, u, MR_C_QUIET, MR_LEFT)
+        return
+    end
+    mr_word_one(d.x, y, d.w, 8 * u, MR_W_KIND + MR_GOODS + k, u, MR_C_CHOSEN, MR_LEFT)
+    y += 12 * u
+    mr_word_para(d.x, y, d.w, d.y + d.h - y, MR_W_KIND_NOTE + MR_GOODS + k, u, MR_C_TEXT, MR_LEFT)
+end
+
+-- The finds: what each good is, how much of it there is, and where it lies.
+proc mr_tab_goods() in any
+    u = mr_u_now()
+    mr_share(&mr_bod, 48, 38, 8 * u, &mr_ra, &mr_rd)
+    mr_goods_grid(&mr_ra, MR_A_ITEM, 2)
+    mr_share_rest()
+    g = mr_it_good
+    d = &mr_rd
+    var y = mr_tell_picture(g, 0, not mr_bit(MR_G_SEEN, g))
+    mr_line_n <- 0
+    mr_line_word(MR_W_KNOW)
+    mr_line_letter(' ')
+    mr_line_number(mr_g[MR_G_KNOW])
+    foot = d.y + d.h - 10 * u
+    mr_line_one(d.x, foot, d.w, 8 * u, u, MR_C_FINE, MR_LEFT)
+    if not mr_bit(MR_G_SEEN, g) then
+        mr_word_para(d.x, y, d.w, foot - y, MR_W_NOT_MET, u, MR_C_QUIET, MR_LEFT)
+        return
+    end
+    mr_word_one(d.x, y, d.w, 8 * u, MR_W_KIND + g, u, MR_C_CHOSEN, MR_LEFT)
+    y += 12 * u
+    -- The regions with the most of it come first.
+    mr_line_n <- 0
+    mr_line_word(MR_W_LIES_IN)
+    mr_line_letter(':')
+    var last = MR_NONE
+    for n in 0 .. 2 do
+        var best = MR_NONE
+        for r in 0 .. MR_REGIONS do
+            if r == last or mr_lay[r * MR_GOODS + g] < 8 then continue end
+            if best == MR_NONE or mr_lay[r * MR_GOODS + g] > mr_lay[best * MR_GOODS + g] then best <- r end
+        end
+        if best == MR_NONE then break end
+        if n > 0 then mr_line_letter(',') end
+        mr_line_letter(' ')
+        mr_line_word(MR_W_REGION + best)
+        last <- best
+    end
+    y <- mr_para(d.x, y, d.w, 34 * u, &mr_line[0], mr_line_n, u, MR_C_QUIET, MR_LEFT) + 3 * u
+    if mr_bit(MR_G_KNOWN, g) then
+        mr_word_para(d.x, y, d.w, foot - y - 2 * u, MR_W_KIND_NOTE + g, u, MR_C_TEXT, MR_LEFT)
+    else
+        mr_word_para(d.x, y, d.w, foot - y - 2 * u, MR_W_NOT_LENSED, u, MR_C_TEXT, MR_LEFT)
+    end
+end
+
+-- The title of the board's sheet k, MR_GOAL_TALE the story's.
+proc mr_job_title(k: u64) -> u64 in any
+    if k < MR_JOBS then return MR_W_JOB + mr_task(k)[MR_J_KIND] end
+    t = mr_tale_now(mr_day)
+    if t == MR_NONE then return MR_W_STORY end
+    return MR_W_TALE + t
+end
+
+-- A row of the board: the goal's mark, the title, and how far it is.
+proc mr_job_row(k: u64, x: u64, y: u64, w: u64, h: u64) in any
+    u = mr_u_now()
+    picked = mr_field(x, y, w, h, MR_A_ITEM, k, true)
+    mr_cell(x, y, w, h, picked, true)
+    if k == mr_it_job and not picked then mr_rim(x, y, w, h, u, u, MR_C_HERE, 256) end
+    story = k == MR_GOAL_TALE
+    var c = MR_C_TEXT
+    if story then c <- MR_C_CHOSEN end
+    done = not story and mr_job_done(k)
+    if done then c <- MR_C_FINE end
+    if mr_goal_now() == k and mr_show then mr_diamond((x + 8 * u) as i64, (y + h / 2) as i64, 4 * u, MR_C_CHOSEN, 256) end
+    var right: u64 = 0
+    if done then
+        mr_sign(x + w - 18 * u, y + (h - 16 * u) / 2, MR_IC_CHECK, u, MR_C_FINE, 256)
+        right <- 20 * u
+    elif not story and mr_task(k)[MR_J_MANY] > 1 then
+        mr_line_n <- 0
+        mr_line_number(mr_task(k)[MR_J_STEP])
+        mr_line_letter('/')
+        mr_line_number(mr_task(k)[MR_J_MANY])
+        right <- 28 * u
+        mr_line_one(x + w - right, y, right - 3 * u, h, u, MR_C_QUIET, MR_RIGHT)
+    end
+    t = mr_job_title(k)
+    room = w - 18 * u - right
+    if mr_word_len(t) * 8 * u <= room then
+        mr_word_one(x + 16 * u, y, room, h, t, u, c, MR_LEFT)
+    else
+        -- A long title takes two lines, one over the other.
+        mr_word_para(x + 16 * u, y + (h - 19 * u) / 2, room, 20 * u, t, u, c, MR_LEFT)
+    end
+end
+
+-- The board: the story and the morning's three jobs, what each is about, and the way to it.
+proc mr_tab_jobs() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    mr_share(&mr_bod, 48, 34, 8 * u, &mr_ra, &mr_rd)
+    a = &mr_ra
+    step = mr_leastu(a.h / 4, h + 6 * u)
+    mr_job_row(MR_GOAL_TALE, a.x, a.y, a.w, step - u - 1)
+    for k in 0 .. MR_JOBS do mr_job_row(k, a.x, a.y + (k + 1) * step, a.w, step - u - 1) end
+    if a.h > 4 * step + 24 * u then mr_word_room(a.x, a.y + 4 * step + 4 * u, a.w, a.h - 4 * step - 4 * u, MR_W_AS_YOU_LIKE, u, MR_C_DIM, MR_LEFT) end
+    k = mr_it_job
+    d = &mr_rd
+    foot = d.y + d.h - h
+    var y = d.y
+    if k == MR_GOAL_TALE then
+        t = mr_tale_now(mr_day)
+        var text = MR_W_LATER
+        if t != MR_NONE then
+            text <- MR_W_TALE_TEXT + t
+        elif mr_g[MR_G_TALE] >= MR_TALES then
+            text <- MR_W_TALE_DONE + MR_TALES - 1
+        end
+        y <- mr_word_para(d.x, y, d.w, foot - y - 2 * u, text, u, MR_C_TEXT, MR_LEFT) + 5 * u
+        if t == MR_NONE then return end
+    else
+        j = mr_task(k)
+        kind = j[MR_J_KIND]
+        if j[MR_J_DONE] != 0 then
+            mr_word_para(d.x, y, d.w, foot - y, MR_W_JOB_DONE + kind, u, MR_C_FINE, MR_LEFT)
+            return
+        end
+        var name = MR_NONE
+        if kind == MR_JK_BRING then name <- MR_W_KIND + j[MR_J_WHAT] end
+        if kind == MR_JK_PHOTO then name <- MR_W_MOTIF + j[MR_J_WHAT] end
+        mr_line_set(MR_W_JOB_TEXT + kind, name, j[MR_J_MANY])
+        y <- mr_para(d.x, y, d.w, foot - y - 2 * u, &mr_line[0], mr_line_n, u, MR_C_TEXT, MR_LEFT) + 4 * u
+        if kind == MR_JK_BRING then
+            side = 26 * u
+            if y + side + 3 * u <= foot then
+                mr_pic_put(j[MR_J_WHAT], d.x, y, side, not mr_bit(MR_G_SEEN, j[MR_J_WHAT]))
+                y += side + 4 * u
+            end
+        end
+    end
+    shown = mr_goal_now() == k
+    var word = MR_W_SHOW_WAY
+    if shown then word <- MR_W_WAY_SHOWN end
+    mr_button_word(d.x, mr_leastu(y, foot), mr_leastu(d.w, 170 * u), h, MR_A_GOAL, k, true, word)
+end
+
+-- The entry n of what was noticed: first the story's ends, then the events with their answers, then the nights; its kind, 0 when there is none, and its number in mr_seen_k.
+proc mr_seen_at(n: u64) -> u64 in any
+    tales = mr_leastu(mr_g[MR_G_TALE], MR_TALES)
+    var left = n
+    if left < tales then
+        mr_seen_k <- left
+        return 1
+    end
+    left -= tales
+    for k in 0 .. MR_EVENTS do
+        if (mr_g[MR_G_ANSWERS] >> (k * 2)) & 3 == 0 then continue end
+        if left == 0 then
+            mr_seen_k <- k
+            return 2
+        end
+        left -= 1
+    end
+    for k in 0 .. MR_NIGHTS do
+        if not mr_bit(MR_G_NIGHT_SEEN, k) then continue end
+        if left == 0 then
+            mr_seen_k <- k
+            return 3
+        end
+        left -= 1
+    end
+    return 0
+end
+
+proc mr_seen_count() -> u64 in any
+    var n: u64 = mr_leastu(mr_g[MR_G_TALE], MR_TALES) + mr_bits(mr_g[MR_G_NIGHT_SEEN])
+    for k in 0 .. MR_EVENTS do
+        if (mr_g[MR_G_ANSWERS] >> (k * 2)) & 3 != 0 then n += 1 end
+    end
+    return n
+end
+
+-- What was noticed, one to a page like in a diary.
+proc mr_tab_seen() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    b = &mr_bod
+    n = mr_seen_count()
+    if n == 0 then
+        mr_word_para(b.x, b.y, b.w, b.h, MR_W_SEEN_NONE, u, MR_C_QUIET, MR_LEFT)
+        return
+    end
+    if mr_it_seen >= n then mr_it_seen <- n - 1 end
+    kind = mr_seen_at(mr_it_seen)
+    k = mr_seen_k
+    foot = b.y + b.h - h
+    var y = b.y + 2 * u
+    var head = MR_W_AT_NIGHT
+    if kind == 1 then head <- MR_W_TALE + k end
+    if kind == 2 then head <- MR_W_ON_THE_WAY end
+    mr_word_one(b.x, y, b.w, 8 * u, head, u, MR_C_CHOSEN, MR_LEFT)
+    y += 14 * u
+    if kind == 1 then
+        y <- mr_word_para(b.x, y, b.w, foot - y, MR_W_TALE_DONE + k, u, MR_C_TEXT, MR_LEFT)
+    elif kind == 3 then
+        y <- mr_word_para(b.x, y, b.w, foot - y, MR_W_NIGHT + k, u, MR_C_TEXT, MR_LEFT)
+    else
+        a = ((mr_g[MR_G_ANSWERS] >> (k * 2)) & 3) - 1
+        third = (foot - y) / 5
+        y <- mr_word_para(b.x, y, b.w, third * 2, MR_W_EVENT + k, u, MR_C_TEXT, MR_LEFT) + 4 * u
+        mr_line_set(MR_W_YOU_DID, MR_W_ANSWER + k * 3 + a, 0)
+        y <- mr_para(b.x, y, b.w, third, &mr_line[0], mr_line_n, u, MR_C_FINE, MR_LEFT) + 4 * u
+        mr_word_para(b.x, y, b.w, foot - y, MR_W_AFTER + k * 3 + a, u, MR_C_TEXT, MR_LEFT)
+    end
+    wide = mr_leastu(h * 2, b.w / 3)
+    mr_button_turn(b.x, foot, wide, h, 0, mr_it_seen > 0)
+    mr_button_turn(b.x + b.w - wide, foot, wide, h, 1, mr_it_seen + 1 < n)
+    mr_line_n <- 0
+    mr_line_number(mr_it_seen + 1)
+    mr_line_letter('/')
+    mr_line_number(n)
+    mr_line_one(b.x + wide, foot, b.w - 2 * wide, h, u, MR_C_QUIET, MR_MID)
+end
+
+-- A button with an arrow to the left for 0 or to the right for 1.
+proc mr_button_turn(x: u64, y: u64, w: u64, h: u64, way: u64, on: bool) in any
+    u = mr_u_now()
+    picked = mr_field(x, y, w, h, MR_A_FLIP, way, on)
+    mr_cell(x, y, w, h, picked, on)
+    var c = MR_C_TEXT
+    if not on then c <- MR_C_DIM end
+    if picked then c <- MR_C_CHOSEN end
+    for k in 0 .. 5 * u do
+        if way == 0 then mr_fill(x + w / 2 - 3 * u + k, y + h / 2 - k, 1, 2 * k + 1, c, 256) else mr_fill(x + w / 2 + 3 * u - k, y + h / 2 - k, 1, 2 * k + 1, c, 256) end
+    end
+end
+
+-- Draws the land as it is known into the map's picture: its colours with the light from the north-west, and dark paper where nobody has been.
+proc mr_chart_make(w: @MrWorld) in any
+    step = MR_SPAN / MR_CHART as f64
+    for j in 0 .. MR_CHART do
+        z = MR_SPAN - (j as f64 + 0.5) * step
+        for i in 0 .. MR_CHART do
+            x = (i as f64 + 0.5) * step
+            k = mr_point_at(x, z)
+            var gx = 0.0
+            var gz = 0.0
+            mr_rise(w, x, z, &gx, &gz)
+            f = mr_clampf(0.98 + (gx - gz) * 0.55, 0.55, 1.35)
+            c = w.col[k]
+            land = mr_pack(mr_red(c) * f, mr_green(c) * f, mr_blue(c) * f)
+            -- How many of the squares around were seen, so that the edge of what is known is soft.
+            var s = 0.0
+            side = MR_SPAN / MR_MAP_SIDE as f64
+            px = x / side - 0.5
+            pz = z / side - 0.5
+            i0 = mr_floorf(px)
+            j0 = mr_floorf(pz)
+            for b in 0 .. 2 do
+                for a in 0 .. 2 do
+                    ci = i0 + a as f64
+                    cj = j0 + b as f64
+                    if ci < 0.0 or cj < 0.0 or not mr_map_seen(ci as u64, cj as u64) then continue end
+                    s += (1.0 - mr_absf(px - ci)) * (1.0 - mr_absf(pz - cj))
+                end
+            end
+            t = mr_soft(s * 1.3)
+            fog = mr_mix(0x33262F, land, 26)
+            mr_chart[j * MR_CHART + i] <- mr_mix(fog, land, (t * 256.0) as u32)
+        end
+    end
+end
+
+-- Where a place of the land lies on a map of side s at (x, y), across and down.
+proc mr_chart_x(x: u64, s: u64, at: f64) -> i64 in any
+    return x as i64 + (at / MR_SPAN * s as f64) as i64
+end
+
+proc mr_chart_y(y: u64, s: u64, at: f64) -> i64 in any
+    return y as i64 + ((1.0 - at / MR_SPAN) * s as f64) as i64
+end
+
+-- The map: the land, the base, the rover, the houses, the goals and the player with the way they look.
+proc mr_map_put(w: @MrWorld, x: u64, y: u64, s: u64) in any
+    if not mr_show then return end
+    u = mr_u_now()
+    for j in 0 .. s do
+        src = &mr_chart[(j * MR_CHART / s) * MR_CHART]
+        row = &mr_out[(y + j) * mr_ow + x]
+        for i in 0 .. s do row[i] <- src[i * MR_CHART / s] end
+    end
+    mr_rim(x, y, s, s, 0, u, MR_C_EDGE, 256)
+    for r in 0 .. MR_REGIONS do
+        cx = w.cx[r]
+        cz = mr_minf(w.cz[r], 1800.0)
+        if not mr_map_seen(mr_map_at(cx), mr_map_at(cz)) then continue end
+        half = (mr_word_len(MR_W_REGION + r) * 4) as i64
+        var tx = mr_chart_x(x, s, cx)
+        if tx - half < x as i64 + 3 then tx <- x as i64 + 3 + half end
+        if tx + half > (x + s) as i64 - 3 then tx <- (x + s) as i64 - 3 - half end
+        mr_write_mid(tx, mr_chart_y(y, s, cz) - 12, MR_W_REGION + r, 1, MR_C_TITLE, 235)
+    end
+    for m in 0 .. MR_MODS do
+        if not mr_stands(m) then continue end
+        mr_rect(mr_chart_x(x, s, mr_mod_x(w, m)) - u as i64, mr_chart_y(y, s, mr_mod_z(w, m)) - u as i64, 2 * u + 1, 2 * u + 1, mr_mat_now[mr_part(m, 0) - 1], 256)
+    end
+    mr_dot(mr_chart_x(x, s, w.base_x) as f64, mr_chart_y(y, s, w.base_z) as f64, (3 * u) as f64 + 1.0, 0x1A1420, 220.0)
+    mr_dot(mr_chart_x(x, s, w.base_x) as f64, mr_chart_y(y, s, w.base_z) as f64, (3 * u) as f64, MR_C_HERE, 256.0)
+    for i in 0 .. mr_spied_n do
+        f = &mr_find[mr_spied[i]]
+        mr_dot(mr_chart_x(x, s, f.x) as f64, mr_chart_y(y, s, f.z) as f64, (2 * u) as f64, 0xFFC0E0, 256.0)
+    end
+    goal = mr_goal_now()
+    for q in 0 .. 4 do
+        -- The goal shown is drawn last, over the others.
+        k = (goal + 1 + q) % 4
+        var gx = 0.0
+        var gz = 0.0
+        if goal == MR_NONE and q > 3 then continue end
+        if not mr_goal_place(w, k, &gx, &gz) then continue end
+        px = mr_chart_x(x, s, gx)
+        py = mr_chart_y(y, s, gz)
+        if k < MR_JOBS and mr_task(k)[MR_J_KIND] == MR_JK_PROBE and mr_task(k)[MR_J_STEP] == 0 then
+            rad = MR_PROBE_R / MR_SPAN * s as f64
+            for a in 0 .. 40 do mr_rect(px + (mr_sin(a as f64 * 0.157) * rad) as i64, py + (mr_cos(a as f64 * 0.157) * rad) as i64, u, u, 0xF6ECDC, 220) end
+        end
+        if k == goal then
+            mr_diamond(px, py, 4 * u + 2, 0x1A1420, 230)
+            mr_diamond(px, py, 4 * u, MR_C_CHOSEN, 256)
+        else
+            mr_diamond(px, py, 3 * u + 1, 0x1A1420, 200)
+            mr_diamond(px, py, 2 * u + 1, 0xF6ECDC, 230)
+        end
+    end
+    if mr_mode == MR_M_FOOT then mr_dot(mr_chart_x(x, s, mr_rv.x) as f64, mr_chart_y(y, s, mr_rv.z) as f64, (2 * u) as f64, 0xF08A2C, 256.0) end
+    mx = mr_chart_x(x, s, mr_me.x)
+    my = mr_chart_y(y, s, mr_me.z)
+    for k in 0 .. 7 * u do
+        t = k as f64
+        mr_rect(mx + (mr_sin(mr_eye.want_yaw) * t) as i64, my - (mr_cos(mr_eye.want_yaw) * t) as i64, u, u, 0xFFFFFF, 256)
+    end
+    mr_dot(mx as f64 + 0.5, my as f64 + 0.5, (2 * u) as f64 + 1.5, 0x1A1420, 230.0)
+    mr_dot(mx as f64 + 0.5, my as f64 + 0.5, (2 * u) as f64 + 0.5, mr_suit_color[mr_prefs.suit % MR_SUITS], 256.0)
+end
+
+proc mr_tab_map(w: @MrWorld) in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    b = &mr_bod
+    gap = 6 * u
+    var s = b.h
+    var lx = b.x
+    var ly = b.y
+    var lw = b.w
+    if b.w > b.h + 120 * u then
+        if s > b.w * 62 / 100 then s <- b.w * 62 / 100 end
+        lx <- b.x + s + gap
+        lw <- b.w - s - gap
+    else
+        s <- mr_leastu(b.w, b.h - 4 * (h + u) - 12 * u)
+        ly <- b.y + s + gap
+    end
+    mr_map_put(w, b.x, b.y, s)
+    if ly > b.y then mr_rim(b.x, b.y, s, s, 0, 1, MR_C_EDGE, 256) end
+    step = mr_leastu((b.y + b.h - ly) / 4, h + 4 * u)
+    mr_job_row(MR_GOAL_TALE, lx, ly, lw, step - u - 1)
+    for k in 0 .. MR_JOBS do mr_job_row(k, lx, ly + (k + 1) * step, lw, step - u - 1) end
+    -- What the dots mean, where there is room for it.
+    y = ly + 4 * step + 4 * u
+    if y + 3 * 13 * u > b.y + b.h then return end
+    for i in 0 .. 3 do
+        var c = mr_suit_color[mr_prefs.suit % MR_SUITS]
+        var word = MR_W_YOU
+        if i == 1 then
+            c <- MR_C_HERE
+            word <- MR_W_BASE
+        end
+        if i == 2 then
+            c <- 0xF08A2C
+            word <- MR_W_ROVER
+        end
+        yy = y + i * 13 * u
+        if mr_show then mr_dot((lx + 6 * u) as f64, (yy + 4 * u) as f64, (3 * u) as f64, c, 256.0) end
+        mr_word_one(lx + 14 * u, yy, lw - 14 * u, 8 * u, word, u, MR_C_QUIET, MR_LEFT)
+    end
+end
+
+-- The camera of the building page: a slow circle around the house, which stands in the part of the window the page leaves free.
+proc mr_build_eye(w: @MrWorld) in any
+    m = mr_bd_m
+    x = mr_mod_x(w, m)
+    z = mr_mod_z(w, m)
+    h = mr_mod_h[m] as f64 / 10.0
+    r = mr_mod_r[m] as f64 / 10.0
+    u = mr_u_now()
+    e = &mr_eye
+    size = mr_maxf(h, r * 1.5)
+    var d = 4.0 + size * 1.6
+    a = mr_atan2(w.base_x - x, w.base_z - z) + 0.55 * mr_sin(mr_bd_turn * 0.16) + 0.15
+    var side = 0.0
+    var down = 0.0
+    if mr_ow > mr_oh then
+        -- The page covers the right: the house moves into the middle of what is left.
+        side <- mr_build_wide(u) as f64 * 0.5 / (mr_ow as f64 * 0.80)
+        if mr_oh * 2 < mr_ow then d <- d * 1.25 end
+    else
+        down <- 0.42
+        d <- d * 1.3
+    end
+    e.x <- x + mr_sin(a) * d
+    e.z <- z + mr_cos(a) * d
+    e.y <- w.base_y + 1.8 + size * 0.55
+    e.yaw <- mr_wrap(a + MR_PI + side)
+    e.pitch <- -mr_atan2(e.y - w.base_y - h * 0.45, d) - down
+end
+
+-- The building page's width beside the house.
+proc mr_build_wide(u: u64) -> u64 in any
+    return mr_leastu(MR_BUILD_WIDE * u + 8, mr_ow * 56 / 100)
+end
+
+proc mr_page_build() in any
+    u = mr_u_now()
+    m = mr_bd_m
+    s = &mr_sht
+    if mr_ow > mr_oh then
+        w = mr_build_wide(u)
+        var top = 8 * u
+        if mr_oh < 300 then top <- 4 end
+        mr_set_rect(s, mr_ow - w - top, top, w, mr_leastu(mr_oh - 2 * top, 290 * u))
+        if not mr_mod_open(m) then s.h <- mr_leastu(s.h, 150 * u) end
+        s.y <- (mr_oh - s.h) / 2
+    else
+        tall = mr_leastu(mr_oh * 56 / 100, 330 * u)
+        mr_set_rect(s, 4, mr_oh - tall - 4, mr_ow - 8, tall)
+    end
+    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 232)
+    mr_rim(s.x, s.y, s.w, s.h, 2 * u, 1, MR_C_EDGE, 200)
+    g = 4 * u + 1
+    mr_set_rect(&mr_bod, s.x + g, s.y + g, s.w - 2 * g, s.h - 2 * g)
+    h = mr_row_h(u)
+    mr_head_plain(MR_W_MOD + m)
+    b = &mr_bod
+    gap = 2 * u + 1
+    foot = b.y + b.h - h
+    if not mr_mod_open(m) then
+        y = mr_word_para(b.x, b.y, b.w, b.h * 45 / 100, MR_W_MOD_NOTE + m, u, MR_C_TEXT, MR_LEFT) + 5 * u
+        mr_line_set(MR_W_OPENS, MR_NONE, mr_mod_know[m])
+        y2 = mr_para(b.x, y, b.w, 24 * u, &mr_line[0], mr_line_n, u, MR_C_CHOSEN, MR_LEFT) + 2 * u
+        mr_line_n <- 0
+        mr_line_word(MR_W_KNOW)
+        mr_line_letter(' ')
+        mr_line_number(mr_g[MR_G_KNOW])
+        mr_line_one(b.x, y2, b.w, 8 * u, u, MR_C_FINE, MR_LEFT)
+        return
+    end
+    -- The three parts, each with a sample of what it is of.
+    cw = (b.w - 2 * gap) / 3
+    ph = h + 5 * u
+    for p in 0 .. 3 do
+        x = b.x + p * (cw + gap)
+        picked = mr_field(x, b.y, cw, ph, MR_A_PART, p, true)
+        mr_cell(x, b.y, cw, ph, picked, true)
+        k = mr_part(m, p)
+        var room = ph
+        if k != 0 then
+            room <- ph - 10 * u
+            mr_swatch(x + 2 * u, b.y + ph - 9 * u, cw - 4 * u, 7 * u, k - 1)
+        end
+        var c = MR_C_QUIET
+        if p == mr_bd_p then
+            c <- MR_C_CHOSEN
+            mr_rim(x, b.y, cw, ph, u, u, MR_C_HERE, 256)
+        end
+        mr_word_one(x + u, b.y + u, cw - 2 * u, room - u, MR_W_PART + p, u, c, MR_MID)
+    end
+    var y = b.y + ph + 2 * gap
+    if mr_g[MR_G_MATS] == 0 then
+        mr_word_para(b.x, y, b.w, foot - y, MR_W_NO_MATS, u, MR_C_TEXT, MR_LEFT)
+        return
+    end
+    -- The building materials known so far.
+    n = mr_bits(mr_g[MR_G_MATS])
+    var cells = n
+    if cells < 6 then cells <- 6 end
+    var r: MrRect
+    room = foot - y - 52 * u
+    mr_set_rect(&r, b.x, y, b.w, mr_leastu(room, 92 * u))
+    mr_grid(&r, cells, 44 * u)
+    var i: u64 = 0
+    var c: MrRect
+    edge = 1 + u
+    for k in 0 .. MR_MATS do
+        if not mr_bit(MR_G_MATS, k) then continue end
+        mr_set_rect(&c, mr_gx + (i % mr_gcols) * mr_gside, mr_gy0 + (i / mr_gcols) * mr_gside, mr_gside - edge, mr_gside - edge)
+        picked = mr_field(c.x, c.y, c.w, c.h, MR_A_MAT, k, true)
+        mr_cell(c.x, c.y, c.w, c.h, picked, true)
+        mr_swatch(c.x + 3 * u, c.y + 3 * u, c.w - 6 * u, c.h - 6 * u, k)
+        if k == mr_bd_mat and not picked then mr_rim(c.x, c.y, c.w, c.h, u, u, MR_C_HERE, 256) end
+        i += 1
+    end
+    y += ((i + mr_gcols - 1) / mr_gcols) * mr_gside + 2 * u
+    k = mr_bd_mat
+    if k != MR_NONE then
+        y += 2 * u
+        mr_word_one(b.x, y, b.w, 8 * u, MR_W_MAT + k, u, MR_C_TEXT, MR_LEFT)
+        y += 11 * u
+        -- Its strength and the one the house likes: in the same green when they agree.
+        likes = mr_mod_likes[m]
+        var sc = MR_C_QUIET
+        if mr_mat_strength[k] == likes then sc <- MR_C_FINE end
+        used = mr_word_one(b.x, y, b.w / 2, 8 * u, MR_W_STRENGTH + mr_mat_strength[k], u, sc, MR_LEFT)
+        mr_line_n <- 0
+        mr_line_letter('(')
+        mr_line_word(MR_W_LIKES)
+        mr_line_letter(' ')
+        mr_line_word(MR_W_STRENGTH + likes)
+        mr_line_letter(')')
+        if used + 8 * u + mr_line_n * 8 * u <= b.w then mr_line_one(b.x + used + 8 * u, y, b.w - used - 8 * u, 8 * u, u, sc, MR_LEFT) end
+        y += 11 * u
+        cost = mr_part_cost(m, mr_bd_p)
+        side = 18 * u
+        x = mr_need(b.x, y, side, mr_pair_a[k], cost)
+        mr_need(x, y, side, mr_pair_b[k], cost)
+        y += side + 6 * u
+        if foot > y + 12 * u then mr_word_room(b.x, y, b.w, foot - y - 2 * u, MR_W_MOD_HELP + m, u, MR_C_DIM, MR_LEFT) end
+    end
+    var word = MR_W_BUILD
+    if mr_part(m, mr_bd_p) != 0 then word <- MR_W_REBUILD end
+    if k != MR_NONE and mr_part(m, mr_bd_p) == k + 1 then word <- MR_W_STANDS end
+    mr_button_word(b.x, foot, b.w, h, MR_A_BUILD, 0, k != MR_NONE and mr_part_can(m, mr_bd_p, k), word)
+end

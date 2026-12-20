@@ -123,7 +123,148 @@ const MR_W_EVENT: u64 = MR_W_TALE_DONE + MR_TALES
 const MR_W_ANSWER: u64 = MR_W_EVENT + MR_EVENTS
 const MR_W_AFTER: u64 = MR_W_ANSWER + MR_EVENTS * 3
 const MR_W_NIGHT: u64 = MR_W_AFTER + MR_EVENTS * 3
-const MR_WORDS: u64 = MR_W_NIGHT + MR_NIGHTS
+-- The texts of the screens: the menus and slots, the pages of the lab and the notebook, building, the short hints of the first days, and the keys with what they do.
+const MR_W_SCREENS: u64 = MR_W_NIGHT + MR_NIGHTS
+const MR_W_WORLDS: u64 = MR_W_SCREENS + 0
+const MR_W_SETTINGS: u64 = MR_W_SCREENS + 1
+const MR_W_KEYS: u64 = MR_W_SCREENS + 2
+const MR_W_BACK: u64 = MR_W_SCREENS + 3
+const MR_W_ON: u64 = MR_W_SCREENS + 4
+const MR_W_OFF: u64 = MR_W_SCREENS + 5
+const MR_W_PLACE: u64 = MR_W_SCREENS + 6
+const MR_W_EMPTY: u64 = MR_W_SCREENS + 7
+const MR_W_START_HERE: u64 = MR_W_SCREENS + 8
+const MR_W_ASK_AWAY: u64 = MR_W_SCREENS + 9
+const MR_W_YES_AWAY: u64 = MR_W_SCREENS + 10
+const MR_W_BROKEN: u64 = MR_W_SCREENS + 11
+const MR_W_HOUSES: u64 = MR_W_SCREENS + 12
+const MR_W_NO_NAME: u64 = MR_W_SCREENS + 13
+const MR_W_BEGIN: u64 = MR_W_SCREENS + 14
+const MR_W_GO_OUT: u64 = MR_W_SCREENS + 15
+const MR_W_GO_ON: u64 = MR_W_SCREENS + 16
+const MR_W_YOUR_SUIT: u64 = MR_W_SCREENS + 17
+const MR_W_VOLUME: u64 = MR_W_SCREENS + 18
+const MR_W_PICK_NAME: u64 = MR_W_SCREENS + 19
+const MR_W_NAME_1: u64 = MR_W_SCREENS + 20
+const MR_W_NAME_2: u64 = MR_W_SCREENS + 21
+const MR_W_NAME_3: u64 = MR_W_SCREENS + 22
+const MR_W_NAME_4: u64 = MR_W_SCREENS + 23
+const MR_W_NAME_5: u64 = MR_W_SCREENS + 24
+const MR_W_NAME_6: u64 = MR_W_SCREENS + 25
+const MR_W_LANG_EN: u64 = MR_W_SCREENS + 26
+const MR_W_LANG_DE: u64 = MR_W_SCREENS + 27
+const MR_W_AWAY: u64 = MR_W_SCREENS + 28
+const MR_W_FROM_NEWER: u64 = MR_W_SCREENS + 29
+const MR_W_STAYS: u64 = MR_W_SCREENS + 30
+const MR_W_PAGES: u64 = MR_W_SCREENS + 31
+const MR_W_TAB_LENS: u64 = MR_W_PAGES + 0
+const MR_W_TAB_OVEN: u64 = MR_W_PAGES + 1
+const MR_W_TAB_BOOK: u64 = MR_W_PAGES + 2
+const MR_W_TAB_ROVER: u64 = MR_W_PAGES + 3
+const MR_W_TAB_SHELF: u64 = MR_W_PAGES + 4
+const MR_W_TAB_MAP: u64 = MR_W_PAGES + 5
+const MR_W_TAB_JOBS: u64 = MR_W_PAGES + 6
+const MR_W_TAB_GOODS: u64 = MR_W_PAGES + 7
+const MR_W_TAB_SEEN: u64 = MR_W_PAGES + 8
+const MR_W_LENS_HOW: u64 = MR_W_PAGES + 9
+const MR_W_LENS_PICK: u64 = MR_W_PAGES + 10
+const MR_W_LENS_NONE: u64 = MR_W_PAGES + 11
+const MR_W_LENS_ALL: u64 = MR_W_PAGES + 12
+const MR_W_LENS_NEXT: u64 = MR_W_PAGES + 13
+const MR_W_NEW_ONE: u64 = MR_W_PAGES + 14
+const MR_W_GAIN_KNOW: u64 = MR_W_PAGES + 15
+const MR_W_GAIN_ENERGY: u64 = MR_W_PAGES + 16
+const MR_W_GAIN_GOOD: u64 = MR_W_PAGES + 17
+const MR_W_GAIN_MIXED: u64 = MR_W_PAGES + 18
+const MR_W_OVEN_HOW: u64 = MR_W_PAGES + 19
+const MR_W_OVEN_NONE: u64 = MR_W_PAGES + 20
+const MR_W_OVEN_MORE: u64 = MR_W_PAGES + 21
+const MR_W_BAKE: u64 = MR_W_PAGES + 22
+const MR_W_BAKING: u64 = MR_W_PAGES + 23
+const MR_W_TRIED_IT: u64 = MR_W_PAGES + 24
+const MR_W_KNOWN_IT: u64 = MR_W_PAGES + 25
+const MR_W_SECRET: u64 = MR_W_PAGES + 26
+const MR_W_MADE_OF: u64 = MR_W_PAGES + 27
+const MR_W_TRIED: u64 = MR_W_PAGES + 28
+const MR_W_FIT: u64 = MR_W_PAGES + 29
+const MR_W_FITTED: u64 = MR_W_PAGES + 30
+const MR_W_NEEDS: u64 = MR_W_PAGES + 31
+const MR_W_IN_STORE: u64 = MR_W_PAGES + 32
+const MR_W_STILL_OUT: u64 = MR_W_PAGES + 33
+const MR_W_NOT_MET: u64 = MR_W_PAGES + 34
+const MR_W_LIES_IN: u64 = MR_W_PAGES + 35
+const MR_W_STORY: u64 = MR_W_PAGES + 36
+const MR_W_SHOW_WAY: u64 = MR_W_PAGES + 37
+const MR_W_WAY_SHOWN: u64 = MR_W_PAGES + 38
+const MR_W_FINISHED_ONE: u64 = MR_W_PAGES + 39
+const MR_W_AS_YOU_LIKE: u64 = MR_W_PAGES + 40
+const MR_W_SEEN_NONE: u64 = MR_W_PAGES + 41
+const MR_W_YOU_DID: u64 = MR_W_PAGES + 42
+const MR_W_AT_NIGHT: u64 = MR_W_PAGES + 43
+const MR_W_ON_THE_WAY: u64 = MR_W_PAGES + 44
+const MR_W_UNSEEN: u64 = MR_W_PAGES + 45
+const MR_W_YOU: u64 = MR_W_PAGES + 46
+const MR_W_BASE: u64 = MR_W_PAGES + 47
+const MR_W_HINT_WORD: u64 = MR_W_PAGES + 48
+const MR_W_NOT_LENSED: u64 = MR_W_PAGES + 49
+const MR_W_BUILDING: u64 = MR_W_PAGES + 50
+const MR_W_LIKES: u64 = MR_W_BUILDING + 0
+const MR_W_BUILD: u64 = MR_W_BUILDING + 1
+const MR_W_REBUILD: u64 = MR_W_BUILDING + 2
+const MR_W_STANDS: u64 = MR_W_BUILDING + 3
+const MR_W_NO_MATS: u64 = MR_W_BUILDING + 4
+const MR_W_PART_BUILT: u64 = MR_W_BUILDING + 5
+const MR_W_HOUSE_UP: u64 = MR_W_BUILDING + 6
+const MR_W_HINT_BOARD: u64 = MR_W_BUILDING + 7
+const MR_W_HINT_INSIDE: u64 = MR_W_BUILDING + 8
+const MR_W_HINT_BUILD: u64 = MR_W_BUILDING + 9
+const MR_W_HINT_VISIT: u64 = MR_W_BUILDING + 10
+const MR_W_HINT_LOOK: u64 = MR_W_BUILDING + 11
+const MR_W_PRESS_KEYS: u64 = MR_W_BUILDING + 12
+const MR_W_TEACH: u64 = MR_W_BUILDING + 13
+const MR_W_T_GO: u64 = MR_W_TEACH + 0
+const MR_W_T_SCAN: u64 = MR_W_TEACH + 1
+const MR_W_T_ROVER: u64 = MR_W_TEACH + 2
+const MR_W_T_LAB: u64 = MR_W_TEACH + 3
+const MR_W_T_MAP: u64 = MR_W_TEACH + 4
+const MR_W_T_SLEEP: u64 = MR_W_TEACH + 5
+const MR_W_T_BUILD: u64 = MR_W_TEACH + 6
+const MR_W_T_ENERGY: u64 = MR_W_TEACH + 7
+const MR_W_T_EVENT: u64 = MR_W_TEACH + 8
+const MR_W_T_BOARD: u64 = MR_W_TEACH + 9
+const MR_W_T_GO_FINGER: u64 = MR_W_TEACH + 10
+const MR_W_T_MAP_FINGER: u64 = MR_W_TEACH + 11
+const MR_W_HELP: u64 = MR_W_TEACH + 12
+const MR_W_K_GO: u64 = MR_W_HELP + 0
+const MR_W_K_LOOK: u64 = MR_W_HELP + 1
+const MR_W_K_RUN: u64 = MR_W_HELP + 2
+const MR_W_K_JUMP: u64 = MR_W_HELP + 3
+const MR_W_K_USE: u64 = MR_W_HELP + 4
+const MR_W_K_SCAN: u64 = MR_W_HELP + 5
+const MR_W_K_CALL: u64 = MR_W_HELP + 6
+const MR_W_K_MAP: u64 = MR_W_HELP + 7
+const MR_W_K_BOOK: u64 = MR_W_HELP + 8
+const MR_W_K_MENU: u64 = MR_W_HELP + 9
+const MR_W_K_FULL: u64 = MR_W_HELP + 10
+const MR_W_D_GO: u64 = MR_W_HELP + 11
+const MR_W_D_LOOK: u64 = MR_W_HELP + 12
+const MR_W_D_RUN: u64 = MR_W_HELP + 13
+const MR_W_D_JUMP: u64 = MR_W_HELP + 14
+const MR_W_D_USE: u64 = MR_W_HELP + 15
+const MR_W_D_SCAN: u64 = MR_W_HELP + 16
+const MR_W_D_CALL: u64 = MR_W_HELP + 17
+const MR_W_D_MAP: u64 = MR_W_HELP + 18
+const MR_W_D_BOOK: u64 = MR_W_HELP + 19
+const MR_W_D_MENU: u64 = MR_W_HELP + 20
+const MR_W_D_FULL: u64 = MR_W_HELP + 21
+const MR_W_F_LEFT: u64 = MR_W_HELP + 22
+const MR_W_F_RIGHT: u64 = MR_W_HELP + 23
+const MR_W_DF_LEFT: u64 = MR_W_HELP + 24
+const MR_W_DF_RIGHT: u64 = MR_W_HELP + 25
+const MR_W_DF_BOOK: u64 = MR_W_HELP + 26
+const MR_W_F_ARROW: u64 = MR_W_HELP + 27
+const MR_W_F_BOOK: u64 = MR_W_HELP + 28
+const MR_WORDS: u64 = MR_W_HELP + 29
 
 const MR_LETTERS: u64 = 65536
 
@@ -244,6 +385,15 @@ proc mr_line_count(p: @u8, n: u64, cols: u64) -> u64 in any
     return lines
 end
 
+-- The fewest letters to a line that still take no more lines than cols letters do, so that lines in the middle end up about as long as each other.
+proc mr_line_even(p: @u8, n: u64, cols: u64) -> u64 in any
+    lines = mr_line_count(p, n, cols)
+    var c = cols
+    if lines < 2 then return c end
+    while c > 12 and mr_line_count(p, n, c - 1) == lines do c -= 1 end
+    return c
+end
+
 -- Takes every text in; called once at the start.
 proc mr_words_init() in any
     mr_letter_n <- 0
@@ -262,6 +412,11 @@ proc mr_words_init() in any
     mr_words_answers()
     mr_words_after()
     mr_words_nights()
+    mr_words_screens()
+    mr_words_pages()
+    mr_words_building()
+    mr_words_teach()
+    mr_words_help()
     mr_group(MR_WORDS)
 end
 
@@ -848,4 +1003,159 @@ proc mr_words_nights() in any
     mr_t(s, "You dreamt of a house on Mars. In the morning the sketch lies beside the bed.", "Du hast von einem Haus auf dem Mars geträumt. Am Morgen liegt die Skizze neben dem Bett.")
     mr_t(s, "The big basalt block has fallen over in the night. Into pieces that are just right.", "Der große Basaltblock ist in der Nacht umgefallen. In genau passende Stücke.")
     mr_t(s, "It knocked, shortly before five. Nobody was outside, but the dust lay differently.", "Kurz vor fünf hat es geklopft. Draußen war niemand, aber der Staub lag anders.")
+end
+
+proc mr_words_screens() in any
+    mr_group(MR_W_SCREENS)
+    mr_t(MR_F_ROW, "WORLDS", "WELTEN")
+    mr_t(MR_F_ROW, "SETTINGS", "EINSTELLUNGEN")
+    mr_t(MR_F_ROW, "HOW TO PLAY", "STEUERUNG")
+    mr_t(MR_F_ROW, "BACK", "ZURÜCK")
+    mr_t(MR_F_ROW, "ON", "AN")
+    mr_t(MR_F_ROW, "OFF", "AUS")
+    mr_t(MR_F_ROW, "WORLD #", "WELT #")
+    mr_t(MR_F_ROW, "STILL EMPTY", "NOCH LEER")
+    mr_t(MR_F_ROW, "BEGIN HERE", "HIER BEGINNEN")
+    mr_t(MR_F_LINE, "DELETE THIS WORLD FOR GOOD?", "DIESE WELT FÜR IMMER LÖSCHEN?")
+    mr_t(MR_F_ROW, "YES, DELETE IT", "JA, LÖSCHEN")
+    mr_t(MR_F_ROW, "DAMAGED", "BESCHÄDIGT")
+    mr_t(MR_F_ROW, "HOUSES", "HÄUSER")
+    mr_t(MR_F_ROW, "WITHOUT A NAME", "OHNE NAMEN")
+    mr_t(MR_F_ROW, "OFF WE GO", "LOS GEHT ES")
+    mr_t(MR_F_ROW, "GO OUT", "HINAUSGEHEN")
+    mr_t(MR_F_ROW, "GO ON", "WEITERGEHEN")
+    mr_t(MR_F_ROW, "YOUR SUIT", "DEIN ANZUG")
+    mr_t(MR_F_ROW, "VOLUME", "LAUTSTÄRKE")
+    mr_t(MR_F_LINE, "TYPE A NAME OR PICK ONE", "TIPPE EINEN NAMEN ODER WÄHLE")
+    mr_t(MR_F_NAME, "Pebble", "Kiesel")
+    mr_t(MR_F_NAME, "Biscuit", "Krümel")
+    mr_t(MR_F_NAME, "Rumble", "Rumpel")
+    mr_t(MR_F_NAME, "Button", "Knopf")
+    mr_t(MR_F_NAME, "Mocha", "Mokka")
+    mr_t(MR_F_NAME, "Bumblebee", "Hummel")
+    mr_t(MR_F_ROW, "ENGLISH", "ENGLISH")
+    mr_t(MR_F_ROW, "DEUTSCH", "DEUTSCH")
+    mr_t(MR_F_ROW, "DELETE", "LÖSCHEN")
+    mr_t(MR_F_ROW, "NEWER VERSION", "NEUERE VERSION")
+    mr_t(MR_F_ROW, "STAYS AS IT IS", "BLEIBT, WIE SIE IST")
+end
+
+proc mr_words_pages() in any
+    mr_group(MR_W_PAGES)
+    mr_t(MR_F_ROW, "LENS", "LINSE")
+    mr_t(MR_F_ROW, "OVEN", "OFEN")
+    mr_t(MR_F_ROW, "MATERIALS", "WERKSTOFFE")
+    mr_t(MR_F_ROW, "ROVER", "ROVER")
+    mr_t(MR_F_ROW, "SHELF", "REGAL")
+    mr_t(MR_F_ROW, "MAP", "KARTE")
+    mr_t(MR_F_ROW, "JOBS", "AUFTRÄGE")
+    mr_t(MR_F_ROW, "FINDS", "FUNDE")
+    mr_t(MR_F_ROW, "NOTICED", "BEMERKT")
+    mr_t(MR_F_NOTE, "Slide the bright lines onto the pale ones.", "Schieb die hellen Linien auf die blassen.")
+    mr_t(MR_F_NOTE, "What goes under the lens?", "Was soll unter die Linse?")
+    mr_t(MR_F_NOTE, "The lens is bored. Bring something in from outside.", "Die Linse langweilt sich. Bring ihr etwas von draußen mit.")
+    mr_t(MR_F_NOTE, "All of it known already. Looking again is allowed.", "Alles schon bekannt. Noch einmal hinschauen ist erlaubt.")
+    mr_t(MR_F_ROW, "NEXT SAMPLE", "NÄCHSTE PROBE")
+    mr_t(MR_F_ROW, "NEW", "NEU")
+    mr_t(MR_F_NOTE, "Knowledge: +#", "Wissen: +#")
+    mr_t(MR_F_NOTE, "Energy: +#", "Energie: +#")
+    mr_t(MR_F_NOTE, "%: +#", "%: +#")
+    mr_t(MR_F_NOTE, "Pieces for the store: +#", "Stücke fürs Lager: +#")
+    mr_t(MR_F_NOTE, "Two materials and a heat. Whatever goes wrong leaves a hint.", "Zwei Stoffe und eine Hitze. Was schiefgeht, lässt einen Hinweis da.")
+    mr_t(MR_F_NOTE, "Only what has been under the lens goes into the oven.", "In den Ofen kommt nur, was schon unter der Linse lag.")
+    mr_t(MR_F_NOTE, "It takes two. One more find, and the oven can begin.", "Es braucht zwei. Noch ein Fund, und der Ofen kann loslegen.")
+    mr_t(MR_F_ROW, "BAKE", "BACKEN")
+    mr_t(MR_F_NOTE, "The oven hums to itself.", "Der Ofen summt vor sich hin.")
+    mr_t(MR_F_NOTE, "Tried before. It did not become anything.", "Schon probiert. Es ist nichts daraus geworden.")
+    mr_t(MR_F_NOTE, "That makes: %.", "Daraus wird: %.")
+    mr_t(MR_F_NOTE, "An empty page. Somebody will think of something.", "Eine leere Seite. Jemandem wird schon etwas einfallen.")
+    mr_t(MR_F_ROW, "MADE OF", "GEMACHT AUS")
+    mr_t(MR_F_ROW, "TRIED", "PROBIERT")
+    mr_t(MR_F_ROW, "FIT IT", "EINBAUEN")
+    mr_t(MR_F_ROW, "FITTED", "EINGEBAUT")
+    mr_t(MR_F_ROW, "NEEDS", "BRAUCHT")
+    mr_t(MR_F_ROW, "IN THE STORE", "IM LAGER")
+    mr_t(MR_F_NOTE, "Still lying out there somewhere. Region: %.", "Liegt noch irgendwo da draußen. Gegend: %.")
+    mr_t(MR_F_NOTE, "You have not met yet.", "Ihr kennt euch noch nicht.")
+    mr_t(MR_F_ROW, "LIES IN", "LIEGT IN")
+    mr_t(MR_F_ROW, "STORY", "GESCHICHTE")
+    mr_t(MR_F_ROW, "SHOW THE WAY", "WEG ZEIGEN")
+    mr_t(MR_F_ROW, "WAY IS MARKED", "WEG IST MARKIERT")
+    mr_t(MR_F_ROW, "DONE", "ERLEDIGT")
+    mr_t(MR_F_NOTE, "Take what you like. Nobody is counting.", "Nimm, was dir gefällt. Niemand zählt mit.")
+    mr_t(MR_F_NOTE, "Still empty. Things get noticed along the way.", "Noch leer. Bemerkt wird unterwegs.")
+    mr_t(MR_F_NOTE, "You: %.", "Du: %.")
+    mr_t(MR_F_ROW, "OVER NIGHT", "ÜBER NACHT")
+    mr_t(MR_F_ROW, "ON THE WAY", "UNTERWEGS")
+    mr_t(MR_F_ROW, "NOT SEEN YET", "NOCH NICHT GESEHEN")
+    mr_t(MR_F_ROW, "YOU", "DU")
+    mr_t(MR_F_ROW, "BASE", "BASIS")
+    mr_t(MR_F_ROW, "HINT", "HINWEIS")
+    mr_t(MR_F_NOTE, "The lens in the lab would like to see it.", "Die Linse im Labor würde das gern sehen.")
+end
+
+proc mr_words_building() in any
+    mr_group(MR_W_BUILDING)
+    mr_t(MR_F_ROW, "LIKES IT", "MAG ES")
+    mr_t(MR_F_ROW, "BUILD", "BAUEN")
+    mr_t(MR_F_ROW, "REBUILD", "UMBAUEN")
+    mr_t(MR_F_ROW, "STANDS", "STEHT")
+    mr_t(MR_F_NOTE, "First a building material, then a house. The oven in the lab helps.", "Erst ein Werkstoff, dann ein Haus. Der Ofen im Labor hilft.")
+    mr_t(MR_F_NOTE, "Built: %.", "Gebaut: %.")
+    mr_t(MR_F_NOTE, "It stands: %.", "Es steht: %.")
+    mr_t(MR_F_LINE, "E  LOOK AT THE BOARD", "E  AUFTRÄGE ANSEHEN")
+    mr_t(MR_F_LINE, "E  INTO THE LAB", "E  INS LABOR")
+    mr_t(MR_F_LINE, "E  BUILD: %", "E  BAUEN: %")
+    mr_t(MR_F_LINE, "E  VISIT: %", "E  BESUCHEN: %")
+    mr_t(MR_F_LINE, "E  LOOK CLOSER", "E  GENAUER HINSEHEN")
+    mr_t(MR_F_HELP, "ESC: CLOSE   TAB: NEXT PAGE   ARROWS AND ENTER: CHOOSE", "ESC: SCHLIESSEN   TAB: NÄCHSTE SEITE   PFEILE UND ENTER: WÄHLEN")
+end
+
+proc mr_words_teach() in any
+    mr_group(MR_W_TEACH)
+    mr_t(MR_F_NOTE, "W, A, S and D or the arrows take you along. The mouse looks around.", "W, A, S und D oder die Pfeile bringen dich voran. Die Maus schaut sich um.")
+    mr_t(MR_F_NOTE, "F sends out a pulse. What lies around answers with a light.", "F schickt einen Puls los. Was herumliegt, antwortet mit einem Licht.")
+    mr_t(MR_F_NOTE, "The rover is faster than you and glad of company. E gets in, R calls it.", "Der Rover ist schneller als du und freut sich über Gesellschaft. E steigt ein, R ruft ihn.")
+    mr_t(MR_F_NOTE, "Enough for the lab. The golden mark leads there.", "Genug fürs Labor. Das goldene Zeichen führt hin.")
+    mr_t(MR_F_NOTE, "M opens the map, Tab the notebook. Both like to be looked at.", "M öffnet die Karte, Tab das Notizbuch. Beide lassen sich gern ansehen.")
+    mr_t(MR_F_NOTE, "It is getting late. At the door of the dome you sleep until morning.", "Es wird spät. An der Tür der Kuppel schläfst du bis zum Morgen.")
+    mr_t(MR_F_NOTE, "Little flags stand around the base. That is where the new houses will be.", "Rund um die Basis stehen kleine Fähnchen. Dort kommen die neuen Häuser hin.")
+    mr_t(MR_F_NOTE, "Close to the base your energy comes back by itself.", "Nahe der Basis kommt deine Energie von allein zurück.")
+    mr_t(MR_F_NOTE, "Something glimmers close by. Have a look, or leave it be.", "Ganz in der Nähe schimmert etwas. Schau hin oder lass es.")
+    mr_t(MR_F_NOTE, "New jobs hang on the board beside the door, for whoever feels like it.", "Am Brett neben der Tür hängen neue Aufträge, für den, der mag.")
+    mr_t(MR_F_NOTE, "Drag on the left to walk, drag on the right to look around.", "Links ziehen zum Gehen, rechts ziehen zum Umsehen.")
+    mr_t(MR_F_NOTE, "The book at the top holds the map and your notes.", "Im Buch oben stecken die Karte und deine Notizen.")
+end
+
+proc mr_words_help() in any
+    mr_group(MR_W_HELP)
+    mr_t(MR_F_ROW, "WASD, ARROWS", "WASD, PFEILE")
+    mr_t(MR_F_ROW, "MOUSE", "MAUS")
+    mr_t(MR_F_ROW, "SHIFT", "UMSCHALT")
+    mr_t(MR_F_ROW, "SPACE", "LEERTASTE")
+    mr_t(MR_F_ROW, "E", "E")
+    mr_t(MR_F_ROW, "F", "F")
+    mr_t(MR_F_ROW, "R", "R")
+    mr_t(MR_F_ROW, "M", "M")
+    mr_t(MR_F_ROW, "TAB", "TAB")
+    mr_t(MR_F_ROW, "ESC", "ESC")
+    mr_t(MR_F_ROW, "F11", "F11")
+    mr_t(MR_F_LINE, "go and drive", "gehen und fahren")
+    mr_t(MR_F_LINE, "look around", "umsehen")
+    mr_t(MR_F_LINE, "run", "laufen")
+    mr_t(MR_F_LINE, "jump, brake the rover", "springen, Rover bremsen")
+    mr_t(MR_F_LINE, "take, use, get in and out", "nehmen, benutzen, ein, aus")
+    mr_t(MR_F_LINE, "scanner", "Scanner")
+    mr_t(MR_F_LINE, "call the rover", "Rover rufen")
+    mr_t(MR_F_LINE, "map", "Karte")
+    mr_t(MR_F_LINE, "notebook", "Notizbuch")
+    mr_t(MR_F_LINE, "menu and music", "Menü und Musik")
+    mr_t(MR_F_LINE, "whole screen", "ganzer Bildschirm")
+    mr_t(MR_F_ROW, "LEFT HALF", "LINKE HÄLFTE")
+    mr_t(MR_F_ROW, "RIGHT HALF", "RECHTE HÄLFTE")
+    mr_t(MR_F_LINE, "drag: go, far: run", "ziehen: gehen, weit: laufen")
+    mr_t(MR_F_LINE, "drag: look around", "ziehen: umsehen")
+    mr_t(MR_F_LINE, "map and notes", "Karte und Notizen")
+    mr_t(MR_F_ROW, "ARROW", "PFEIL")
+    mr_t(MR_F_ROW, "BOOK", "BUCH")
 end

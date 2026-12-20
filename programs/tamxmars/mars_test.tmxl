@@ -1,7 +1,6 @@
--- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour and size, 11 the inner picture grown to the window, 12 a saved world back and forth and one of the first format, 13 ten thousand damaged files refused, 14 the settings, 15 the places on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
+-- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, pages_test.tmxl the pages, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour, size and weather with a station of every kind of house, the finds and the things of the jobs, 11 the inner picture grown to the window, 12 a saved world back and forth and one of the first and one of the second format, 13 ten thousand damaged files refused, 14 the settings, 15 the places of the display on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
 
 use "screens.tmxl"
-use "sound.tmxl"
 
 const T_PX: u64 = 1048576
 const T_GUARD: u64 = 4096
@@ -460,7 +459,7 @@ proc t_edges() -> u64 in any
             var v: [f64; 9]
             for k in 0 .. 9 do v[k] <- mr_range(&t_rng, -400.0, 400.0) end
             mr_tri_view(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], 200)
-            mr_spot_put(mr_range(&t_rng, -200.0, 600.0), mr_range(&t_rng, -200.0, 500.0), mr_range(&t_rng, 0.0, 300.0), mr_range(&t_rng, 0.0, 50.0), 0xFFFFFF, 200.0, (mr_next(&t_rng) % 3) as u32)
+            mr_spot_put(mr_range(&t_rng, -200.0, 600.0), mr_range(&t_rng, -200.0, 500.0), mr_range(&t_rng, 0.0, 300.0), mr_range(&t_rng, 0.0, 50.0), 0xFFFFFF, 200.0, (mr_next(&t_rng) % 4) as u32)
             mr_star_put(mr_range(&t_rng, -50.0, 500.0), mr_range(&t_rng, -50.0, 400.0), 0xFFFFFF, 200)
         end
         mr_raster_all(&t_px[T_GUARD], &t_zb[T_GUARD])
@@ -469,11 +468,26 @@ proc t_edges() -> u64 in any
     return 0
 end
 
+-- A station for scene n: nothing, houses half built, or all ten whole, of materials that change.
+proc t_station(w: @MrWorld, n: u64) in any
+    for k in 0 .. MR_PARTS_N do
+        mr_g[MR_G_PARTS + k] <- 0
+        if n % 3 == 1 and (k + n) % 2 == 0 then mr_g[MR_G_PARTS + k] <- 1 + (k + n) % MR_MATS end
+        if n % 3 == 2 then mr_g[MR_G_PARTS + k] <- 1 + (k * 5 + n) % MR_MATS end
+    end
+    for m in 0 .. MR_MODS do
+        mr_g[MR_G_BUILT + m] <- 0
+        if n % 3 == 2 then mr_g[MR_G_BUILT + m] <- 1 end
+    end
+    mr_station_solids(w)
+end
+
 -- 10: whole scenes over a day at windows of phones and PCs: the lists hold everything, nothing leaves the picture, and no point stays unpainted.
 proc t_scenes() -> u64 in any
     w = &mr_world
     mr_world_make(w, 3)
     mr_world_fill(w)
+    mr_houses_use(3)
     mr_words_init()
     mr_shapes_init()
     mr_stars_init()
@@ -482,15 +496,18 @@ proc t_scenes() -> u64 in any
     mr_stay_new(w, 0)
     for i in 0 .. MR_SKY_COLS * MR_SKY_ROWS * 3 do mr_sky[i] <- 0.0 end
     mr_prefs_default(&mr_prefs)
-    mr_kept <- MR_SV_GOOD
-    for n in 0 .. 48 do
+    for n in 0 .. 72 do
         k = n % 7
         mr_lang <- n % 2
-        mr_hour <- n as f64 * 0.5
+        mr_hour <- (n % 48) as f64 * 0.5
+        mr_weather <- n % MR_WEATHERS
+        t_station(w, n)
         t_clear()
         if n % 4 == 0 then
             mr_mode <- MR_M_FOOT
             mr_walker_place(w, w.cx[n / 4 % 6], mr_minf(w.cz[n / 4 % 6], 1900.0), 0.0)
+            -- Every other time before the base, with all its houses in sight.
+            if n % 8 == 0 then mr_walker_place(w, w.base_x + mr_sin(n as f64) * 75.0, w.base_z + mr_cos(n as f64) * 75.0, 0.0) end
         end
         if n % 4 == 2 then
             mr_rover_place(w, mr_me.x + 5.0, mr_me.z, 1.0)
@@ -499,36 +516,67 @@ proc t_scenes() -> u64 in any
             t_in.ahead <- 1.0
         end
         mr_eye_place(w, n as f64)
+        if n % 8 == 0 then mr_eye_place(w, mr_atan2(w.base_x - mr_me.x, w.base_z - mr_me.z)) end
         mr_eye.want_pitch <- (n % 5) as f64 * 0.2 - 0.6
+        if n % 8 == 0 then mr_eye.want_pitch <- -0.2 end
         for i in 0 .. 30 do
             mr_ev_n <- 0
             mr_sway += MR_DT
             mr_step(w, &t_in)
             mr_dust_step(w)
         end
+        -- A find of each kind around the figure, a job of each kind beside it, and an event that waits.
+        for i in 0 .. MR_KINDS do
+            f = &mr_find[i * 18]
+            f.kind <- i
+            f.x <- mr_me.x + mr_sin(i as f64) * (2.0 + i as f64)
+            f.z <- mr_me.z + mr_cos(i as f64) * (2.0 + i as f64)
+        end
+        for q in 0 .. MR_JOBS do
+            j = mr_task(q)
+            j[MR_J_KIND] <- (n + q) % MR_JOB_KINDS
+            j[MR_J_MANY] <- 4
+            j[MR_J_STEP] <- n % 4
+            j[MR_J_DONE] <- n / 4 % 2
+            for i in 0 .. 4 do mr_job_put(j, i, mr_me.x + 6.0 + i as f64 * 9.0, mr_me.z + 12.0 + (i % 2) as f64 * 5.0) end
+        end
+        mr_spark_k <- n % MR_EVENTS
+        mr_spark_x <- mr_me.x - 4.0
+        mr_spark_z <- mr_me.z + 5.0
+        mr_goal_on <- true
+        mr_goal_x <- mr_me.x + 30.0
+        mr_goal_z <- mr_me.z + 60.0
+        mr_g[MR_G_CARGO_N] <- n % 17
+        for i in 0 .. MR_CARGO_MOST do mr_g[MR_G_CARGO + i] <- (n + i * 5) % MR_KINDS end
+        mr_g[MR_G_UPS] <- n % 64
         if n % 3 == 0 then mr_scan_here() end
+        mr_scan_t <- mr_scan_t - (n % 5) as f64 * 0.5
         e = &mr_eye
         t_guard_fill(0)
         mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, t_ws[k], t_hs[k])
         mr_scene(w, n, true)
-        if mr_tris >= 12000 or mr_spots >= MR_SPOTS then return t_fail(10, 100 + n) end
+        if mr_tris >= 13000 or mr_spots >= MR_SPOTS then return t_fail(10, 100 + n) end
         mr_raster_all(&t_px[T_GUARD], &t_zb[T_GUARD])
         if mr_bins_lost != 0 then return t_fail(10, 200 + n) end
         mr_write_on(&t_px[T_GUARD], t_ws[k], t_hs[k])
-        mr_state <- n % 4
         -- The longest kind of message, a find at the figure's feet for the hint, and little energy.
-        mr_say(MR_W_EVENT + n % MR_EVENTS)
+        mr_say_clear()
+        mr_say_big_one(MR_W_WEATHER + n % 6, MR_W_EVENT + n % MR_EVENTS)
+        mr_say(MR_W_FULL)
         mr_find[0].x <- mr_me.x
         mr_find[0].z <- mr_me.z
-        mr_g[MR_G_ENERGY] <- n * 2 * MR_PERCENT
+        mr_g[MR_G_ENERGY] <- (n % 48) * 2 * MR_PERCENT
+        mr_touch_on <- n % 2 == 0
         mr_screens_step(w, 0.5)
-        mr_draw_screens(w)
+        mr_draw_hud(w)
         if not t_guard_whole(t_ws[k] * t_hs[k]) then return t_fail(10, 300 + n) end
         for i in 0 .. t_ws[k] * t_hs[k] do
             if t_px[T_GUARD + i] == T_MARK then return t_fail(10, 400 + n) end
         end
     end
-    mr_state <- MR_ST_PLAY
+    mr_touch_on <- false
+    mr_weather <- MR_WE_CLEAR
+    mr_spark_k <- MR_NONE
     return 0
 end
 
@@ -611,6 +659,7 @@ proc t_keep() -> u64 in any
             t_table(n)
             -- Modules around the base would push the figure of this test aside.
             for m in 0 .. MR_MODS do mr_g[MR_G_BUILT + m] <- 0 end
+            for m in 0 .. MR_PARTS_N do mr_g[MR_G_PARTS + m] <- 0 end
         end
         mr_save_take(w, n % MR_SUITS, n * 77, 20000 + n, &t_s1)
         if mr_g[MR_G_DATE] != 20000 + n then return t_fail(12, 6) end
@@ -642,7 +691,24 @@ proc t_keep() -> u64 in any
     if mr_g[MR_G_ENERGY] != MR_FULL or mr_g[MR_G_MORNING] != 7 or mr_tale_now(7) != 0 or mr_g[MR_G_SET_1] == 0 or mr_g[MR_G_DATE] != 0 then return t_fail(12, 22) end
     -- It is saved in the new format from then on.
     mr_save_take(w, 3, 1, 20100, &t_s1)
-    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 2 or t_g2[MR_G_DATE] != 20100 then return t_fail(12, 23) end
+    mr_g[MR_G_GOAL] <- 2
+    mr_g[MR_G_MAP + 3] <- 0xF0F0
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 3 or t_g2[MR_G_DATE] != 20100 then return t_fail(12, 23) end
+    if t_g2[MR_G_GOAL] != 2 or t_g2[MR_G_MAP + 3] != 0xF0F0 then return t_fail(12, 24) end
+    -- A file of the second format is the same without what the screens remember, which begins empty.
+    two = MR_SAVE_WORDS_2 * 8
+    mr_put64(&t_a[0], 8, 2)
+    mr_put64(&t_a[0], 16, two)
+    mr_put64(&t_a[0], 24, mr_save_sum(&t_a[0], 2, two))
+    if mr_save_read(&t_a[0], MR_SAVE_HEAD + two, &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 2 then return t_fail(12, 25) end
+    for k in 0 .. MR_G_WORDS do
+        var want = mr_g[k]
+        if k >= MR_G_WORDS_2 then want <- 0 end
+        if t_g2[k] != want then return t_fail(12, 26) end
+    end
+    if mr_save_read(&t_a[0], MR_SAVE_HEAD + two + 8, &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(12, 27) end
+    mr_save_give(w, &t_s2, &t_g2[0])
+    if mr_g[MR_G_DATE] != 20100 or mr_g[MR_G_GOAL] != 0 then return t_fail(12, 28) end
     return 0
 end
 
@@ -713,24 +779,36 @@ end
 
 proc t_prefs() -> u64 in any
     mr_prefs_default(&t_f)
-    t_f.music <- 0
+    if t_f.lang != 2 then return t_fail(14, 1) end
+    -- No language yet is not written down, so that the next start asks again.
+    var n = mr_prefs_write(&t_f, &t_a[0])
+    mr_prefs_read(&t_a[0], n, &t_f)
+    if t_f.lang != 2 then return t_fail(14, 2) end
+    t_f.music <- 10
     t_f.effects <- 10
-    t_f.mouse <- 7
+    t_f.mouse <- 10
     t_f.suit <- 5
     t_f.lang <- 1
-    n = mr_prefs_write(&t_f, &t_a[0])
-    if n > 64 then return t_fail(14, 1) end
+    t_f.slot <- 2
+    t_f.tune <- 0
+    n <- mr_prefs_write(&t_f, &t_a[0])
+    if n > 80 then return t_fail(14, 3) end
     mr_prefs_default(&t_f)
     mr_prefs_read(&t_a[0], n, &t_f)
-    if t_f.music != 0 or t_f.effects != 10 or t_f.mouse != 7 or t_f.suit != 5 or t_f.lang != 1 then return t_fail(14, 2) end
+    if t_f.music != 10 or t_f.effects != 10 or t_f.mouse != 10 or t_f.suit != 5 or t_f.lang != 1 or t_f.slot != 2 or t_f.tune != 0 then return t_fail(14, 4) end
+    -- The settings of the first version know neither language nor slot.
+    old = "music 8\neffects 7\nmouse 5\nsuit 3\n"
+    mr_prefs_default(&t_f)
+    mr_prefs_read(&old.bytes[0], old.len, &t_f)
+    if t_f.effects != 7 or t_f.suit != 3 or t_f.lang != 2 or t_f.slot != 0 or t_f.tune != 1 then return t_fail(14, 5) end
     -- Garbage changes nothing beyond the bounds.
     mr_stream(&t_rng, 14, 14)
     for k in 0 .. 500 do
-        for i in 0 .. 64 do
+        for i in 0 .. 80 do
             if mr_next(&t_rng) % 4 == 0 then t_a[i] <- mr_next(&t_rng) as u8 end
         end
-        mr_prefs_read(&t_a[0], 64, &t_f)
-        if t_f.music > 10 or t_f.effects > 10 or t_f.mouse > 10 or t_f.mouse == 0 or t_f.suit >= MR_SUITS or t_f.lang > 1 then return t_fail(14, 3) end
+        mr_prefs_read(&t_a[0], 80, &t_f)
+        if t_f.music > 10 or t_f.effects > 10 or t_f.mouse > 10 or t_f.mouse == 0 or t_f.suit >= MR_SUITS or t_f.lang > 2 or t_f.slot >= MR_SLOTS or t_f.tune > 1 then return t_fail(14, 6) end
     end
     return 0
 end
@@ -739,38 +817,37 @@ proc t_inside(r: @MrRect, w: u64, h: u64) -> bool in any
     return r.w > 0 and r.h > 0 and r.x + r.w <= w and r.y + r.h <= h
 end
 
--- 15: on every window the menus end inside it, every row is found again at its own height, the clock and the compass do not meet, and the fingers' buttons are large enough and keep off each other, the hint and the compass.
+-- 15: on every window the clock, the energy with the largest cargo, the compass with its marks and the goal's metres, the line of the hint and the fingers' buttons lie inside it and keep off each other, the messages have room, and the title stands over its menu.
 proc t_places() -> u64 in any
     for i in 0 .. 9 do
         w = t_ws[i]
         h = t_hs[i]
         u = mr_ui_of(w, h)
-        for items in 2 ..= 8 do
+        for items in 2 ..= 6 do
             top = mr_menu_top(w, h, u, items)
-            row = mr_menu_row(h, u)
-            if top + items * row > h then return t_fail(15, 10 + i) end
-            for k in 0 .. items do
-                if mr_menu_at(top + k * row + row / 2, w, h, u, items) != k then return t_fail(15, 20 + i) end
-            end
-            if top > 0 and mr_menu_at(top - 1, w, h, u, items) < items then return t_fail(15, 30 + i) end
+            if top + items * mr_row_h(u) > h then return t_fail(15, 10 + i) end
+            if mr_row_h(u) < MR_FINGER then return t_fail(15, 20 + i) end
             s = mr_title_size(w, h, u, items)
-            if s * 72 > w then return t_fail(15, 40 + i) end
+            if s * 72 > w or mr_title_y(w, h, u, items) + 10 * s + 8 * u > top then return t_fail(15, 40 + i) end
         end
         var a: MrRect
         var b: MrRect
         var c1: MrRect
         mr_clock(w, h, u, &a)
         mr_compass(w, h, u, &b)
-        if not t_inside(&a, w, h) or not t_inside(&b, w, h) or mr_overlap(&a, &b) then return t_fail(15, 50 + i) end
         mr_gauge(w, h, u, &c1)
-        -- The compass has its marks for the base and the rover below it.
-        b.h += 7 * u
-        if not t_inside(&c1, w, h) or mr_overlap(&a, &c1) or mr_overlap(&b, &c1) then return t_fail(15, 100 + i) end
+        -- The compass has its marks and the metres to the goal below it.
+        b.h += 18 * u
+        if not t_inside(&a, w, h) or not t_inside(&b, w, h) or not t_inside(&c1, w, h) then return t_fail(15, 50 + i) end
+        if mr_overlap(&a, &b) or mr_overlap(&a, &c1) or mr_overlap(&b, &c1) then return t_fail(15, 100 + i) end
+        if c1.w < (42 + MR_CARGO_MOST * 7) * u then return t_fail(15, 120 + i) end
+        say = mr_say_y(w, h, u)
+        if say < b.y + b.h or say + 40 * u > mr_hint_y(w, h, u) then return t_fail(15, 130 + i) end
         for k in 0 .. MR_BUTTONS do
             mr_button(k, w, h, &a)
-            if mr_overlap(&a, &c1) then return t_fail(15, 110 + i) end
-            if not t_inside(&a, w, h) or a.w < 26 then return t_fail(15, 60 + i) end
-            if mr_overlap(&a, &b) then return t_fail(15, 70 + i) end
+            if not t_inside(&a, w, h) or a.w < MR_FINGER then return t_fail(15, 60 + i) end
+            if mr_overlap(&a, &b) or mr_overlap(&a, &c1) then return t_fail(15, 70 + i) end
+            if a.x * 2 < w then return t_fail(15, 110 + i) end
             var c: MrRect
             for m in k + 1 .. MR_BUTTONS do
                 mr_button(m, w, h, &c)

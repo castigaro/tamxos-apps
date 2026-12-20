@@ -83,7 +83,14 @@ const MR_G_BUILT: u64 = MR_G_PARTS + MR_PARTS_N
 -- The morning's jobs, and for each find the first day it lies there again.
 const MR_G_JOBS: u64 = MR_G_BUILT + MR_MODS
 const MR_G_TAKEN: u64 = MR_G_JOBS + MR_JOBS * MR_JOB_WORDS
-const MR_G_WORDS: u64 = MR_G_TAKEN + MR_FINDS
+-- What the second format held; behind it stands what the screens remember: the goal shown (0 the story, 1 to 3 a job, 4 none), the short hints given and the answers to the events, two bits each, and the parts of the land seen, a bit for each of MR_MAP_SIDE x MR_MAP_SIDE squares.
+const MR_G_WORDS_2: u64 = MR_G_TAKEN + MR_FINDS
+const MR_G_GOAL: u64 = MR_G_WORDS_2
+const MR_G_TAUGHT: u64 = MR_G_GOAL + 1
+const MR_G_ANSWERS: u64 = MR_G_GOAL + 2
+const MR_G_MAP: u64 = MR_G_GOAL + 3
+const MR_MAP_SIDE: u64 = 32
+const MR_G_WORDS: u64 = MR_G_MAP + MR_MAP_SIDE * MR_MAP_SIDE / 64
 
 const MR_DID_DRIVE: u64 = 0
 const MR_DID_WALK: u64 = 1
@@ -240,7 +247,9 @@ proc mr_g_most(k: u64) -> u64 in any
     case MR_G_PARTS .. MR_G_BUILT then return MR_MATS
     case MR_G_BUILT .. MR_G_JOBS then return MR_NEVER
     case MR_G_JOBS .. MR_G_TAKEN then return mr_job_most((k - MR_G_JOBS) % MR_JOB_WORDS)
-    case MR_G_TAKEN .. MR_G_WORDS then return MR_NEVER
+    case MR_G_TAKEN .. MR_G_WORDS_2 then return MR_NEVER
+    case MR_G_GOAL then return 4
+    case MR_G_MAP .. MR_G_WORDS then return MR_NONE
     else return 0xFFFFFFFF
     end
     return 0

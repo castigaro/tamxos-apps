@@ -4,7 +4,7 @@ use "bot.tmxl"
 
 const T_WORLDS: u64 = 200
 -- The sum of the blind stay in world 1; a change of the rules, the bot or the movement changes it.
-const T_BLIND: u64 = 4280202701414845829
+const T_BLIND: u64 = 17486304389532260594
 
 static t_seen : [u8; MR_NN]
 static t_block : [u8; MR_NN]

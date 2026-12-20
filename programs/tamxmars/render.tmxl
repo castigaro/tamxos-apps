@@ -1,8 +1,7 @@
 -- TamX Mars' picture: the light of every hour with its blue sunset, the sky with the sun, two moons and the stars, the land in rings of cells that grow with the distance, marks, rocks, dust and whirling winds, and the writing over it. It draws only into the pixels it is given, so mars_test.tmxl can try it on the host.
 
 use "/lib/sys.tmxl"
-use "shapes.tmxl"
-use "goods.tmxl"
+use "houses.tmxl"
 
 -- The land's rings: cells from 4 m on, each ring twice as coarse, MR_RING cells from its middle to its edge.
 const MR_LEVELS: u64 = 5
@@ -22,7 +21,12 @@ const MR_LIGHTS: u64 = 6
 const MR_DUSTS: u64 = 192
 -- The stars of the whole sky.
 const MR_SKY_STARS: u64 = 2000
+-- The whirling winds of the dune sea, and behind them those that come to the plain on their day.
 const MR_WHIRLS: u64 = 3
+const MR_WHIRLS_MORE: u64 = 2
+-- How far one tells the finds on the ground.
+const MR_FIND_FAR: f64 = 95.0
+const MR_C_GOAL: u32 = 0xFFD27A
 
 -- A grain cloud: its place and speed, its radius and how fast it grows, its age and its life in seconds, its strength of 256 and colour.
 record MrDust
@@ -94,6 +98,13 @@ static mr_out : @u32
 static mr_ow : u64
 static mr_oh : u64
 static mr_font : [u8; 1792]
+-- How clear the sky is from 0 to 1, and how strong an aurora stands in it.
+static mr_clear : f64 = 1.0
+static mr_aurora : f64
+-- The goal the compass points to, when there is one with a place.
+static mr_goal_on : bool
+static mr_goal_x : f64
+static mr_goal_z : f64
 
 proc mr_red(c: u32) -> f64 in any
     return ((c >> 16) & 0xFF) as f64
@@ -148,6 +159,63 @@ proc mr_light_at(hour: f64) in any
     mr_amb_b <- mr_lerpf(mr_blue(mr_key_amb[k]), mr_blue(mr_key_amb[n]), t) / 255.0
     mr_haze <- mr_lerpf(mr_key_haze[k] as f64, mr_key_haze[n] as f64, t)
     mr_night <- 1.0 - mr_soft((mr_sun_y + 0.16) / 0.24)
+end
+
+-- Mixes t of the colour c, scaled by the light k of the day, into three numbers.
+proc mr_blend(r: @f64, g: @f64, b: @f64, c: u32, k: f64, t: f64) in any
+    r^ <- r^ + (mr_red(c) * k - r^) * t
+    g^ <- g^ + (mr_green(c) * k - g^) * t
+    b^ <- b^ + (mr_blue(c) * k - b^) * t
+end
+
+-- What the day's weather does to the light: haze brings the sky down to the land, a storm wraps everything in its own brown light, and after the aurora's day the night glows.
+proc mr_weather_light() in any
+    mr_clear <- 1.0
+    mr_aurora <- 0.0
+    day = 1.0 - mr_night
+    match mr_weather
+    case MR_WE_HAZE then
+        mr_haze <- mr_haze * 0.24
+        mr_blend(&mr_zn_r, &mr_zn_g, &mr_zn_b, 0xD8B8A4, 0.16 + 0.84 * day, 0.45)
+        mr_blend(&mr_hz_r, &mr_hz_g, &mr_hz_b, 0xEED0B4, 0.18 + 0.82 * day, 0.40)
+        mr_blend(&mr_sun_r, &mr_sun_g, &mr_sun_b, 0, 1.0, 0.25)
+        mr_blend(&mr_amb_r, &mr_amb_g, &mr_amb_b, 0x010101, 0.70 * day + 0.30, 0.25)
+        mr_clear <- 0.55
+    case MR_WE_STORM then
+        gust = 1.0 + 0.10 * mr_sin(mr_sway * 0.31) + 0.06 * mr_sin(mr_sway * 0.83)
+        mr_haze <- 105.0 * gust
+        mr_blend(&mr_zn_r, &mr_zn_g, &mr_zn_b, 0x8E5C3E, 0.14 + 0.86 * day, 0.92)
+        mr_blend(&mr_hz_r, &mr_hz_g, &mr_hz_b, 0xB0764C, 0.14 + 0.86 * day, 0.95)
+        mr_blend(&mr_gl_r, &mr_gl_g, &mr_gl_b, 0x2A1C10, day, 0.95)
+        mr_blend(&mr_sun_r, &mr_sun_g, &mr_sun_b, 0, 1.0, 0.80)
+        mr_blend(&mr_amb_r, &mr_amb_g, &mr_amb_b, 0, 1.0, 0.10)
+        mr_amb_b <- mr_amb_b * 0.80
+        mr_clear <- 0.0
+    case MR_WE_AURORA then mr_aurora <- mr_soft((mr_night - 0.35) / 0.5)
+    else
+    end
+end
+
+-- Adds the aurora's curtains to the sky's colour along (dx, dy, dz): folded bands in the north that wander slowly, green at their hem and violet above.
+proc mr_aurora_add(dx: f64, dy: f64, dz: f64) in any
+    if dy < 0.02 then return end
+    a = mr_atan2(dx, dz)
+    north = 0.30 + 0.70 * mr_soft(mr_cos(a) * 0.5 + 0.6)
+    t = mr_sway
+    for c in 0 .. 3 do
+        k = c as f64
+        hem = 0.13 + k * 0.11 + 0.055 * mr_sin(a * 3.0 + t * 0.17 + k * 2.1) + 0.03 * mr_sin(a * 7.0 - t * 0.29 + k)
+        v = (dy - hem) / (0.30 + 0.05 * k)
+        if v > 1.0 or v < -0.16 then continue end
+        var s = 1.0 - v
+        if v < 0.0 then s <- 1.0 + v / 0.16 end
+        fold = 0.58 + 0.42 * mr_sin(a * 19.0 + t * 0.9 + 2.6 * mr_sin(a * 5.0 + t * 0.23 + k))
+        q = s * s * fold * north * mr_aurora * (1.0 - k * 0.2)
+        up = mr_clampf(v * 1.3, 0.0, 1.0)
+        mr_sk_r += (46.0 + 110.0 * up) * q
+        mr_sk_g += (200.0 - 130.0 * up) * q
+        mr_sk_b += (118.0 + 70.0 * up) * q
+    end
 end
 
 -- The sky's colour along a direction of length one into mr_sk_r, mr_sk_g and mr_sk_b: from the horizon's to that above, with the sun's light around it.
@@ -212,6 +280,11 @@ proc mr_sky_grid() in any
                     mr_sk_g += 34.0 * m
                     mr_sk_b += 62.0 * m
                 end
+            end
+            if mr_aurora > 0.0 then
+                mr_aurora_add(dx * n, dy * n, dz * n)
+                if mr_sk_g > 190.0 then mr_sk_g <- mr_knee(mr_sk_g) end
+                if mr_sk_b > 190.0 then mr_sk_b <- mr_knee(mr_sk_b) end
             end
             at = &mr_sky[(j * MR_SKY_COLS + i) * 3]
             at[0] <- mr_sk_r
@@ -278,7 +351,7 @@ proc mr_draw_stars() in any
         sx = mr_mid_x + (x * mr_rt_x + z * mr_rt_z) * mr_focal / ahead
         sy = mr_mid_y - (x * mr_up_x + y * mr_up_y + z * mr_up_z) * mr_focal / ahead
         low = mr_clampf(y * 5.0 + 0.25, 0.0, 1.0)
-        var k = mr_star_a[i] as f64 * mr_soft((mr_night - 0.25) / 0.6) * low
+        var k = mr_star_a[i] as f64 * mr_soft((mr_night - 0.25) / 0.6) * low * mr_clear
         if k > 110.0 then
             k <- k * (0.86 + 0.14 * mr_sin(mr_sway * 3.0 + i as f64))
             mr_star_put(sx + 1.0, sy, mr_star_c[i], (k * 0.45) as u64)
@@ -289,6 +362,36 @@ proc mr_draw_stars() in any
             end
         end
         mr_star_put(sx, sy, mr_star_c[i], k as u64)
+    end
+end
+
+-- Stars that fall: one every few moments on their night and now and then on any clear one, a bright head with a tail that fades.
+proc mr_draw_falling() in any
+    if mr_night < 0.5 or mr_clear < 1.0 then return end
+    var every = 37.0
+    if mr_weather == MR_WE_STARS then every <- 1.7 end
+    for s in 0 .. 2 do
+        t = mr_sway / every + s as f64 * 0.43
+        n = mr_floorf(t)
+        p = (t - n) * every / 0.85
+        if p > 1.25 then continue end
+        g = mr_stir(n as u64 * 8 + s)
+        a = (g & 0xFFFF) as f64 / 65536.0 * MR_TAU
+        up = 0.28 + ((g >> 16) & 0xFF) as f64 * 0.0021
+        side = (((g >> 24) & 1) * 2) as f64 - 1.0
+        for i in 0 .. 80 do
+            q = p - i as f64 * 0.0055
+            if q < 0.0 or q > 1.0 then continue end
+            b = a + side * q * 0.42
+            e = up - q * 0.17
+            if not mr_project(mr_cam_x + mr_sin(b) * 900.0, mr_cam_y + e * 900.0, mr_cam_z + mr_cos(b) * 900.0) then continue end
+            k = (1.0 - i as f64 / 80.0) * mr_soft((1.0 - q) * 4.0) * mr_soft(q * 6.0) * 255.0
+            mr_star_put(mr_px, mr_py, 0xE8F0FF, k as u64)
+            if i < 34 then
+                mr_star_put(mr_px + 1.0, mr_py, 0xE8F0FF, (k * 0.6) as u64)
+                mr_star_put(mr_px, mr_py + 1.0, 0xE8F0FF, (k * 0.6) as u64)
+            end
+        end
     end
 end
 
@@ -324,13 +427,14 @@ end
 -- The sun and the two moons: the near one quick and against the stars' way, the far one small and slow.
 proc mr_draw_heavens() in any
     ahead = mr_sun_x * mr_fd_x + mr_sun_y * mr_fd_y + mr_sun_z * mr_fd_z
-    if ahead > 0.1 and mr_sun_y > -0.12 then
+    if ahead > 0.1 and mr_sun_y > -0.12 and mr_clear > 0.0 then
         x = mr_mid_x + (mr_sun_x * mr_rt_x + mr_sun_z * mr_rt_z) * mr_focal / ahead
         y = mr_mid_y - (mr_sun_x * mr_up_x + mr_sun_y * mr_up_y + mr_sun_z * mr_up_z) * mr_focal / ahead
         low = 1.0 - mr_soft(mr_sun_y * 4.0)
         mr_spot_put(x, y, mr_focal * 0.13, 0.0, mr_pack(250.0 - low * 150.0, 236.0 - low * 40.0, 200.0 + low * 55.0), 90.0 - low * 46.0, MR_P_LIGHT)
         mr_spot_put(x, y, mr_focal * (0.017 + low * 0.004), 0.0, mr_pack(255.0, 254.0, 246.0 + low * 9.0), 256.0, MR_P_DISC)
     end
+    if mr_clear <= 0.0 then return end
     t = mr_day as f64 * 24.0 + mr_hour
     a = t / 7.7 * MR_TAU + 1.0
     mr_draw_moon(-mr_cos(a) * 0.98, mr_sin(a) * 0.80, 0.22 - mr_sin(a) * 0.5, 0.024, 2, 0.8)
@@ -917,17 +1021,25 @@ proc mr_draw_dust() in any
     end
 end
 
--- Where whirling wind k of the dune sea wanders, into x and z.
+-- Where whirling wind k of the dune sea wanders, into x and z; those of the plain go around the base.
 proc mr_whirl_at(w: @MrWorld, k: u64, x: @f64, z: @f64) in any
     t = mr_sway * 0.021 + k as f64 * 2.4
+    if k >= MR_WHIRLS then
+        r = 105.0 + 42.0 * mr_sin(t * 3.1 + k as f64)
+        x^ <- w.base_x + mr_sin(t * 1.4 + k as f64 * 1.9) * r
+        z^ <- w.base_z + mr_cos(t * 1.4 + k as f64 * 1.9) * r
+        return
+    end
     x^ <- mr_clampf(w.cx[MR_R_DUNES] + (mr_sin(t) + 0.5 * mr_sin(t * 2.3 + k as f64)) * 210.0, MR_MARGIN, MR_SPAN - MR_MARGIN)
     z^ <- mr_clampf(w.cz[MR_R_DUNES] + (mr_cos(t * 0.83) + 0.5 * mr_sin(t * 1.9 + 1.0)) * 210.0, MR_MARGIN, MR_SPAN - MR_MARGIN)
 end
 
--- The whirling winds: slender leaning columns of dust that wander over the dune sea by day.
+-- The whirling winds: slender leaning columns of dust that wander over the dune sea by day, and on their own day over the plain too.
 proc mr_draw_whirls(w: @MrWorld) in any
     if mr_night > 0.6 then return end
-    for k in 0 .. MR_WHIRLS do
+    var n = MR_WHIRLS
+    if mr_weather == MR_WE_DEVILS then n += MR_WHIRLS_MORE end
+    for k in 0 .. n do
         var x = 0.0
         var z = 0.0
         mr_whirl_at(w, k, &x, &z)
@@ -947,30 +1059,118 @@ proc mr_draw_whirls(w: @MrWorld) in any
     end
 end
 
--- The finds near the camera as small coloured lumps, keepsakes with a faint glow, and a light over each the scanner saw; simple shapes until each kind has its own.
+-- The finds near the camera, each kind in its own shape with a shadow close by and now and then a glint.
 proc mr_draw_finds(w: @MrWorld) in any
     for i in 0 .. MR_FINDS do
         f = &mr_find[i]
-        if mr_far(f.x, f.z, mr_cam_x, mr_cam_z, 100.0) or not mr_find_there(i, mr_day) then continue end
+        dx = f.x - mr_cam_x
+        dz = f.z - mr_cam_z
+        d2 = dx * dx + dz * dz
+        if d2 > MR_FIND_FAR * MR_FIND_FAR or not mr_find_there(i, mr_day) then continue end
         y = mr_ground(w, f.x, f.z)
         if not mr_seen(f.x, y + 0.2, f.z, 0.6) then continue end
-        var color: u32 = 0xF0D890
-        var glow = 0.25
-        if f.kind < MR_GOODS then
-            color <- mr_good_color[f.kind]
-            glow <- 0.06
-        end
+        if d2 < 900.0 then mr_patch(w, f.x, f.z, 1.0, 0.0, 0.46, 0.46, 190) end
         mr_at(f.x, y, f.z)
         mr_turn_y(i as f64)
-        mr_box(0.0, 0.14, 0.0, 0.24, 0.16, 0.20, 0.6, 0.7, color, glow)
-        mr_box(0.26, 0.07, 0.12, 0.11, 0.09, 0.12, 0.6, 0.6, color, glow)
+        mr_frame_size(1.2)
+        mr_draw_kind(f.kind)
+        t = mr_sway * 0.23 + i as f64 * 0.37
+        t2 = (t - mr_floorf(t)) / 0.13
+        if t2 < 1.0 then mr_spot_world(f.x, y + 0.45, f.z, 0.34, 0xFFF4E0, mr_sin(t2 * MR_PI) * 120.0 + 1.0, MR_P_LIGHT) end
     end
-    if mr_scan_t <= 0.0 then return end
-    a = mr_minf(mr_scan_t * 0.5, 1.0) * 130.0
-    for k in 0 .. mr_scan_n do
-        i = mr_scan_hit[k]
-        if not mr_find_there(i, mr_day) then continue end
-        mr_spot_world(mr_find[i].x, mr_ground(w, mr_find[i].x, mr_find[i].z) + 1.1, mr_find[i].z, 0.5, 0x5CC8E8, a, MR_P_LIGHT)
+end
+
+-- A standing light from (x, y, z) h metres up and wide metres across; far away it keeps a width one can see.
+proc mr_beam(x: f64, y: f64, z: f64, h: f64, wide: f64, color: u32, a: f64) in any
+    if not mr_project(x, y + h, z) then return end
+    top = mr_py
+    if not mr_project(x, y, z) then return end
+    half = (mr_py - top) * 0.5
+    if half < 1.0 then return end
+    had = mr_spots
+    mr_spot_put(mr_px, mr_py - half, half, mr_vz, color, a, MR_P_BEAM)
+    if mr_spots > had then mr_spot[had].wide <- mr_maxf(wide * 0.5 * mr_focal / mr_vz, 1.3) end
+end
+
+-- The scanner's pulse: a ring that runs over the ground and fades.
+proc mr_draw_pulse(w: @MrWorld) in any
+    t = (MR_SCAN_SECS - mr_scan_t) / 1.7
+    if mr_scan_t <= 0.0 or t >= 1.0 then return end
+    r = 2.0 + mr_scan_reach() * t
+    mr_kind <- MR_K_VEIL
+    mr_alpha <- (150.0 * (1.0 - t * t)) as u64
+    for i in 0 ..= 56 do
+        a = (i % 56) as f64 * MR_TAU / 56.0
+        for q in 0 .. 2 do
+            d = r + q as f64 * (0.8 + t * 2.8)
+            x = mr_scan_x + mr_sin(a) * d
+            z = mr_scan_z + mr_cos(a) * d
+            mr_view(x, mr_ground(w, x, z) + 0.12, z)
+            k = (i & 1) * 2 + q
+            mr_tx[k] <- mr_vx
+            mr_ty[k] <- mr_vy
+            mr_tz[k] <- mr_vz
+        end
+        if i == 0 then continue end
+        mr_three(0, 1, 2, 0x7CE4F4)
+        mr_three(1, 3, 2, 0x7CE4F4)
+    end
+    mr_kind <- MR_K_SOLID
+    mr_alpha <- 256
+end
+
+-- The colour a find answers the scanner with.
+proc mr_answer_color(kind: u64) -> u32 in any
+    if kind >= MR_GOODS then return 0xFFC0E0 end
+    if kind == MR_GD_BASALT or kind == MR_GD_METEOR or kind == MR_GD_BEADS then return 0xA8B4D8 end
+    return mr_mix(mr_good_color[kind], 0xFFFFFF, 70)
+end
+
+-- The lights over what the scanner saw, lit as its ring passes, the mark of the goal, and the glimmer where something waits for an answer.
+proc mr_draw_beams(w: @MrWorld) in any
+    if mr_scan_t > 0.0 then
+        t = MR_SCAN_SECS - mr_scan_t
+        for k in 0 .. mr_scan_n do
+            i = mr_scan_hit[k]
+            f = &mr_find[i]
+            if not mr_find_there(i, mr_day) then continue end
+            dx = f.x - mr_scan_x
+            dz = f.z - mr_scan_z
+            on = mr_soft((t - float.sqrt(dx * dx + dz * dz) / mr_scan_reach() * 1.7) * 2.5) * mr_minf(mr_scan_t * 0.5, 1.0)
+            if on <= 0.01 then continue end
+            y = mr_ground(w, f.x, f.z)
+            if not mr_seen(f.x, y + 3.0, f.z, 3.2) then continue end
+            c = mr_answer_color(f.kind)
+            mr_beam(f.x, y + 0.2, f.z, 6.5, 0.30, c, 190.0 * on)
+            mr_spot_world(f.x, y + 0.5, f.z, 0.8, c, 120.0 * on, MR_P_LIGHT)
+        end
+    end
+    if mr_goal_on and mr_far(mr_goal_x, mr_goal_z, mr_me.x, mr_me.z, 9.0) then
+        y = mr_ground(w, mr_goal_x, mr_goal_z)
+        if mr_seen(mr_goal_x, y + 12.0, mr_goal_z, 14.0) then mr_beam(mr_goal_x, y, mr_goal_z, 30.0, 0.70, MR_C_GOAL, 170.0 + 30.0 * mr_sin(mr_sway * 1.8)) end
+    end
+    if mr_spark_k != MR_NONE then
+        y = mr_ground(w, mr_spark_x, mr_spark_z)
+        k = 0.65 + 0.35 * mr_sin(mr_sway * 2.1)
+        mr_spot_world(mr_spark_x, y + 1.0, mr_spark_z, 1.5, 0x9CF4E0, 100.0 * k, MR_P_LIGHT)
+        mr_spot_world(mr_spark_x, y + 1.0, mr_spark_z, 0.35, 0xF0FFFC, 150.0 * k, MR_P_LIGHT)
+    end
+end
+
+-- The storm's dust that drives past the camera.
+proc mr_draw_drift() in any
+    if mr_weather != MR_WE_STORM then return end
+    for i in 0 .. 22 do
+        g = mr_stir(i * 13 + 3)
+        t = mr_sway * (0.20 + (g & 0xFF) as f64 * 0.0006) + ((g >> 8) & 0xFF) as f64 / 256.0
+        along = (t - mr_floorf(t)) * 70.0 - 35.0
+        x = mr_cam_x + along
+        z = mr_cam_z + ((g >> 16) & 0xFF) as f64 * 0.22 - 28.0 + along * 0.35
+        y = mr_cam_y - 1.6 + ((g >> 24) & 0xFF) as f64 * 0.026
+        dx = x - mr_cam_x
+        dz = z - mr_cam_z
+        if dx * dx + dz * dz < 49.0 then continue end
+        mr_spot_world(x, y, z, 1.0 + ((g >> 32) & 0xFF) as f64 * 0.0045, mr_pack(mr_hz_r * 1.08, mr_hz_g * 1.05, mr_hz_b), 40.0, MR_P_DUST)
     end
 end
 
@@ -1027,18 +1227,23 @@ end
 proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
     mr_begin()
     mr_light_at(mr_hour)
+    mr_weather_light()
     mr_lamps_set(w)
     mr_draw_stars()
+    mr_draw_falling()
     mr_sky_grid()
     mr_draw_heavens()
-    mr_draw_clouds()
+    if mr_clear > 0.0 and mr_aurora <= 0.0 then mr_draw_clouds() end
     for l in 0 .. MR_LEVELS do mr_ring(w, l) end
     mr_draw_marks(w)
+    mr_draw_prints(w)
     dx = w.base_x - mr_cam_x
     dz = w.base_z - mr_cam_z
     base2 = dx * dx + dz * dz
     base = base2 < 1440000.0 and mr_seen(w.base_x + 4.0, w.base_y + 4.0, w.base_z + 6.0, 34.0)
     if base and base2 < 62500.0 then mr_base_shadows(w) end
+    ring = base2 < 1440000.0 and mr_seen(w.base_x, w.base_y + 4.0, w.base_z, 52.0)
+    if ring and base2 < 62500.0 then mr_house_shadows(w) end
     mr_draw_rocks(w, true)
     if me then
         mr_patch(w, mr_me.x, mr_me.z, 1.0, 0.0, 0.42, 0.42, 204)
@@ -1049,14 +1254,31 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
         mr_patch(w, mr_rv.x, mr_rv.z, mr_sin(mr_rv.yaw), mr_cos(mr_rv.yaw), 1.75, 1.15, 168)
         mr_shadow(w, mr_rv.x, mr_rv.z, 1.35, 1.3)
     end
-    if base then mr_draw_base(w, base2 > 90000.0) end
+    if base then
+        mr_draw_base(w, base2 > 90000.0)
+        if base2 < 40000.0 then
+            mr_draw_board(w)
+            mr_draw_dusty(w)
+        end
+    end
+    if ring then mr_draw_station(w) end
     mr_draw_rocks(w, false)
     if not mr_coarse then mr_draw_pebbles(w) end
-    if rover then mr_draw_rover(mr_suit_color[suit % MR_SUITS]) end
+    if rover then
+        mr_draw_rover(mr_suit_color[suit % MR_SUITS])
+        mr_draw_extras()
+    end
     if me then mr_draw_figure(suit) end
-    mr_draw_finds(w)
+    if me then
+        mr_draw_finds(w)
+        mr_draw_jobs(w)
+        mr_draw_spark_thing(w)
+        mr_draw_pulse(w)
+        mr_draw_beams(w)
+    end
     mr_draw_whirls(w)
     mr_draw_dust()
+    mr_draw_drift()
     mr_draw_glows(w)
 end
 
@@ -1115,8 +1337,15 @@ proc mr_text(x: i64, y: i64, p: @u8, n: u64, scale: u64, color: u32, a: u32) -> 
             for row in 0 .. 8 do
                 bits = mr_font[base + row] as u64
                 if bits == 0 then continue end
-                for col in 0 .. 8 do
-                    if bits & (0x80 >> col) != 0 then mr_rect(at + (col * scale) as i64, top + (row * scale) as i64, scale, scale, c, a) end
+                var col: u64 = 0
+                while col < 8 do
+                    if bits & (0x80 >> col) == 0 then
+                        col += 1
+                        continue
+                    end
+                    from = col
+                    while col < 8 and bits & (0x80 >> col) != 0 do col += 1 end
+                    mr_rect(at + (from * scale) as i64, top + (row * scale) as i64, (col - from) * scale, scale, c, a)
                 end
             end
             at += (8 * scale) as i64

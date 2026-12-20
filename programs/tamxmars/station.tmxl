@@ -22,6 +22,10 @@ const MR_PA_FLOOR: u64 = 2
 -- The ring of prepared places around the base: its metres and the room each place keeps free.
 const MR_RING_FAR: f64 = 38.0
 const MR_PLACE_R: f64 = 5.0
+-- The board beside the dome's door, from the middle of the base, and how near one reads it.
+const MR_BOARD_X: f64 = -5.2
+const MR_BOARD_Z: f64 = 1.9
+const MR_BOARD_NEAR: f64 = 2.5
 const MR_KNOW_USED: u64 = 1
 const MR_KNOW_BUILT: u64 = 2
 const MR_SPIES: u64 = 4
@@ -115,10 +119,10 @@ proc mr_part_build(w: @MrWorld, m: u64, part: u64, mat: u64, day: u64) -> bool i
         mr_know_add(MR_KNOW_USED)
     end
     mr_lean_add(MR_L_BUILD, 1)
+    mr_station_solids(w)
     if mr_stands(m) or mr_part(m, 0) == 0 or mr_part(m, 1) == 0 or mr_part(m, 2) == 0 then return true end
     mr_g[MR_G_BUILT + m] <- day
     mr_know_add(MR_KNOW_BUILT)
-    mr_station_solids(w)
     var all = true
     for k in 0 .. MR_MODS do
         if not mr_stands(k) then all <- false end
@@ -127,11 +131,12 @@ proc mr_part_build(w: @MrWorld, m: u64, part: u64, mat: u64, day: u64) -> bool i
     return true
 end
 
--- Puts the base and every finished module into the list of solid things.
+-- Puts the base and every module that has its walls into the list of solid things.
 proc mr_station_solids(w: @MrWorld) in any
     mr_base_make(w)
+    mr_solid_add(w, MR_BOARD_X, MR_BOARD_Z, 0.8, 2.0, false)
     for m in 0 .. MR_MODS do
-        if mr_stands(m) then mr_solid_add(w, mr_mod_x(w, m) - w.base_x, mr_mod_z(w, m) - w.base_z, mr_mod_r[m] as f64 / 10.0, mr_mod_h[m] as f64 / 10.0, m != MR_MO_MAST) end
+        if mr_part(m, MR_PA_WALL) != 0 then mr_solid_add(w, mr_mod_x(w, m) - w.base_x, mr_mod_z(w, m) - w.base_z, mr_mod_r[m] as f64 / 10.0, mr_mod_h[m] as f64 / 10.0, m != MR_MO_MAST) end
     end
 end
 

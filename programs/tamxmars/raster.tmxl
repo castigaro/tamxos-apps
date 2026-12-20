@@ -25,10 +25,11 @@ const MR_SKY_COLS: u64 = 130
 const MR_SKY_ROWS: u64 = 72
 const MR_SPOTS: u64 = 512
 const MR_STARS: u64 = 1200
--- A round spot: a light added softly, dust mixed in softly, or the sun's disc on the sky alone.
+-- A round spot: a light added softly, dust mixed in softly, the sun's disc on the sky alone, or a standing light, whose radius is half its height.
 const MR_P_LIGHT: u32 = 0
 const MR_P_DUST: u32 = 1
 const MR_P_DISC: u32 = 2
+const MR_P_BEAM: u32 = 3
 
 -- A triangle on the screen: its corners, one over their distance ahead, its colour, how it meets the picture and the veil's share of 256.
 record MrTri
@@ -46,11 +47,12 @@ record MrTri
     alpha : u64
 end
 
--- A round spot on the screen: its middle, radius, depth, colour, strength of 256 and kind.
+-- A round spot on the screen: its middle, radius, half its width when it is a standing light, depth, colour, strength of 256 and kind.
 record MrRound
     x     : f64
     y     : f64
     r     : f64
+    wide  : f64
     z     : u64
     color : u32
     kind  : u32
@@ -366,6 +368,28 @@ proc mr_sky_rows(j: @MrJob, y0: u64, y1: u64) in any
     end
 end
 
+-- Draws the part of a standing light that lies in rows y0 to y1: brightest along its middle and at its foot, gone at its top.
+proc mr_beam_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
+    var ys = mr_ceil_c(s.y - s.r, j.h)
+    var ye = mr_ceil_c(s.y + s.r, j.h)
+    if ys < y0 then ys <- y0 end
+    if ye > y1 then ye <- y1 end
+    xs = mr_ceil_c(s.x - s.wide - 0.5, j.w)
+    xe = mr_ceil_c(s.x + s.wide - 0.5, j.w)
+    if xs >= xe or s.wide < 0.1 then return end
+    for y in ys .. ye do
+        up = (y as f64 - s.y + s.r) / (2.0 * s.r)
+        tall = up * (2.0 - up) * s.a as f64
+        zb = &j.zb[y * j.w]
+        for x in xs .. xe do
+            if s.z <= zb[x] as u64 then continue end
+            d = (x as f64 + 0.5 - s.x) / s.wide
+            a = tall * (1.0 - d * d)
+            if a >= 1.0 then mr_px_add(&j.px[y * j.w], x, s.color, a as u32) end
+        end
+    end
+end
+
 -- Draws the part of a round spot that lies in rows y0 to y1, brightest in its middle; a disc has a firm edge and shows only on the sky.
 proc mr_round_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
     r = s.r
@@ -454,7 +478,7 @@ proc mr_stripe(j: @MrJob, i: u64, y0: u64, y1: u64) in any
     for k in 0 .. j.nspots do
         s = &j.spot[k]
         if s.y + s.r <= y0 as f64 or s.y - s.r >= y1 as f64 then continue end
-        mr_round_rows(j, s, y0, y1)
+        if s.kind == MR_P_BEAM then mr_beam_rows(j, s, y0, y1) else mr_round_rows(j, s, y0, y1) end
     end
 end
 
@@ -799,6 +823,7 @@ proc mr_spot_put(x: f64, y: f64, r: f64, ahead: f64, color: u32, a: f64, kind: u
     s.x <- x
     s.y <- y
     s.r <- r
+    s.wide <- r
     s.z <- 1
     if ahead > 0.0 then s.z <- (MR_DEPTH / ahead) as u64 end
     s.color <- color

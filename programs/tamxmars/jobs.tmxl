@@ -586,6 +586,7 @@ proc mr_ev_answer(w: @MrWorld, a: u64, day: u64) in any
     mr_stream_of(&r, w.seed, MR_S_CHOICE, 0x2000000 + mr_g[MR_G_EV_N])
     mr_code_give(mr_ev_code[k * 3 + a], &r)
     mr_bit_set(MR_G_EV_SEEN, k)
+    mr_g[MR_G_ANSWERS] <- (mr_g[MR_G_ANSWERS] & (MR_NONE xor (3 as u64) << (k * 2))) | (a + 1) << (k * 2)
     mr_g[MR_G_EV_N] <- mr_leastu(mr_g[MR_G_EV_N] + 1, 0xFFFFFF)
     mr_g[MR_G_EV_DAY] <- day
     mr_g[MR_G_DID + MR_DID_ANSWER] += 1

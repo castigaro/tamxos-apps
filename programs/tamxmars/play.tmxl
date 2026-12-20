@@ -32,6 +32,11 @@ const MR_TIDINGS: u64 = 48
 const MR_FIRST_HINT: u64 = 5
 -- The hundredths at which the energy counts as low.
 const MR_LOW: f64 = 15.0
+-- The goal of the story beside the board's jobs, and the word that shows no goal.
+const MR_GOAL_TALE: u64 = 3
+const MR_GOAL_OFF: u64 = 4
+-- How far one sees the land for the map.
+const MR_MAP_SIGHT: f64 = 120.0
 
 static mr_ti_kind : [u64; MR_TIDINGS]
 static mr_ti_v : [u64; MR_TIDINGS]
@@ -93,6 +98,8 @@ end
 proc mr_morning(w: @MrWorld) in any
     day = mr_day
     mr_g[MR_G_MORNING] <- day
+    -- Yesterday's job is gone from the board, so the goal is the story again.
+    if mr_g[MR_G_GOAL] != MR_GOAL_OFF then mr_g[MR_G_GOAL] <- 0 end
     mr_weather <- mr_weather_of(w.seed, day)
     var night = MR_WE_CLEAR
     if day > 1 then night <- mr_weather_of(w.seed, day - 1) end
@@ -294,8 +301,135 @@ proc mr_rules_step(w: @MrWorld, secs: f64) in any
     mr_rules_slow(w)
 end
 
+-- The square of the map a place along one axis lies in.
+proc mr_map_at(v: f64) -> u64 in any
+    return (mr_clampf(v, 0.0, MR_SPAN - 1.0) * MR_MAP_SIDE as f64 / MR_SPAN) as u64
+end
+
+-- Whether the square in column i and row j was seen.
+proc mr_map_seen(i: u64, j: u64) -> bool in any
+    if i >= MR_MAP_SIDE or j >= MR_MAP_SIDE then return false end
+    k = j * MR_MAP_SIDE + i
+    return (mr_g[MR_G_MAP + k / 64] >> (k % 64)) & 1 != 0
+end
+
+-- Marks the squares around the figure as seen.
+proc mr_map_look() in any
+    side = MR_SPAN / MR_MAP_SIDE as f64
+    i = mr_map_at(mr_me.x)
+    j = mr_map_at(mr_me.z)
+    for b in 0 .. 5 do
+        for a in 0 .. 5 do
+            ci = i + a
+            cj = j + b
+            if ci < 2 or cj < 2 or ci - 2 >= MR_MAP_SIDE or cj - 2 >= MR_MAP_SIDE then continue end
+            if mr_far((ci - 2) as f64 * side + side * 0.5, (cj - 2) as f64 * side + side * 0.5, mr_me.x, mr_me.z, MR_MAP_SIGHT) then continue end
+            k = (cj - 2) * MR_MAP_SIDE + ci - 2
+            mr_bit_set(MR_G_MAP + k / 64, k % 64)
+        end
+    end
+end
+
+-- The goal shown on the compass and the map: 0 to 2 a job of the board, MR_GOAL_TALE the story's, MR_NONE for none.
+proc mr_goal_now() -> u64 in any
+    v = mr_g[MR_G_GOAL]
+    if v == MR_GOAL_OFF then return MR_NONE end
+    if v > 0 and not mr_job_done(v - 1) then return v - 1 end
+    if mr_tale_now(mr_day) != MR_NONE then return MR_GOAL_TALE end
+    return MR_NONE
+end
+
+-- Shows the way to goal k, or to none when it was shown already.
+proc mr_goal_set(k: u64) in any
+    if mr_goal_now() == k then
+        mr_g[MR_G_GOAL] <- MR_GOAL_OFF
+    elif k < MR_JOBS then
+        mr_g[MR_G_GOAL] <- k + 1
+    else
+        mr_g[MR_G_GOAL] <- 0
+    end
+end
+
+-- How many pieces of a good the cargo holds.
+proc mr_cargo_of(good: u64) -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. mr_g[MR_G_CARGO_N] do
+        if mr_g[MR_G_CARGO + i] == good then n += 1 end
+    end
+    return n
+end
+
+-- Whether the lab can bake something now: two goods analysed and in the store.
+proc mr_oven_ready() -> bool in any
+    var n: u64 = 0
+    for g in 0 .. MR_GOODS do
+        if mr_sample_ready(g) then n += 1 end
+    end
+    return n >= 2
+end
+
+-- Where the story job t leads now, into x and z: its place, the lab once there is something to bring or to do there, or the ground of the house it asks for; false while the way is the player's own.
+proc mr_tale_goal(w: @MrWorld, t: u64, x: @f64, z: @f64) -> bool in any
+    n = mr_tale_what[t]
+    cargo = mr_g[MR_G_CARGO_N]
+    var lab = cargo >= mr_cargo_room()
+    match mr_tale_kind[t]
+    case MR_TK_PLACE then
+        x^ <- mr_tale_x[t]
+        z^ <- mr_tale_z[t]
+        return true
+    case MR_TK_BROUGHT then
+        if mr_g[MR_G_BROUGHT] + cargo >= n then lab <- true end
+    case MR_TK_KNOWN then
+        if mr_good_new() != MR_NONE or cargo > 1 then lab <- true end
+    case MR_TK_MATS then
+        if mr_oven_ready() or cargo > 2 then lab <- true end
+    else
+        var m = n
+        if mr_tale_kind[t] == MR_TK_ALL then
+            for k in 0 .. MR_MODS reverse do
+                if not mr_stands(k) and mr_mod_open(k) then m <- k end
+            end
+        end
+        if not lab then
+            x^ <- mr_mod_x(w, m)
+            z^ <- mr_mod_z(w, m)
+            return true
+        end
+    end
+    if lab then mr_lab_at(w, x, z) end
+    return lab
+end
+
+-- Where goal k of mr_goal_now leads, into x and z; false while it has no place.
+proc mr_goal_place(w: @MrWorld, k: u64, x: @f64, z: @f64) -> bool in any
+    if k == MR_GOAL_TALE then
+        t = mr_tale_now(mr_day)
+        if t == MR_NONE then return false end
+        return mr_tale_goal(w, t, x, z)
+    end
+    if k >= MR_JOBS or mr_job_done(k) then return false end
+    j = mr_task(k)
+    match j[MR_J_KIND]
+    case MR_JK_BRING then
+        if mr_cargo_of(j[MR_J_WHAT]) == 0 then return false end
+        mr_lab_at(w, x, z)
+        return true
+    case MR_JK_SORT then
+        mr_lab_at(w, x, z)
+        return true
+    case MR_JK_SHELTER then
+        x^ <- w.base_x + 6.0
+        z^ <- w.base_z - 1.8
+        return true
+    else return mr_job_goal(w, k, x, z)
+    end
+    return false
+end
+
 -- The part of a tick's rules that ten times a second is enough for.
 proc mr_rules_slow(w: @MrWorld) in any
+    mr_map_look()
     j = mr_jobs_step(w)
     if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
     mr_look(w)
