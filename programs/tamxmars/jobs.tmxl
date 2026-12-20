@@ -1,0 +1,593 @@
+-- TamX Mars' board and its choices: three voluntary jobs each morning from eight templates, four small ones for the days of a dust storm, the twelve jobs of the story in their order, and sixteen events with two or three answers, none of them wrong, that move three hidden values. It uses no services, so the host tests play thousands of days.
+
+use "day.tmxl"
+
+const MR_S_BOARD: u64 = 13
+const MR_S_TALES: u64 = 14
+const MR_S_CHOICE: u64 = 15
+
+-- The templates of a day outside, and behind them those of a storm.
+const MR_JK_BRING: u64 = 0
+const MR_JK_PHOTO: u64 = 1
+const MR_JK_SENSOR: u64 = 2
+const MR_JK_PROBE: u64 = 3
+const MR_JK_CAVE: u64 = 4
+const MR_JK_TRACKS: u64 = 5
+const MR_JK_PLANT: u64 = 6
+const MR_JK_GATES: u64 = 7
+const MR_JK_PANELS: u64 = 8
+const MR_JK_SHELTER: u64 = 9
+const MR_JK_SORT: u64 = 10
+const MR_JK_HOME: u64 = 11
+const MR_JK_OUT: u64 = 8
+
+-- How near one stands to do a job's work, how near to a motif, the metres a lost probe's circle has, how wide a gate is and how slowly the rover passes it.
+const MR_JOB_NEAR: f64 = 4.0
+const MR_PHOTO_FAR: f64 = 45.0
+const MR_PHOTO_NEAR: f64 = 5.0
+const MR_PROBE_R: f64 = 90.0
+const MR_GATE_R: f64 = 2.7
+const MR_GATE_V: f64 = 7.0
+const MR_MOTIFS: u64 = 6
+
+const MR_KNOW_JOB: u64 = 2
+const MR_KNOW_TALE: u64 = 3
+
+-- What a story job asks for: pieces brought, goods analysed, building materials known, a module finished, a place visited, the whole station.
+const MR_TK_BROUGHT: u64 = 0
+const MR_TK_KNOWN: u64 = 1
+const MR_TK_MATS: u64 = 2
+const MR_TK_MODULE: u64 = 3
+const MR_TK_PLACE: u64 = 4
+const MR_TK_ALL: u64 = 5
+
+static mr_tale_kind : [u64; 12] = [0, 1, 2, 3, 4, 4, 3, 4, 4, 3, 4, 5]
+-- The number, the module or the region each asks for.
+static mr_tale_what : [u64; 12] = [3, 3, 1, 0, 1, 2, 1, 3, 4, 7, 5, 0]
+static mr_tale_x : [f64; 12]
+static mr_tale_z : [f64; 12]
+-- The hidden value a template moves.
+static mr_job_lean : [u64; 12] = [2, 0, 1, 0, 0, 1, 1, 2, 1, 1, 0, 2]
+
+-- The events' answers as hex digits, from the right: curiosity, care, joy of building, what it gives, the good, how many; three to an event, 0 where it has only two. Each moves the hidden values by three in all.
+static mr_ev_code : [u64; 48] = [
+    0x101003, 0x000030, 0x000120,
+    0x000300, 0x101003, 0x000030,
+    0x213210, 0x101012, 0x502120,
+    0x502102, 0x000030, 0,
+    0x000300, 0x101003, 0x000030,
+    0x000030, 0x201201, 0x101003,
+    0x802021, 0x233003, 0x000300,
+    0x000030, 0x101003, 0x253201,
+    0x000003, 0x000030, 0x000300,
+    0x101030, 0x101003, 0x000300,
+    0x204003, 0x000120, 0,
+    0x802021, 0x101003, 0x000300,
+    0x000003, 0x402210, 0x000030,
+    0x000021, 0x101003, 0x000300,
+    0x304030, 0x304003, 0x204300,
+    0x000003, 0x000030, 0x101210]
+-- The regions an event comes in, as bits, and whether it waits for the evening.
+static mr_ev_where : [u64; 16] = [63, 63, 63, 3, 63, 63, 63, 63, 63, 31, 63, 63, 63, 63, 63, 63]
+static mr_ev_dusk : [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]
+-- The event that waits for an answer, MR_NONE for none.
+static mr_ev_now : u64 = MR_NONE
+
+-- A region the rover is ready for, by chance.
+proc mr_open_region(r: @MrRng) -> u64 in any
+    loop
+        k = mr_next(r) % MR_REGIONS
+        if mr_region_open(k) then return k end
+    end
+    return MR_R_PLAIN
+end
+
+-- Keeps a place of a job in its words.
+proc mr_job_put(j: @u64, i: u64, x: f64, z: f64) in any
+    j[MR_J_X + i] <- (x * 1000.0) as u64
+    j[MR_J_Z + i] <- (z * 1000.0) as u64
+end
+
+-- The climb places of a region may ask of the rover as it is now.
+proc mr_level_in(reg: u64) -> u64 in any
+    return mr_leastu(mr_reg_level[reg], mr_level_now())
+end
+
+-- Lays a trail of n places from the first on, each far metres and a bend on from the last, over ground the rover can cross; how many found room.
+proc mr_job_trail(w: @MrWorld, r: @MrRng, j: @u64, n: u64, far: f64, level: u64) -> u64 in any
+    var x = mr_job_x(j, 0)
+    var z = mr_job_z(j, 0)
+    var way = mr_range(r, 0.0, MR_TAU)
+    for i in 1 .. n do
+        var found = false
+        for t in 0 .. 80 do
+            a = way + mr_range(r, -0.7, 0.7) * (1.0 + t as f64 * 0.06)
+            d = far * mr_range(r, 0.8, 1.25)
+            px = x + mr_sin(a) * d
+            pz = z + mr_cos(a) * d
+            if px < MR_MARGIN + 12.0 or pz < MR_MARGIN + 12.0 or px > MR_SPAN - MR_MARGIN - 12.0 or pz > MR_SPAN - MR_MARGIN - 12.0 then continue end
+            if not mr_way_fits(w, px, pz, level, 1.9) or not mr_region_open(mr_region_at(w, px, pz)) then continue end
+            x <- px
+            z <- pz
+            way <- a
+            found <- true
+            break
+        end
+        if not found then return i end
+        mr_job_put(j, i, x, z)
+    end
+    return n
+end
+
+-- A rock worth a picture in a region the rover is ready for, with a point the rover reaches beside it; false when none turned up.
+proc mr_job_motif(w: @MrWorld, r: @MrRng, j: @u64) -> bool in any
+    if w.bigs == 0 then return false end
+    for t in 0 .. 400 do
+        k = &w.rock[w.big[mr_next(r) % w.bigs]]
+        x = k.x as f64
+        z = k.z as f64
+        reg = mr_region_at(w, x, z)
+        if not mr_region_open(reg) or x < 110.0 or z < 110.0 or x > MR_SPAN - 110.0 or z > MR_SPAN - 110.0 then continue end
+        for q in 0 .. 12 do
+            a = mr_range(r, 0.0, MR_TAU)
+            d = mr_rock_radius(k) + mr_range(r, 6.0, 14.0)
+            px = x + mr_sin(a) * d
+            pz = z + mr_cos(a) * d
+            if not mr_way_fits(w, px, pz, mr_level_in(reg), 0.9) then continue end
+            mr_job_put(j, 0, x, z)
+            mr_job_put(j, 1, px, pz)
+            j[MR_J_WHAT] <- k.shape as u64 % MR_MOTIFS
+            j[MR_J_REGION] <- reg
+            return true
+        end
+    end
+    return false
+end
+
+-- A good that lies in a region the rover is ready for, the rare ones left out.
+proc mr_job_good(r: @MrRng) -> u64 in any
+    loop
+        g = mr_next(r) % MR_GOODS
+        if g == MR_GD_METEOR or g == MR_GD_GLOW then continue end
+        for reg in 0 .. MR_REGIONS do
+            if mr_region_open(reg) and mr_lay[reg * MR_GOODS + g] >= 10 then return g end
+        end
+    end
+    return MR_GD_DUST
+end
+
+-- Writes a job of a template into slot k; false when the world has no place for it now.
+proc mr_job_make(w: @MrWorld, r: @MrRng, k: u64, kind: u64) -> bool in any
+    j = mr_task(k)
+    for i in 0 .. MR_JOB_WORDS do j[i] <- 0 end
+    j[MR_J_KIND] <- kind
+    j[MR_J_MANY] <- 1
+    if kind == MR_JK_BRING then
+        j[MR_J_WHAT] <- mr_job_good(r)
+        j[MR_J_MANY] <- 2 + mr_next(r) % 3
+        return true
+    end
+    if kind == MR_JK_PHOTO then return mr_job_motif(w, r, j) end
+    if kind == MR_JK_PANELS then
+        j[MR_J_MANY] <- 4
+        for i in 0 .. 4 do mr_job_put(j, i, w.base_x + 25.0 + (i & 1) as f64 * 5.6, w.base_z - 6.0 + (i >> 1) as f64 * 6.5) end
+        return true
+    end
+    if kind == MR_JK_HOME then
+        mr_job_put(j, 0, w.base_x - 8.5, w.base_z + 19.0)
+        return true
+    end
+    if kind == MR_JK_SHELTER or kind == MR_JK_SORT then return true end
+    if kind == MR_JK_CAVE then
+        at = mr_next(r) % MR_PITS
+        for i in 0 .. MR_PITS do
+            p = (at + i) % MR_PITS
+            v = mr_way_at(w.pit_x[p], w.pit_z[p])
+            if v == 0 or v > mr_level_now() then continue end
+            j[MR_J_WHAT] <- p
+            j[MR_J_REGION] <- MR_R_LAVA
+            mr_job_put(j, 0, w.pit_x[p], w.pit_z[p])
+            return true
+        end
+        return false
+    end
+    reg = mr_open_region(r)
+    level = mr_level_in(reg)
+    var x = 0.0
+    var z = 0.0
+    if not mr_place_in(w, r, reg, level, 90.0, &x, &z) then return false end
+    j[MR_J_REGION] <- reg
+    mr_job_put(j, 0, x, z)
+    if kind == MR_JK_PROBE then
+        -- The board knows only a circle around the place.
+        a = mr_range(r, 0.0, MR_TAU)
+        d = mr_range(r, 15.0, 60.0)
+        mr_job_put(j, 1, mr_clampf(x + mr_sin(a) * d, 0.0, MR_SPAN), mr_clampf(z + mr_cos(a) * d, 0.0, MR_SPAN))
+    end
+    if kind == MR_JK_TRACKS then
+        j[MR_J_MANY] <- mr_job_trail(w, r, j, 4, 46.0, level)
+        return j[MR_J_MANY] >= 3
+    end
+    if kind == MR_JK_GATES then
+        j[MR_J_MANY] <- mr_job_trail(w, r, j, 3, 30.0, level)
+        return j[MR_J_MANY] >= 3
+    end
+    return true
+end
+
+-- Whether a template can be offered now.
+proc mr_job_may(kind: u64) -> bool in any
+    if kind == MR_JK_CAVE then return mr_up_has(MR_UP_LIGHTS) end
+    return kind < MR_JK_OUT
+end
+
+-- How likely a template is this morning: those that match the leading hidden value more, those of yesterday less.
+proc mr_job_weight(kind: u64, yesterday: u64) -> u64 in any
+    if not mr_job_may(kind) then return 0 end
+    var n: u64 = 6
+    if (yesterday >> kind) & 1 != 0 then n <- 2 end
+    if mr_lean() == mr_job_lean[kind] then n += 3 end
+    return n
+end
+
+-- Draws a template that is neither in set nor in not_, by its weight; MR_NONE when none is left.
+proc mr_job_draw(r: @MrRng, set: u64, not_: u64, yesterday: u64) -> u64 in any
+    var all: u64 = 0
+    for k in 0 .. MR_JK_OUT do
+        if ((set | not_) >> k) & 1 == 0 then all += mr_job_weight(k, yesterday) end
+    end
+    if all == 0 then return MR_NONE end
+    var v = mr_next(r) % all
+    for k in 0 .. MR_JK_OUT do
+        if ((set | not_) >> k) & 1 != 0 then continue end
+        n = mr_job_weight(k, yesterday)
+        if v < n then return k end
+        v -= n
+    end
+    return MR_NONE
+end
+
+-- Hangs the morning's three jobs on the board: three different templates, never the same three as yesterday, and those of the lab while a storm blows.
+proc mr_board_make(w: @MrWorld, day: u64, storm: bool) in any
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_BOARD, day)
+    yesterday = mr_g[MR_G_SET_1]
+    var set: u64 = 0
+    if storm then
+        gone = mr_next(&r) % 4
+        var k: u64 = 0
+        for i in 0 .. 4 do
+            if i == gone then continue end
+            mr_job_make(w, &r, k, MR_JK_OUT + i)
+            set |= (1 as u64) << (MR_JK_OUT + i)
+            k += 1
+        end
+    else
+        var not_: u64 = 0
+        var k: u64 = 0
+        while k < MR_JOBS do
+            if k == MR_JOBS - 1 then
+                -- The last one may not complete yesterday's three.
+                left = yesterday & (MR_NONE xor set)
+                if mr_bits(yesterday & set) == 2 and mr_bits(left) == 1 then not_ |= left end
+            end
+            var kind = mr_job_draw(&r, set, not_, yesterday)
+            if kind == MR_NONE then kind <- MR_JK_BRING end
+            if not mr_job_make(w, &r, k, kind) then
+                not_ |= (1 as u64) << kind
+                continue
+            end
+            set |= (1 as u64) << kind
+            k += 1
+        end
+    end
+    mr_g[MR_G_SET_2] <- yesterday
+    mr_g[MR_G_SET_1] <- set
+end
+
+proc mr_job_done(k: u64) -> bool in any
+    return mr_g[MR_G_JOBS + k * MR_JOB_WORDS + MR_J_DONE] != 0
+end
+
+-- Takes a job off the board as done, with its knowledge, its hidden value and two pieces of goods from the crate that says thanks.
+proc mr_job_finish(w: @MrWorld, k: u64) in any
+    j = mr_task(k)
+    if j[MR_J_DONE] != 0 then return end
+    j[MR_J_DONE] <- 1
+    mr_g[MR_G_JOBS_DONE] += 1
+    mr_know_add(MR_KNOW_JOB)
+    mr_lean_add(mr_job_lean[j[MR_J_KIND]], 2)
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_BOARD, 0x1000000 + mr_g[MR_G_JOBS_DONE])
+    mr_give(MR_E_MIXED, 0, 2, &r)
+    if j[MR_J_KIND] == MR_JK_PHOTO then mr_g[MR_G_DID + MR_DID_PHOTO] += 1 end
+    if j[MR_J_KIND] == MR_JK_CAVE then mr_g[MR_G_DID + MR_DID_CAVE] += 1 end
+end
+
+-- One step more of a job, done when it was the last; true when it is.
+proc mr_job_step(w: @MrWorld, k: u64) -> bool in any
+    j = mr_task(k)
+    j[MR_J_STEP] += 1
+    if j[MR_J_STEP] < j[MR_J_MANY] then return false end
+    mr_job_finish(w, k)
+    return true
+end
+
+-- Whether the camera holds the motif of a job in its middle, from the right distance.
+proc mr_photo_ready(j: @u64) -> bool in any
+    x = mr_job_x(j, 0)
+    z = mr_job_z(j, 0)
+    if mr_mode != MR_M_FOOT or mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_FAR) or not mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_NEAR) then return false end
+    return mr_absf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.want_yaw)) < 0.35
+end
+
+-- Whether the figure stands within d metres of place i of a job.
+proc mr_job_by(j: @u64, i: u64, d: f64) -> bool in any
+    return mr_mode == MR_M_FOOT and not mr_far(mr_me.x, mr_me.z, mr_job_x(j, i), mr_job_z(j, i), d)
+end
+
+-- The job whose work E would do here, MR_NONE for none.
+proc mr_job_here() -> u64 in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_DONE] != 0 then continue end
+        match j[MR_J_KIND]
+        case MR_JK_PHOTO then
+            if mr_photo_ready(j) then return k end
+        case MR_JK_SENSOR, MR_JK_CAVE, MR_JK_HOME then
+            if mr_job_by(j, 0, MR_JOB_NEAR) then return k end
+        case MR_JK_PLANT then
+            if j[MR_J_STEP] == 0 and mr_job_by(j, 0, MR_JOB_NEAR) then return k end
+        case MR_JK_PROBE then
+            if j[MR_J_STEP] == 1 and mr_job_by(j, 0, MR_JOB_NEAR) then return k end
+        case MR_JK_TRACKS, MR_JK_PANELS then
+            if mr_job_by(j, j[MR_J_STEP], MR_JOB_NEAR) then return k end
+        else
+        end
+    end
+    return MR_NONE
+end
+
+-- Does the work of job k here; true when that was all of it.
+proc mr_job_work(w: @MrWorld, k: u64) -> bool in any
+    j = mr_task(k)
+    match j[MR_J_KIND]
+    case MR_JK_PROBE then
+        mr_job_finish(w, k)
+        return true
+    case MR_JK_PLANT then
+        -- The sample still has to come to the lab.
+        j[MR_J_STEP] <- 1
+        return false
+    else return mr_job_step(w, k)
+    end
+    return false
+end
+
+-- A piece of a good came to the lab, or a plant's sample with good MR_NONE; the job it finished, MR_NONE for none.
+proc mr_jobs_brought(w: @MrWorld, good: u64) -> u64 in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_DONE] != 0 then continue end
+        if j[MR_J_KIND] == MR_JK_BRING and good == j[MR_J_WHAT] then
+            if mr_job_step(w, k) then return k end
+        end
+        if j[MR_J_KIND] == MR_JK_PLANT and good == MR_NONE and j[MR_J_STEP] == 1 then
+            mr_job_finish(w, k)
+            return k
+        end
+    end
+    return MR_NONE
+end
+
+-- An analysis was played through; the job it finished, MR_NONE for none.
+proc mr_jobs_probed(w: @MrWorld) -> u64 in any
+    for k in 0 .. MR_JOBS do
+        if mr_task(k)[MR_J_KIND] == MR_JK_SORT and not mr_job_done(k) then
+            mr_job_finish(w, k)
+            return k
+        end
+    end
+    return MR_NONE
+end
+
+-- The scanner's pulse went out: a lost probe within its reach shows itself; true when one did.
+proc mr_jobs_scanned(x: f64, z: f64, reach: f64) -> bool in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] == MR_JK_PROBE and j[MR_J_STEP] == 0 and not mr_far(x, z, mr_job_x(j, 0), mr_job_z(j, 0), reach) then
+            j[MR_J_STEP] <- 1
+            return true
+        end
+    end
+    return false
+end
+
+-- What gets done by driving alone: the gates passed slowly, the rover parked in the dome's shelter; the job it finished, MR_NONE for none.
+proc mr_jobs_step(w: @MrWorld) -> u64 in any
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_DONE] != 0 then continue end
+        if j[MR_J_KIND] == MR_JK_GATES and mr_mode == MR_M_RIDE and mr_absf(mr_rv.v) < MR_GATE_V then
+            i = j[MR_J_STEP]
+            if not mr_far(mr_rv.x, mr_rv.z, mr_job_x(j, i), mr_job_z(j, i), MR_GATE_R) and mr_job_step(w, k) then return k end
+        end
+        if j[MR_J_KIND] == MR_JK_SHELTER and mr_mode == MR_M_RIDE and mr_absf(mr_rv.v) < 0.5 and not mr_far(mr_rv.x, mr_rv.z, w.base_x, w.base_z + 10.0, 14.0) then
+            mr_job_finish(w, k)
+            return k
+        end
+    end
+    return MR_NONE
+end
+
+-- Where to go for job k, into x and z; false for a job that has no place of its own. A lost probe is first only a circle of MR_PROBE_R metres, a plant's sample goes to the lab.
+proc mr_job_goal(w: @MrWorld, k: u64, x: @f64, z: @f64) -> bool in any
+    j = mr_task(k)
+    if j[MR_J_DONE] != 0 then return false end
+    var i: u64 = 0
+    match j[MR_J_KIND]
+    case MR_JK_BRING, MR_JK_SHELTER, MR_JK_SORT then return false
+    case MR_JK_PROBE then
+        if j[MR_J_STEP] == 0 then i <- 1 end
+    case MR_JK_TRACKS, MR_JK_PANELS, MR_JK_GATES then i <- mr_leastu(j[MR_J_STEP], 3)
+    case MR_JK_PLANT then
+        if j[MR_J_STEP] == 1 then
+            mr_lab_at(w, x, z)
+            return true
+        end
+    else
+    end
+    x^ <- mr_job_x(j, i)
+    z^ <- mr_job_z(j, i)
+    return true
+end
+
+-- The spot before the lab's door.
+proc mr_lab_at(w: @MrWorld, x: @f64, z: @f64) in any
+    x^ <- w.base_x + 14.0
+    z^ <- w.base_z + 5.9
+end
+
+-- Chooses where the story's places lie in a world whose ways are known.
+proc mr_tales_make(w: @MrWorld) in any
+    var r: MrRng
+    for i in 0 .. MR_TALES do
+        mr_tale_x[i] <- w.base_x
+        mr_tale_z[i] <- w.base_z - 12.0
+        if mr_tale_kind[i] != MR_TK_PLACE then continue end
+        mr_stream_of(&r, w.seed, MR_S_TALES, i)
+        reg = mr_tale_what[i]
+        var x = 0.0
+        var z = 0.0
+        if reg == MR_R_LAVA then
+            for p in 0 .. MR_PITS do
+                q = (p + w.seed % MR_PITS) % MR_PITS
+                if mr_way_at(w.pit_x[q], w.pit_z[q]) == 0 then continue end
+                mr_tale_x[i] <- w.pit_x[q]
+                mr_tale_z[i] <- w.pit_z[q]
+                break
+            end
+        elif mr_place_in(w, &r, reg, mr_reg_level[reg], 120.0, &x, &z) then
+            mr_tale_x[i] <- x
+            mr_tale_z[i] <- z
+        end
+    end
+end
+
+-- The story job that hangs on the board on a day, MR_NONE for none: after one is done the next comes on another morning.
+proc mr_tale_now(day: u64) -> u64 in any
+    if mr_g[MR_G_TALE] >= MR_TALES or day < mr_g[MR_G_TALE_FROM] then return MR_NONE end
+    return mr_g[MR_G_TALE]
+end
+
+-- Whether what a story job asks for is there; a place asks for the E key.
+proc mr_tale_met(t: u64) -> bool in any
+    n = mr_tale_what[t]
+    match mr_tale_kind[t]
+    case MR_TK_BROUGHT then return mr_g[MR_G_BROUGHT] >= n
+    case MR_TK_KNOWN then return mr_bits(mr_g[MR_G_KNOWN]) >= n
+    case MR_TK_MATS then return mr_bits(mr_g[MR_G_MATS]) >= n
+    case MR_TK_MODULE then return mr_stands(n)
+    case MR_TK_ALL then return mr_g[MR_G_FINISHED] != 0
+    else return false
+    end
+    return false
+end
+
+proc mr_tale_finish(day: u64) in any
+    mr_g[MR_G_TALE] += 1
+    mr_g[MR_G_TALE_FROM] <- day + 1
+    mr_know_add(MR_KNOW_TALE)
+    mr_lean_add(MR_L_CURIOUS, 1)
+end
+
+-- Looks whether the day's story job is done by what stands in the numbers; its number when it just was, else MR_NONE.
+proc mr_tale_look(day: u64) -> u64 in any
+    t = mr_tale_now(day)
+    if t == MR_NONE or not mr_tale_met(t) then return MR_NONE end
+    mr_tale_finish(day)
+    return t
+end
+
+-- Whether the figure stands at the place of the day's story job; the hollow's is dark without lights.
+proc mr_tale_here(day: u64) -> bool in any
+    t = mr_tale_now(day)
+    if t == MR_NONE or mr_tale_kind[t] != MR_TK_PLACE or mr_mode != MR_M_FOOT then return false end
+    return not mr_far(mr_me.x, mr_me.z, mr_tale_x[t], mr_tale_z[t], MR_JOB_NEAR + 1.0)
+end
+
+-- How many answers event k has.
+proc mr_ev_answers(k: u64) -> u64 in any
+    if mr_ev_code[k * 3 + 2] == 0 then return 2 end
+    return 3
+end
+
+-- Whether event k can come at an hour in a region.
+proc mr_ev_may(k: u64, reg: u64, hour: f64) -> bool in any
+    if (mr_ev_where[k] >> reg) & 1 == 0 then return false end
+    return mr_ev_dusk[k] == 0 or hour > 17.6
+end
+
+-- The event that comes now: one not seen before as long as there is one, those that move the leading hidden value twice as likely.
+proc mr_ev_pick(seed: u64, reg: u64, hour: f64) -> u64 in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_CHOICE, mr_g[MR_G_EV_N])
+    for pass in 0 .. 2 do
+        var all: u64 = 0
+        for k in 0 .. MR_EVENTS do
+            if mr_ev_may(k, reg, hour) and not mr_bit(MR_G_EV_SEEN, k) then all += mr_ev_weight(k) end
+        end
+        if all > 0 then
+            var v = mr_next(&r) % all
+            for k in 0 .. MR_EVENTS do
+                if not mr_ev_may(k, reg, hour) or mr_bit(MR_G_EV_SEEN, k) then continue end
+                n = mr_ev_weight(k)
+                if v < n then return k end
+                v -= n
+            end
+        end
+        -- All were seen: they begin anew.
+        mr_g[MR_G_EV_SEEN] <- 0
+    end
+    return 0
+end
+
+proc mr_ev_weight(k: u64) -> u64 in any
+    lean = mr_lean()
+    if lean == 3 then return 2 end
+    for a in 0 .. 3 do
+        if (mr_ev_code[k * 3 + a] >> (lean * 4)) & 15 >= 3 then return 4 end
+    end
+    return 2
+end
+
+-- Sets the hour of the day's event by chance, late enough that one is under way and early enough that a normal day meets it.
+proc mr_ev_morning(seed: u64, day: u64) in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_CHOICE, 0x1000000 + day)
+    mr_g[MR_G_EV_HOUR] <- 7500 + mr_next(&r) % 8000
+    mr_ev_now <- MR_NONE
+end
+
+-- Whether the day's event comes now: out of the base's sight, in no storm, once a day from its hour on; mr_ev_now then holds it until it is answered.
+proc mr_ev_look(w: @MrWorld, day: u64) -> bool in any
+    if mr_ev_now != MR_NONE then return true end
+    if mr_g[MR_G_EV_DAY] == day or mr_hour * 1000.0 < mr_g[MR_G_EV_HOUR] as f64 or mr_hour > 21.5 or mr_weather == MR_WE_STORM then return false end
+    if mr_mode != MR_M_FOOT or not mr_me.ground or not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 80.0) then return false end
+    mr_ev_now <- mr_ev_pick(w.seed, mr_region_at(w, mr_me.x, mr_me.z), mr_hour)
+    return true
+end
+
+-- Answers the event that waits; what the answer gives comes at once.
+proc mr_ev_answer(w: @MrWorld, a: u64, day: u64) in any
+    k = mr_ev_now
+    if k == MR_NONE or a >= mr_ev_answers(k) then return end
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_CHOICE, 0x2000000 + mr_g[MR_G_EV_N])
+    mr_code_give(mr_ev_code[k * 3 + a], &r)
+    mr_bit_set(MR_G_EV_SEEN, k)
+    mr_g[MR_G_EV_N] <- mr_leastu(mr_g[MR_G_EV_N] + 1, 0xFFFFFF)
+    mr_g[MR_G_EV_DAY] <- day
+    mr_g[MR_G_DID + MR_DID_ANSWER] += 1
+    mr_ev_now <- MR_NONE
+end

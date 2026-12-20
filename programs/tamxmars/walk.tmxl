@@ -163,6 +163,8 @@ static mr_eye : MrEye
 static mr_mode : u64
 static mr_mode_t : f64
 static mr_want_out : bool
+-- The rise the rover climbs now; its upgrades raise it.
+static mr_climb : f64 = MR_CLIMB
 -- The seconds the wish to get in still holds while the called rover is on its way.
 static mr_want_in : f64
 -- Where the figure comes from as it gets in, or goes to as it gets out.
@@ -651,7 +653,7 @@ proc mr_rover_push(throttle: f64, steer: f64, brake: bool, gx: f64, gz: f64) in 
     if brake then
         r.v <- mr_toward(r.v, 0.0, 16.0 * MR_DT)
     elif throttle != 0.0 then
-        -- The steeper the way, the slower; from MR_CLIMB on the wheels find no hold.
+        -- The steeper the way, the slower; from mr_climb on the wheels find no hold.
         var way = gx * mr_sin(r.yaw) + gz * mr_cos(r.yaw)
         var top = MR_DRIVE
         if throttle < 0.0 then
@@ -659,7 +661,7 @@ proc mr_rover_push(throttle: f64, steer: f64, brake: bool, gx: f64, gz: f64) in 
             top <- MR_DRIVE * 0.45
         end
         if way > 0.0 then
-            top <- top * mr_clampf((MR_CLIMB - way) / 0.30, 0.0, 1.0)
+            top <- top * mr_clampf((mr_climb - way) / 0.30, 0.0, 1.0)
         else
             top <- top * (1.0 + mr_minf(-way, 0.5) * 0.4)
         end

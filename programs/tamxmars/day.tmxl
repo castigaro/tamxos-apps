@@ -1,0 +1,140 @@
+-- TamX Mars' day: 18 minutes from 5 to 22 o'clock, the weather of each, the energy that carries a normal one and comes back at the base and by sleeping, and the one thing that happened in the night when the player comes back on another date. The date comes in as a number, so the host tests turn the calendar.
+
+use "station.tmxl"
+
+const MR_S_WEATHER: u64 = 9
+const MR_S_NIGHTS: u64 = 17
+
+const MR_WE_CLEAR: u64 = 0
+const MR_WE_HAZE: u64 = 1
+const MR_WE_DEVILS: u64 = 2
+const MR_WE_STORM: u64 = 3
+const MR_WE_AURORA: u64 = 4
+const MR_WE_STARS: u64 = 5
+const MR_WEATHERS: u64 = 6
+
+-- The hour a sleeper wakes at.
+const MR_WAKE: f64 = 5.9
+-- Hundredths of energy a second: resting, walking, running, and driving at full speed; a whole day of driving would take a little more than a full store.
+const MR_EN_REST: f64 = 0.008
+const MR_EN_WALK: f64 = 0.040
+const MR_EN_RUN: f64 = 0.085
+const MR_EN_DRIVE: f64 = 0.105
+-- How many times as much everything takes in a region the rover is not ready for, so that one short trip in and out takes half a store, and outside in a dust storm, and the metres around the base in which the store fills again.
+const MR_STRAIN: f64 = 12.0
+const MR_STORMY: f64 = 2.5
+const MR_HOME_R: f64 = 46.0
+-- What is left in the store when the rover brought one home.
+const MR_HOME_ENERGY: u64 = 15
+-- Dates count from 1970 in days; a clock that shows one before 2024 shows none.
+const MR_DATE_FIRST: u64 = 19723
+
+-- The nights' gifts as hex digits, from the right: curiosity, care, joy of building, what it gives, the good, how many.
+static mr_night_code : [u64; 20] = [
+    0x101010, 0x1A3010, 0x101001, 0xA02000, 0x283000,
+    0x303000, 0x101001, 0x802010, 0x2A3000, 0x101001,
+    0x293001, 0xA02000, 0x273010, 0x502010, 0x101000,
+    0x263000, 0x101001, 0x101200, 0x313100, 0x104011]
+static mr_weather : u64
+
+-- What the weather of a day would be, before the rules that follow a storm.
+proc mr_weather_raw(seed: u64, day: u64) -> u64 in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_WEATHER, day)
+    v = mr_next(&r) % 100
+    if v < 40 then return MR_WE_CLEAR end
+    if v < 58 then return MR_WE_HAZE end
+    if v < 74 then return MR_WE_DEVILS end
+    if v < 82 then return MR_WE_STORM end
+    if v < 91 then return MR_WE_AURORA end
+    return MR_WE_STARS
+end
+
+-- The weather of a day: the first is clear, no storm comes in the first three, and none follows another.
+proc mr_weather_of(seed: u64, day: u64) -> u64 in any
+    if day <= 1 then return MR_WE_CLEAR end
+    v = mr_weather_raw(seed, day)
+    if v != MR_WE_STORM then return v end
+    if day <= 3 or mr_weather_raw(seed, day - 1) == MR_WE_STORM then return MR_WE_HAZE end
+    return v
+end
+
+-- The share of the energy's use where the figure is now: more in a region the rover is not ready for, though on foot only the cold counts, and more outside in a storm.
+proc mr_strain_here(w: @MrWorld) -> f64 in any
+    if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, MR_HOME_R) then return 1.0 end
+    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    var k = 1.0
+    if not mr_region_open(reg) and (mr_mode == MR_M_RIDE or reg == MR_R_ICE) then k <- MR_STRAIN end
+    if mr_weather == MR_WE_STORM then k <- mr_maxf(k, MR_STORMY) end
+    return k
+end
+
+-- Takes hundredths of energy out of the store.
+proc mr_energy_take(v: f64) in any
+    n = (v * MR_PERCENT as f64) as u64
+    if n >= mr_g[MR_G_ENERGY] then mr_g[MR_G_ENERGY] <- 0 else mr_g[MR_G_ENERGY] -= n end
+end
+
+-- Passes secs seconds of the day's energy at a speed in metres per second; at the base the panels fill the store, by night and in a storm more slowly.
+proc mr_energy_step(w: @MrWorld, secs: f64, speed: f64) in any
+    if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, MR_HOME_R) then
+        var rate = mr_charge_rate()
+        if mr_hour < 5.5 or mr_hour > 18.5 or mr_weather == MR_WE_STORM then rate <- rate * 0.4 end
+        full = mr_energy_full()
+        if mr_g[MR_G_ENERGY] < full then mr_g[MR_G_ENERGY] <- mr_leastu(mr_g[MR_G_ENERGY] + (rate * secs * MR_PERCENT as f64) as u64, full) end
+        return
+    end
+    var use_ = MR_EN_REST
+    if mr_mode == MR_M_RIDE then
+        use_ += (MR_EN_DRIVE - MR_EN_REST) * mr_minf(speed / MR_DRIVE, 1.2)
+    elif speed > 0.5 then
+        use_ <- MR_EN_WALK
+        if speed > 5.0 then use_ <- MR_EN_RUN end
+    end
+    mr_energy_take(use_ * secs * mr_strain_here(w) * mr_drain_share())
+end
+
+-- The date of a local time in seconds since 1970, 0 for a clock that shows none.
+proc mr_date_of(local: u64) -> u64 in any
+    d = local / 86400
+    if d < MR_DATE_FIRST or d > 1000000 then return 0 end
+    return d
+end
+
+-- Whether something happened in the night: when the last play's date lies before today's, however long ago, and both are known.
+proc mr_night_due(last: u64, today: u64) -> bool in any
+    return last != 0 and today != 0 and last < today
+end
+
+-- Notes the date of this play; without one the last stays.
+proc mr_night_mark(today: u64) in any
+    if today != 0 then mr_g[MR_G_DATE] <- today end
+end
+
+-- Gives what a code of hex digits says: the hidden values, and a gift.
+proc mr_code_give(code: u64, r: @MrRng) in any
+    for i in 0 .. 3 do mr_lean_add(i, (code >> (i * 4)) & 15) end
+    mr_give((code >> 12) & 15, (code >> 16) & 15, (code >> 20) & 15, r)
+end
+
+-- The player comes back on a date: exactly one event of the night, none seen twice before all were, with its gift; its number, or MR_NONE when none is due.
+proc mr_night_come(seed: u64, today: u64) -> u64 in any
+    due = mr_night_due(mr_g[MR_G_DATE], today)
+    mr_night_mark(today)
+    if not due then return MR_NONE end
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_NIGHTS, mr_g[MR_G_NIGHTS])
+    if mr_bits(mr_g[MR_G_NIGHT_SEEN]) >= MR_NIGHTS then mr_g[MR_G_NIGHT_SEEN] <- 0 end
+    var k = mr_next(&r) % MR_NIGHTS
+    lean = mr_lean()
+    -- A night that matches the leading value is looked for a little longer.
+    for t in 0 .. 3 do
+        if not mr_bit(MR_G_NIGHT_SEEN, k) and (lean == 3 or (mr_night_code[k] >> (lean * 4)) & 15 != 0) then break end
+        k <- mr_next(&r) % MR_NIGHTS
+    end
+    while mr_bit(MR_G_NIGHT_SEEN, k) do k <- (k + 1) % MR_NIGHTS end
+    mr_bit_set(MR_G_NIGHT_SEEN, k)
+    mr_g[MR_G_NIGHTS] <- mr_leastu(mr_g[MR_G_NIGHTS] + 1, 0xFFFFFF)
+    mr_code_give(mr_night_code[k], &r)
+    return k
+end

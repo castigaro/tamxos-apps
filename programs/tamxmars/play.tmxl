@@ -1,0 +1,308 @@
+-- TamX Mars' rules put together: a new stay, what every tick brings beside the movement, what the E key does where the figure stands, the night that passes and the way home when the energy is out; what happened goes as tidings to whoever shows it. It uses no services, so the bot and the host tests play with the same procedures as the window.
+
+use "jobs.tmxl"
+
+-- What E would do here.
+const MR_U_NOTHING: u64 = 0
+const MR_U_FIND: u64 = 1
+const MR_U_JOB: u64 = 2
+const MR_U_TALE: u64 = 3
+const MR_U_LAB: u64 = 4
+const MR_LAB_NEAR: f64 = 2.6
+
+-- The tidings with their number: a find taken (its kind), the cargo full, too dark, pieces unloaded, a keepsake new on the shelf, a job's step, a job done, a story job done, a region that takes energy, the finds a scan saw, a lost probe seen, an event that waits, little energy, none left, a new morning (its weather), and the station finished.
+const MR_TI_TAKEN: u64 = 1
+const MR_TI_FULL: u64 = 2
+const MR_TI_DARK: u64 = 3
+const MR_TI_STORED: u64 = 4
+const MR_TI_KEEP: u64 = 5
+const MR_TI_STEP: u64 = 6
+const MR_TI_JOB: u64 = 7
+const MR_TI_TALE: u64 = 8
+const MR_TI_STRAIN: u64 = 9
+const MR_TI_SCAN: u64 = 10
+const MR_TI_PROBE: u64 = 11
+const MR_TI_EVENT: u64 = 12
+const MR_TI_LOW: u64 = 13
+const MR_TI_TIRED: u64 = 14
+const MR_TI_MORNING: u64 = 15
+const MR_TI_STATION: u64 = 16
+const MR_TIDINGS: u64 = 48
+-- The hint that stands in the book from the start: stone spun with green sand, both close to the base.
+const MR_FIRST_HINT: u64 = 5
+-- The hundredths at which the energy counts as low.
+const MR_LOW: f64 = 15.0
+
+static mr_ti_kind : [u64; MR_TIDINGS]
+static mr_ti_v : [u64; MR_TIDINGS]
+static mr_ti_n : u64
+-- What mr_use_here found: the find, the job or the story job.
+static mr_use_at : u64
+static mr_strained : u64
+static mr_was_low : bool
+static mr_beat : u64
+static mr_gone_drive : f64
+static mr_gone_walk : f64
+
+proc mr_tell(kind: u64, v: u64) in any
+    if mr_ti_n >= MR_TIDINGS then return end
+    mr_ti_kind[mr_ti_n] <- kind
+    mr_ti_v[mr_ti_n] <- v
+    mr_ti_n += 1
+end
+
+-- What follows once a world stands: its ways, its finds and the story's places.
+proc mr_world_fill(w: @MrWorld) in any
+    mr_base_make(w)
+    mr_ways_make(w)
+    mr_finds_make(w)
+    mr_tales_make(w)
+end
+
+-- Makes the figure, the rover and the base follow the numbers of the stay, after a start or a saved world.
+proc mr_stay_use(w: @MrWorld) in any
+    mr_ups_use()
+    mr_station_solids(w)
+    mr_weather <- mr_weather_of(w.seed, mr_day)
+    mr_tower_look(w, mr_day)
+    mr_probe.on <- false
+    mr_scan_t <- 0.0
+    mr_scan_n <- 0
+    mr_ev_now <- MR_NONE
+    mr_ti_n <- 0
+    mr_strained <- MR_REGIONS
+    mr_was_low <- mr_energy() < MR_LOW
+    mr_beat <- 0
+    mr_gone_drive <- 0.0
+    mr_gone_walk <- 0.0
+end
+
+-- Begins a new stay on a world that mr_start just entered, on a local date and on the day that mr_day holds.
+proc mr_stay_new(w: @MrWorld, today: u64) in any
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    mr_g[MR_G_ENERGY] <- MR_FULL
+    mr_g[MR_G_TALE_FROM] <- mr_day
+    mr_bit_set(MR_G_HINTS, MR_FIRST_HINT)
+    mr_night_mark(today)
+    mr_stay_use(w)
+    mr_morning(w)
+    mr_ti_n <- 0
+end
+
+-- A new morning: the weather, what the station gives, the board and the hour of the day's event.
+proc mr_morning(w: @MrWorld) in any
+    day = mr_day
+    mr_g[MR_G_MORNING] <- day
+    mr_weather <- mr_weather_of(w.seed, day)
+    var night = MR_WE_CLEAR
+    if day > 1 then night <- mr_weather_of(w.seed, day - 1) end
+    mr_station_morning(w, day, night == MR_WE_AURORA or night == MR_WE_STARS)
+    mr_board_make(w, day, mr_weather == MR_WE_STORM)
+    mr_ev_morning(w.seed, day)
+    mr_tell(MR_TI_MORNING, mr_weather)
+end
+
+-- The night slept through: the next morning at MR_WAKE with a full store; who sleeps after midnight wakes on the same day.
+proc mr_sleep_pass(w: @MrWorld) in any
+    if mr_hour >= MR_WAKE then mr_day += 1 end
+    mr_hour <- MR_WAKE
+    mr_g[MR_G_ENERGY] <- mr_energy_full()
+    mr_was_low <- false
+    if mr_g[MR_G_MORNING] != mr_day then mr_morning(w) end
+end
+
+-- Sets the figure before the dome's door with the camera beside it, where it wakes and comes home.
+proc mr_wake_place(w: @MrWorld) in any
+    mr_walker_place(w, w.base_x, w.base_z - 0.8, 1.35)
+    mr_eye_place(w, 1.35)
+end
+
+-- The energy is out: the rover brings the figure to the dome, half an hour later, with everything it carries.
+proc mr_home_pass(w: @MrWorld) in any
+    mr_mode <- MR_M_FOOT
+    mr_want_out <- false
+    mr_want_in <- 0.0
+    mr_rv.coming <- false
+    mr_rover_place(w, w.base_x + 6.0, w.base_z - 5.0, 0.9)
+    mr_wake_place(w)
+    mr_g[MR_G_ENERGY] <- MR_HOME_ENERGY * MR_PERCENT
+    mr_was_low <- true
+    mr_time_step(0.5 / MR_HOURS, 1.0)
+end
+
+-- Whether the energy is out, away from the base.
+proc mr_tired() -> bool in any
+    return mr_g[MR_G_ENERGY] == 0
+end
+
+-- Whether the place of story job t is too dark to see anything yet.
+proc mr_tale_dark(t: u64) -> bool in any
+    return mr_tale_kind[t] == MR_TK_PLACE and mr_tale_what[t] == MR_R_LAVA and not mr_up_has(MR_UP_LIGHTS)
+end
+
+-- What E would do where the figure stands, beside getting in and out and calling it a day: the story's place, a job, a find or the lab; its number goes to mr_use_at.
+proc mr_use_here(w: @MrWorld) -> u64 in any
+    if mr_mode != MR_M_FOOT then return MR_U_NOTHING end
+    rover = mr_at_rover()
+    -- Beside the rover nothing that cannot be done here keeps one from getting in.
+    if mr_tale_here(mr_day) and not (rover and mr_tale_dark(mr_g[MR_G_TALE])) then
+        mr_use_at <- mr_g[MR_G_TALE]
+        return MR_U_TALE
+    end
+    j = mr_job_here()
+    if j != MR_NONE then
+        mr_use_at <- j
+        return MR_U_JOB
+    end
+    i = mr_find_near(mr_me.x, mr_me.z, MR_PICK, mr_day)
+    if i != MR_NONE then
+        can = mr_g[MR_G_CARGO_N] < mr_cargo_room() and (mr_find[i].kind != MR_GD_GLOW or mr_up_has(MR_UP_LIGHTS))
+        if can or not rover then
+            mr_use_at <- i
+            return MR_U_FIND
+        end
+    end
+    var x = 0.0
+    var z = 0.0
+    mr_lab_at(w, &x, &z)
+    if mr_far(mr_me.x, mr_me.z, x, z, MR_LAB_NEAR) then return MR_U_NOTHING end
+    -- With the rover beside one, only who brings something is sent into the lab.
+    if rover and not mr_lab_wants() then return MR_U_NOTHING end
+    return MR_U_LAB
+end
+
+-- Whether there is something to bring into the lab.
+proc mr_lab_wants() -> bool in any
+    if mr_g[MR_G_CARGO_N] > 0 then return true end
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] == MR_JK_PLANT and j[MR_J_STEP] == 1 and j[MR_J_DONE] == 0 then return true end
+    end
+    return false
+end
+
+-- Brings everything carried into the lab: the cargo into the store and onto the shelf, a plant's sample to its job. What matters most is told last, since the last message stays.
+proc mr_lab_unload(w: @MrWorld) in any
+    if mr_g[MR_G_CARGO_N] > 0 then mr_tell(MR_TI_STORED, mr_g[MR_G_CARGO_N]) end
+    loop
+        k = mr_unload()
+        if k == MR_NONE then break end
+        if k >= MR_GOODS then
+            mr_tell(MR_TI_KEEP, k)
+            continue
+        end
+        j = mr_jobs_brought(w, k)
+        if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    end
+    j = mr_jobs_brought(w, MR_NONE)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+end
+
+-- Does what E does here; true when it did something, so that the movement does not take the key too.
+proc mr_use(w: @MrWorld) -> bool in any
+    match mr_use_here(w)
+    case MR_U_FIND then
+        k = mr_find[mr_use_at].kind
+        match mr_pick(w, mr_use_at, mr_day)
+        case MR_P_TAKEN then mr_tell(MR_TI_TAKEN, k)
+        case MR_P_FULL then mr_tell(MR_TI_FULL, 0)
+        case MR_P_DARK then mr_tell(MR_TI_DARK, 0)
+        else
+        end
+    case MR_U_TALE then
+        t = mr_use_at
+        if mr_tale_dark(t) then
+            mr_tell(MR_TI_DARK, 0)
+        else
+            mr_tale_finish(mr_day)
+            mr_g[MR_G_DID + MR_DID_LOOK] += 1
+            mr_tell(MR_TI_TALE, t)
+        end
+    case MR_U_JOB then
+        k = mr_use_at
+        if mr_job_work(w, k) then mr_tell(MR_TI_JOB, k) else mr_tell(MR_TI_STEP, k) end
+    case MR_U_LAB then mr_lab_unload(w)
+    else return false
+    end
+    return true
+end
+
+-- Sends the scanner's pulse out from the figure.
+proc mr_scan_here() in any
+    n = mr_scan(mr_me.x, mr_me.z, mr_scan_reach(), mr_day)
+    mr_tell(MR_TI_SCAN, n)
+    if mr_jobs_scanned(mr_me.x, mr_me.z, mr_scan_reach()) then mr_tell(MR_TI_PROBE, 0) end
+end
+
+-- Passes secs seconds of the analysis and tells the board when it is through; true once it is.
+proc mr_probe_pass(w: @MrWorld, secs: f64) -> bool in any
+    if not mr_probe_step(secs) then return false end
+    j = mr_jobs_probed(w)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+    return true
+end
+
+-- Builds a part of the station today and looks what it finished.
+proc mr_build_part(w: @MrWorld, m: u64, part: u64, mat: u64) -> bool in any
+    open = mr_g[MR_G_FINISHED] == 0
+    if not mr_part_build(w, m, part, mat, mr_day) then return false end
+    if open and mr_g[MR_G_FINISHED] != 0 then mr_tell(MR_TI_STATION, 0) end
+    mr_look(w)
+    return true
+end
+
+-- Looks whether the day's story job is done by now.
+proc mr_look(w: @MrWorld) in any
+    t = mr_tale_look(mr_day)
+    if t != MR_NONE then mr_tell(MR_TI_TALE, t) end
+end
+
+-- Adds the metres gone to what one likes to do, whole metres at a time.
+proc mr_count_way(which: u64, at: @f64, v: f64) in any
+    at^ <- at^ + v
+    if at^ < 1.0 then return end
+    n = at^ as u64
+    at^ <- at^ - n as f64
+    mr_g[MR_G_DID + which] <- mr_leastu(mr_g[MR_G_DID + which] + n, 0xFFFFFFFF)
+end
+
+-- One tick of the rules after the movement's: energy, the morning after a night spent awake, and ten times a second the jobs, the story, the event and the region's toll.
+proc mr_rules_step(w: @MrWorld, secs: f64) in any
+    var speed = 0.0
+    if mr_mode == MR_M_FOOT then
+        speed <- float.sqrt(mr_me.vx * mr_me.vx + mr_me.vz * mr_me.vz)
+        mr_count_way(MR_DID_WALK, &mr_gone_walk, speed * secs)
+    elif mr_mode == MR_M_RIDE then
+        speed <- mr_absf(mr_rv.v)
+        mr_count_way(MR_DID_DRIVE, &mr_gone_drive, speed * secs)
+    end
+    had = mr_g[MR_G_ENERGY]
+    mr_energy_step(w, secs, speed)
+    if mr_scan_t > 0.0 then mr_scan_t -= secs end
+    if mr_g[MR_G_MORNING] != mr_day and mr_hour >= 5.0 then mr_morning(w) end
+    if had != 0 and mr_tired() then mr_tell(MR_TI_TIRED, 0) end
+    mr_beat += 1
+    if mr_beat % 6 != 0 then return end
+    if mr_energy() < MR_LOW and not mr_was_low then
+        mr_was_low <- true
+        mr_tell(MR_TI_LOW, 0)
+    elif mr_energy() > MR_LOW + 5.0 then
+        mr_was_low <- false
+    end
+    mr_rules_slow(w)
+end
+
+-- The part of a tick's rules that ten times a second is enough for.
+proc mr_rules_slow(w: @MrWorld) in any
+    j = mr_jobs_step(w)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+    if mr_ev_now == MR_NONE and mr_ev_look(w, mr_day) then mr_tell(MR_TI_EVENT, mr_ev_now) end
+    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    if reg == mr_strained or mr_region_open(reg) then return end
+    if mr_strain_here(w) < MR_STRAIN then return end
+    mr_strained <- reg
+    mr_tell(MR_TI_STRAIN, reg)
+end
