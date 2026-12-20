@@ -16,6 +16,7 @@ seinem eigenen Repository. Englisch: [README.md](../../README.md).
 | [Chat](chat.md) | 1.0.0 | 1.1.0 | GPU | ein Chat mit einem Sprachmodell auf der Grafikkarte, und `llm.tmxl`, das einmal fragt und ins Log schreibt |
 | [GPU](gpu.md) | 1.0.0 | 1.1.0 | – | ein Gastset: Debians Linux mit NVIDIAs Treiber, Ollama mit seinem kleinsten Modell und ffmpeg, gebaut auf einem PC mit Docker |
 | [TamX Invaders](tamxinvaders.md) | 1.4.2 | 1.4.0 | – | ein 3D-Weltraumspiel in leuchtenden Vektorlinien oder beleuchteten Low-Poly-Flächen, jede mit eigener Musik: Brocken, die sich teilen, Aliens, Schrott für Upgrades, die besten zehn Läufe |
+| [TamX Mars](tamxmars.md) | 1.0.0 | 1.28.0 | – | eine ruhige 3D-Expedition in eine unbekannte Welt: zu Fuß und mit einem Rover, der einen Namen bekommt, Funde für das Labor, Werkstoffe aus dem Ofen, eine Station, die daraus entsteht, und nichts, das dich jagt; drei gespeicherte Welten, auf Deutsch und Englisch, auf dem Handy mit den Fingern spielbar |
 | [TamX Puck](tamxpuck.md) | 1.3.0 | 1.25.0 | – | Air-Hockey in einer schwebenden Arena gegen sechs Gegner einer Sci-Fi-Welt, jeder mit eigenem Tisch und eigener Spezialaktion, Dinge auf dem Tisch zum Mitnehmen, drei Gegner frei, sobald die ersten drei besiegt sind; auf dem Handy mit dem Finger spielbar, und ein Duell zweier Spieler über das Netz |
 | [Video](video.md) | 1.0.0 | 1.1.0 | GPU | ein Videoplayer: Der Gast dekodiert auf der Grafikkarte, das Fenster zeigt die Bilder mit Ton |
 | [Videos](videos.md) | 1.1.0 | 1.1.0 | Video, GPU | die Liste der Videos auf der Platte des Gasts; eine Zeile spielt mit Video |
@@ -29,8 +30,8 @@ Programms nach `/programs/<Name>/`, die Dateien eines Gastsets nach
 `/vm/<Name>/`. Ein Programm mit Download hat ein mitlaufendes Release
 `<Name>-latest`, dessen `<Name>.zip` immer die neueste Version enthält;
 `scripts/release-app.ps1 -Name <Name>` baut dieses ZIP und ersetzt es
-mit `-Publish`. TamX Invaders hat eines, `tamxinvaders-latest`, und
-TamX Puck, `tamxpuck-latest`.
+mit `-Publish`. TamX Invaders hat eines, `tamxinvaders-latest`, ebenso
+TamX Mars, `tamxmars-latest`, und TamX Puck, `tamxpuck-latest`.
 
 ## Testen und die Skripte
 
@@ -44,8 +45,8 @@ gegen die `lib/` des Checkouts übersetzt.
 2. `scripts/test.ps1` prüft die Einstiege jedes Programms (`main.tmxl`
    und andere mit einem `kmain`) und führt seine Host-Tests aus.
 3. `scripts/live-test.ps1` installiert die Programme auf `tamxos-next`,
-   wie ihre Seiten es sagen, und spielt TamX Invaders und TamX Puck über
-   den Monitor von QEMU auf dessen Bildschirm; der kleine Gast `linux` von TamXOs
+   wie ihre Seiten es sagen, und spielt TamX Invaders, TamX Puck und TamX Mars
+   über den Monitor von QEMU auf dessen Bildschirm; der kleine Gast `linux` von TamXOs
    steht für das Gastset GPU, sodass `llm.tmxl` von Chat und Video gegen
    ihn laufen.
 
