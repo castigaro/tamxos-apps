@@ -405,7 +405,7 @@ end
 proc mr_sheet_lay() in any
     u = mr_u_now()
     r = &mr_sht
-    mr_plate(r.x, r.y, r.w, r.h, 2 * u, MR_C_SHEET, 238)
+    mr_plate(r.x, r.y, r.w, r.h, 2 * u, MR_C_SHEET, 256)
     mr_rim(r.x, r.y, r.w, r.h, 2 * u, 1, MR_C_EDGE, 200)
     g = 4 * u + 2
     mr_set_rect(&mr_bod, r.x + g, r.y + g, r.w - 2 * g, r.h - 2 * g)

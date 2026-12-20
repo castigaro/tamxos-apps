@@ -1147,7 +1147,7 @@ proc mr_draw_beams(w: @MrWorld) in any
     end
     if mr_goal_on and mr_far(mr_goal_x, mr_goal_z, mr_me.x, mr_me.z, 9.0) then
         y = mr_ground(w, mr_goal_x, mr_goal_z)
-        if mr_seen(mr_goal_x, y + 12.0, mr_goal_z, 14.0) then mr_beam(mr_goal_x, y, mr_goal_z, 30.0, 0.70, MR_C_GOAL, 170.0 + 30.0 * mr_sin(mr_sway * 1.8)) end
+        if mr_seen(mr_goal_x, y + 12.0, mr_goal_z, 14.0) then mr_beam(mr_goal_x, y, mr_goal_z, 28.0, 0.50, MR_C_GOAL, 105.0 + 20.0 * mr_sin(mr_sway * 1.8)) end
     end
     if mr_spark_k != MR_NONE then
         y = mr_ground(w, mr_spark_x, mr_spark_z)
@@ -1300,12 +1300,21 @@ proc mr_rect(x: i64, y: i64, w: u64, h: u64, color: u32, a: u32) in any
     if x1 > mr_ow as i64 then x1 <- mr_ow as i64 end
     if y1 > mr_oh as i64 then y1 <- mr_oh as i64 end
     if x0 >= x1 or y0 >= y1 then return end
+    k = color as u64
+    var s: u64 = 0
+    if a < 256 then s <- 256 - a as u64 end
+    c = (k & 0xFF00FF | (k & 0xFF00) << 24) * a as u64
     for yy in y0 as u64 .. y1 as u64 do
         row = &mr_out[yy * mr_ow]
         if a >= 256 then
             for xx in x0 as u64 .. x1 as u64 do row[xx] <- color end
         else
-            for xx in x0 as u64 .. x1 as u64 do row[xx] <- mr_mix(row[xx], color, a) end
+            -- The three channels lie apart in one word, so one multiplication mixes them all.
+            for xx in x0 as u64 .. x1 as u64 do
+                p = row[xx] as u64
+                m = ((p & 0xFF00FF | (p & 0xFF00) << 24) * s + c) >> 8
+                row[xx] <- (m & 0xFF00FF | (m >> 24) & 0xFF00) as u32
+            end
         end
     end
 end

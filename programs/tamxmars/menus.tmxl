@@ -368,7 +368,7 @@ proc mr_page_event() in any
     s.h <- mr_leastu(tall + 8 * u, mr_oh - 8)
     -- In the lower part of the window, so that what it tells of stays in sight above it.
     s.y <- mr_oh - s.h - (mr_oh - s.h) / 8
-    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 232)
+    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 256)
     mr_rim(s.x, s.y, s.w, s.h, 2 * u, 1, MR_C_EDGE, 200)
     e = 4 * u + 2
     mr_set_rect(&mr_bod, s.x + e, s.y + e, s.w - 2 * e, s.h - 2 * e)

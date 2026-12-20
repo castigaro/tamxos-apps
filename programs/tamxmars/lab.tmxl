@@ -842,7 +842,7 @@ proc mr_page_build() in any
         tall = mr_leastu(mr_oh * 56 / 100, 330 * u)
         mr_set_rect(s, 4, mr_oh - tall - 4, mr_ow - 8, tall)
     end
-    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 232)
+    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 256)
     mr_rim(s.x, s.y, s.w, s.h, 2 * u, 1, MR_C_EDGE, 200)
     g = 4 * u + 1
     mr_set_rect(&mr_bod, s.x + g, s.y + g, s.w - 2 * g, s.h - 2 * g)

@@ -635,12 +635,13 @@ proc mr_draw() in any
     mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, iw, ih)
     t0 = sys_uptime_ms()
     mr_crew_wake()
-    mr_scene(&mr_world, mr_prefs.suit, mr_stay_on)
+    -- A photograph is taken without the one who takes it.
+    mr_scene(&mr_world, mr_prefs.suit, mr_stay_on and not mr_snap_next)
     t1 = sys_uptime_ms()
     var px = mr_win
     if mr_quart < 4 then px <- mr_small end
     mr_raster_all(px, mr_depth)
-    mr_grow(mr_win, mr_w, mr_h, mr_quart, (mr_light * 256.0) as u64)
+    mr_grow(mr_win, mr_w, mr_h, mr_quart, (mr_light * mr_page_light() * 256.0) as u64)
     mr_crew_rest()
     mr_write_on(mr_win, mr_w, mr_h)
     if mr_sleep_t > MR_SLEEP_IN and mr_sleep_t < MR_SLEEP_IN + MR_SLEEP_DARK then
@@ -916,7 +917,13 @@ proc mr_tick() in any
     dx = mr_rv.x - mr_me.x
     dz = mr_rv.z - mr_me.z
     mr_fx_hum(mr_rv.v, mr_clampf(1.0 - float.sqrt(dx * dx + dz * dz) / 60.0, 0.0, 1.0))
+    waited = mr_spark_k
     mr_screens_step(&mr_world, MR_DT)
+    if mr_spark_k != MR_NONE and waited == MR_NONE then
+        mr_log("tamxmars: it glimmers at ", mr_spark_x as u64)
+        mr_log(" ", mr_spark_z as u64)
+        sys_print("\n")
+    end
     mr_dust_step(&mr_world)
     mr_pose_take(&mr_new_pose[0])
 end
@@ -1258,7 +1265,8 @@ proc kmain(u: u64) -> u64 in boot
         if t3 - now > mr_ms_most then mr_ms_most <- t3 - now end
         mr_fps_n += 1
         mr_trial(t3 - now)
-        mr_judge(t3 - now)
+        -- A page lies over the picture, so only the stay itself judges its time once it runs.
+        if mr_page == MR_PG_PLAY or not mr_stay_on then mr_judge(t3 - now) end
         mr_report(t3)
         if sys_uptime_ms() - now < 10 then sys_sleep(5) else sys_yield() end
     end

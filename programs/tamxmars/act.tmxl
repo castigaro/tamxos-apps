@@ -36,10 +36,15 @@ static mr_page_was : u64
 -- The seconds a house just finished is looked at.
 static mr_bd_look : f64
 
+-- How much of its light the picture keeps behind a large page.
+proc mr_page_light() -> f64 in any
+    if mr_stay_on and (mr_page == MR_PG_MORNING or mr_page == MR_PG_BOARD or mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) then return 0.66 end
+    return 1.0
+end
+
 -- Lays out the page shown and draws it unless mr_show is off; its fields stay for the keys, the pointer and the fingers.
 proc mr_page_make(w: @MrWorld) in any
     mr_fields_begin()
-    if mr_stay_on and (mr_page == MR_PG_MORNING or mr_page == MR_PG_BOARD or mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) then mr_fill(0, 0, mr_ow, mr_oh, 0x140E18, 96) end
     match mr_page
     case MR_PG_LANG then mr_page_lang()
     case MR_PG_TITLE then mr_page_title()
@@ -81,6 +86,9 @@ proc mr_page_make(w: @MrWorld) in any
     else
     end
     if mr_page != MR_PG_PLAY then mr_pick_hold() end
+    -- Which keys turn the pages, at the window's foot where there is room under the sheet.
+    u = mr_u_now()
+    if mr_show and not mr_touch_on and (mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) and mr_help_room(mr_ow, mr_oh, u) > 20 and mr_sht.y + mr_sht.h + 14 < mr_oh then mr_write_mid((mr_ow / 2) as i64, mr_oh as i64 - 12, MR_W_PRESS_KEYS, 1, MR_C_TEXT, 220) end
 end
 
 -- A house just finished, seen without the page over it.

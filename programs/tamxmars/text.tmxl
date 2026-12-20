@@ -32,68 +32,52 @@ const MR_W_RESUME: u64 = 11
 const MR_W_SAVE: u64 = 12
 const MR_W_LEAVE: u64 = 13
 const MR_W_PAUSED: u64 = 14
-const MR_W_YES: u64 = 15
-const MR_W_NO: u64 = 16
-const MR_W_ASK: u64 = 17
-const MR_W_KEYS_1: u64 = 18
-const MR_W_KEYS_2: u64 = 19
-const MR_W_HINT_IN: u64 = 20
-const MR_W_HINT_OUT: u64 = 21
-const MR_W_HINT_SLEEP: u64 = 22
-const MR_W_HINT_FREE: u64 = 23
-const MR_W_HINT_CALL: u64 = 24
-const MR_W_LOST: u64 = 25
-const MR_W_HINT_CLICK: u64 = 26
-const MR_W_HINT_TAKE: u64 = 27
-const MR_W_HINT_LAB: u64 = 28
-const MR_W_HINT_TALE: u64 = 29
-const MR_W_SHAPING: u64 = 30
-const MR_W_SAVED: u64 = 31
-const MR_W_NOT_SAVED: u64 = 32
-const MR_W_DAMAGED: u64 = 33
-const MR_W_NEWER: u64 = 34
-const MR_W_UNTOUCHED: u64 = 35
-const MR_W_NO_SAVES: u64 = 36
-const MR_W_DAY: u64 = 37
-const MR_W_SPEED: u64 = 38
-const MR_W_ENERGY: u64 = 39
-const MR_W_CARGO: u64 = 40
-const MR_W_KNOW: u64 = 41
-const MR_W_STORE: u64 = 42
-const MR_W_SHELF: u64 = 43
-const MR_W_BOOK: u64 = 44
-const MR_W_BOARD: u64 = 45
-const MR_W_LAB: u64 = 46
-const MR_W_STATION: u64 = 47
-const MR_W_MAP: u64 = 48
-const MR_W_NOTES: u64 = 49
-const MR_W_ROVER: u64 = 50
-const MR_W_NAME_ASK: u64 = 51
-const MR_W_MORNING: u64 = 52
-const MR_W_FOUND: u64 = 53
-const MR_W_FULL: u64 = 54
-const MR_W_DARK: u64 = 55
-const MR_W_STORED: u64 = 56
-const MR_W_KEEP: u64 = 57
-const MR_W_DONE: u64 = 58
-const MR_W_STEP: u64 = 59
-const MR_W_SCAN: u64 = 60
-const MR_W_SCAN_NONE: u64 = 61
-const MR_W_PROBE: u64 = 62
-const MR_W_LOW: u64 = 63
-const MR_W_TIRED: u64 = 64
-const MR_W_FINISHED: u64 = 65
-const MR_W_LATER: u64 = 66
-const MR_W_OPENS: u64 = 67
-const MR_W_COSTS: u64 = 68
+const MR_W_NO: u64 = 15
+const MR_W_KEYS_1: u64 = 16
+const MR_W_KEYS_2: u64 = 17
+const MR_W_HINT_IN: u64 = 18
+const MR_W_HINT_OUT: u64 = 19
+const MR_W_HINT_SLEEP: u64 = 20
+const MR_W_HINT_FREE: u64 = 21
+const MR_W_HINT_CALL: u64 = 22
+const MR_W_LOST: u64 = 23
+const MR_W_HINT_CLICK: u64 = 24
+const MR_W_HINT_TAKE: u64 = 25
+const MR_W_HINT_LAB: u64 = 26
+const MR_W_HINT_TALE: u64 = 27
+const MR_W_SHAPING: u64 = 28
+const MR_W_SAVED: u64 = 29
+const MR_W_NOT_SAVED: u64 = 30
+const MR_W_NO_SAVES: u64 = 31
+const MR_W_DAY: u64 = 32
+const MR_W_SPEED: u64 = 33
+const MR_W_KNOW: u64 = 34
+const MR_W_BOARD: u64 = 35
+const MR_W_STATION: u64 = 36
+const MR_W_ROVER: u64 = 37
+const MR_W_NAME_ASK: u64 = 38
+const MR_W_MORNING: u64 = 39
+const MR_W_FOUND: u64 = 40
+const MR_W_FULL: u64 = 41
+const MR_W_DARK: u64 = 42
+const MR_W_KEEP: u64 = 43
+const MR_W_STEP: u64 = 44
+const MR_W_SCAN: u64 = 45
+const MR_W_SCAN_NONE: u64 = 46
+const MR_W_PROBE: u64 = 47
+const MR_W_LOW: u64 = 48
+const MR_W_TIRED: u64 = 49
+const MR_W_FINISHED: u64 = 50
+const MR_W_LATER: u64 = 51
+const MR_W_OPENS: u64 = 52
 -- The station's news of a morning, in the order of their bits.
-const MR_W_NEWS: u64 = 69
+const MR_W_NEWS: u64 = 53
 -- The strengths, the parts of a module, the heats and what a try says, each in the order of its numbers.
-const MR_W_STRENGTH: u64 = 73
-const MR_W_PART: u64 = 77
-const MR_W_HEAT: u64 = 80
-const MR_W_TRY: u64 = 83
-const MR_W_REGION: u64 = 90
+const MR_W_STRENGTH: u64 = 57
+const MR_W_PART: u64 = 61
+const MR_W_HEAT: u64 = 64
+const MR_W_TRY: u64 = 67
+const MR_W_REGION: u64 = 74
 -- What a region the rover is not ready for says, from the delta on.
 const MR_W_STRAIN: u64 = MR_W_REGION + MR_REGIONS
 const MR_W_COLOR: u64 = MR_W_STRAIN + 4
@@ -137,26 +121,24 @@ const MR_W_START_HERE: u64 = MR_W_SCREENS + 8
 const MR_W_ASK_AWAY: u64 = MR_W_SCREENS + 9
 const MR_W_YES_AWAY: u64 = MR_W_SCREENS + 10
 const MR_W_BROKEN: u64 = MR_W_SCREENS + 11
-const MR_W_HOUSES: u64 = MR_W_SCREENS + 12
-const MR_W_NO_NAME: u64 = MR_W_SCREENS + 13
-const MR_W_BEGIN: u64 = MR_W_SCREENS + 14
-const MR_W_GO_OUT: u64 = MR_W_SCREENS + 15
-const MR_W_GO_ON: u64 = MR_W_SCREENS + 16
-const MR_W_YOUR_SUIT: u64 = MR_W_SCREENS + 17
-const MR_W_VOLUME: u64 = MR_W_SCREENS + 18
-const MR_W_PICK_NAME: u64 = MR_W_SCREENS + 19
-const MR_W_NAME_1: u64 = MR_W_SCREENS + 20
-const MR_W_NAME_2: u64 = MR_W_SCREENS + 21
-const MR_W_NAME_3: u64 = MR_W_SCREENS + 22
-const MR_W_NAME_4: u64 = MR_W_SCREENS + 23
-const MR_W_NAME_5: u64 = MR_W_SCREENS + 24
-const MR_W_NAME_6: u64 = MR_W_SCREENS + 25
-const MR_W_LANG_EN: u64 = MR_W_SCREENS + 26
-const MR_W_LANG_DE: u64 = MR_W_SCREENS + 27
-const MR_W_AWAY: u64 = MR_W_SCREENS + 28
-const MR_W_FROM_NEWER: u64 = MR_W_SCREENS + 29
-const MR_W_STAYS: u64 = MR_W_SCREENS + 30
-const MR_W_PAGES: u64 = MR_W_SCREENS + 31
+const MR_W_NO_NAME: u64 = MR_W_SCREENS + 12
+const MR_W_BEGIN: u64 = MR_W_SCREENS + 13
+const MR_W_GO_OUT: u64 = MR_W_SCREENS + 14
+const MR_W_GO_ON: u64 = MR_W_SCREENS + 15
+const MR_W_YOUR_SUIT: u64 = MR_W_SCREENS + 16
+const MR_W_PICK_NAME: u64 = MR_W_SCREENS + 17
+const MR_W_NAME_1: u64 = MR_W_SCREENS + 18
+const MR_W_NAME_2: u64 = MR_W_SCREENS + 19
+const MR_W_NAME_3: u64 = MR_W_SCREENS + 20
+const MR_W_NAME_4: u64 = MR_W_SCREENS + 21
+const MR_W_NAME_5: u64 = MR_W_SCREENS + 22
+const MR_W_NAME_6: u64 = MR_W_SCREENS + 23
+const MR_W_LANG_EN: u64 = MR_W_SCREENS + 24
+const MR_W_LANG_DE: u64 = MR_W_SCREENS + 25
+const MR_W_AWAY: u64 = MR_W_SCREENS + 26
+const MR_W_FROM_NEWER: u64 = MR_W_SCREENS + 27
+const MR_W_STAYS: u64 = MR_W_SCREENS + 28
+const MR_W_PAGES: u64 = MR_W_SCREENS + 29
 const MR_W_TAB_LENS: u64 = MR_W_PAGES + 0
 const MR_W_TAB_OVEN: u64 = MR_W_PAGES + 1
 const MR_W_TAB_BOOK: u64 = MR_W_PAGES + 2
@@ -171,57 +153,50 @@ const MR_W_LENS_PICK: u64 = MR_W_PAGES + 10
 const MR_W_LENS_NONE: u64 = MR_W_PAGES + 11
 const MR_W_LENS_ALL: u64 = MR_W_PAGES + 12
 const MR_W_LENS_NEXT: u64 = MR_W_PAGES + 13
-const MR_W_NEW_ONE: u64 = MR_W_PAGES + 14
-const MR_W_GAIN_KNOW: u64 = MR_W_PAGES + 15
-const MR_W_GAIN_ENERGY: u64 = MR_W_PAGES + 16
-const MR_W_GAIN_GOOD: u64 = MR_W_PAGES + 17
-const MR_W_GAIN_MIXED: u64 = MR_W_PAGES + 18
-const MR_W_OVEN_HOW: u64 = MR_W_PAGES + 19
-const MR_W_OVEN_NONE: u64 = MR_W_PAGES + 20
-const MR_W_OVEN_MORE: u64 = MR_W_PAGES + 21
-const MR_W_BAKE: u64 = MR_W_PAGES + 22
-const MR_W_BAKING: u64 = MR_W_PAGES + 23
-const MR_W_TRIED_IT: u64 = MR_W_PAGES + 24
-const MR_W_KNOWN_IT: u64 = MR_W_PAGES + 25
-const MR_W_SECRET: u64 = MR_W_PAGES + 26
-const MR_W_MADE_OF: u64 = MR_W_PAGES + 27
-const MR_W_TRIED: u64 = MR_W_PAGES + 28
-const MR_W_FIT: u64 = MR_W_PAGES + 29
-const MR_W_FITTED: u64 = MR_W_PAGES + 30
-const MR_W_NEEDS: u64 = MR_W_PAGES + 31
-const MR_W_IN_STORE: u64 = MR_W_PAGES + 32
-const MR_W_STILL_OUT: u64 = MR_W_PAGES + 33
-const MR_W_NOT_MET: u64 = MR_W_PAGES + 34
-const MR_W_LIES_IN: u64 = MR_W_PAGES + 35
-const MR_W_STORY: u64 = MR_W_PAGES + 36
-const MR_W_SHOW_WAY: u64 = MR_W_PAGES + 37
-const MR_W_WAY_SHOWN: u64 = MR_W_PAGES + 38
-const MR_W_FINISHED_ONE: u64 = MR_W_PAGES + 39
-const MR_W_AS_YOU_LIKE: u64 = MR_W_PAGES + 40
-const MR_W_SEEN_NONE: u64 = MR_W_PAGES + 41
-const MR_W_YOU_DID: u64 = MR_W_PAGES + 42
-const MR_W_AT_NIGHT: u64 = MR_W_PAGES + 43
-const MR_W_ON_THE_WAY: u64 = MR_W_PAGES + 44
-const MR_W_UNSEEN: u64 = MR_W_PAGES + 45
-const MR_W_YOU: u64 = MR_W_PAGES + 46
-const MR_W_BASE: u64 = MR_W_PAGES + 47
-const MR_W_HINT_WORD: u64 = MR_W_PAGES + 48
-const MR_W_NOT_LENSED: u64 = MR_W_PAGES + 49
-const MR_W_BUILDING: u64 = MR_W_PAGES + 50
+const MR_W_GAIN_KNOW: u64 = MR_W_PAGES + 14
+const MR_W_GAIN_ENERGY: u64 = MR_W_PAGES + 15
+const MR_W_GAIN_GOOD: u64 = MR_W_PAGES + 16
+const MR_W_GAIN_MIXED: u64 = MR_W_PAGES + 17
+const MR_W_OVEN_HOW: u64 = MR_W_PAGES + 18
+const MR_W_OVEN_NONE: u64 = MR_W_PAGES + 19
+const MR_W_OVEN_MORE: u64 = MR_W_PAGES + 20
+const MR_W_BAKE: u64 = MR_W_PAGES + 21
+const MR_W_BAKING: u64 = MR_W_PAGES + 22
+const MR_W_TRIED_IT: u64 = MR_W_PAGES + 23
+const MR_W_KNOWN_IT: u64 = MR_W_PAGES + 24
+const MR_W_SECRET: u64 = MR_W_PAGES + 25
+const MR_W_TRIED: u64 = MR_W_PAGES + 26
+const MR_W_FIT: u64 = MR_W_PAGES + 27
+const MR_W_FITTED: u64 = MR_W_PAGES + 28
+const MR_W_STILL_OUT: u64 = MR_W_PAGES + 29
+const MR_W_NOT_MET: u64 = MR_W_PAGES + 30
+const MR_W_LIES_IN: u64 = MR_W_PAGES + 31
+const MR_W_STORY: u64 = MR_W_PAGES + 32
+const MR_W_SHOW_WAY: u64 = MR_W_PAGES + 33
+const MR_W_WAY_SHOWN: u64 = MR_W_PAGES + 34
+const MR_W_AS_YOU_LIKE: u64 = MR_W_PAGES + 35
+const MR_W_SEEN_NONE: u64 = MR_W_PAGES + 36
+const MR_W_YOU_DID: u64 = MR_W_PAGES + 37
+const MR_W_AT_NIGHT: u64 = MR_W_PAGES + 38
+const MR_W_ON_THE_WAY: u64 = MR_W_PAGES + 39
+const MR_W_YOU: u64 = MR_W_PAGES + 40
+const MR_W_BASE: u64 = MR_W_PAGES + 41
+const MR_W_HINT_WORD: u64 = MR_W_PAGES + 42
+const MR_W_NOT_LENSED: u64 = MR_W_PAGES + 43
+const MR_W_BUILDING: u64 = MR_W_PAGES + 44
 const MR_W_LIKES: u64 = MR_W_BUILDING + 0
 const MR_W_BUILD: u64 = MR_W_BUILDING + 1
 const MR_W_REBUILD: u64 = MR_W_BUILDING + 2
 const MR_W_STANDS: u64 = MR_W_BUILDING + 3
 const MR_W_NO_MATS: u64 = MR_W_BUILDING + 4
-const MR_W_PART_BUILT: u64 = MR_W_BUILDING + 5
-const MR_W_HOUSE_UP: u64 = MR_W_BUILDING + 6
-const MR_W_HINT_BOARD: u64 = MR_W_BUILDING + 7
-const MR_W_HINT_INSIDE: u64 = MR_W_BUILDING + 8
-const MR_W_HINT_BUILD: u64 = MR_W_BUILDING + 9
-const MR_W_HINT_VISIT: u64 = MR_W_BUILDING + 10
-const MR_W_HINT_LOOK: u64 = MR_W_BUILDING + 11
-const MR_W_PRESS_KEYS: u64 = MR_W_BUILDING + 12
-const MR_W_TEACH: u64 = MR_W_BUILDING + 13
+const MR_W_HOUSE_UP: u64 = MR_W_BUILDING + 5
+const MR_W_HINT_BOARD: u64 = MR_W_BUILDING + 6
+const MR_W_HINT_INSIDE: u64 = MR_W_BUILDING + 7
+const MR_W_HINT_BUILD: u64 = MR_W_BUILDING + 8
+const MR_W_HINT_VISIT: u64 = MR_W_BUILDING + 9
+const MR_W_HINT_LOOK: u64 = MR_W_BUILDING + 10
+const MR_W_PRESS_KEYS: u64 = MR_W_BUILDING + 11
+const MR_W_TEACH: u64 = MR_W_BUILDING + 12
 const MR_W_T_GO: u64 = MR_W_TEACH + 0
 const MR_W_T_SCAN: u64 = MR_W_TEACH + 1
 const MR_W_T_ROVER: u64 = MR_W_TEACH + 2
@@ -438,9 +413,7 @@ proc mr_words_menu() in any
     mr_t(f, "SAVE", "SPEICHERN")
     mr_t(f, "SAVE AND LEAVE", "SPEICHERN UND GEHEN")
     mr_t(f, "RESTING", "KLEINE RAST")
-    mr_t(f, "YES, A NEW WORLD", "JA, EINE NEUE WELT")
     mr_t(f, "NO, KEEP IT", "NEIN, BEHALTEN")
-    mr_t(MR_F_LINE, "THIS REPLACES YOUR SAVED WORLD", "DAS ERSETZT DEINE ALTE WELT")
     mr_t(MR_F_HELP, "WASD OR ARROWS: GO   MOUSE: LOOK   SHIFT: RUN   SPACE: JUMP", "WASD/PFEILE: GEHEN   MAUS: UMSEHEN   UMSCHALT: LAUFEN   LEER: SPRUNG")
     mr_t(MR_F_HELP, "E: USE, GET IN   F: SCANNER   R: CALL THE ROVER   ESC: MENU", "E: BENUTZEN, EINSTEIGEN   F: SCANNER   R: ROVER RUFEN   ESC: MENÜ")
     f2 = MR_F_LINE
@@ -457,23 +430,12 @@ proc mr_words_menu() in any
     mr_t(f2, "THE WORLD TAKES SHAPE", "DIE WELT NIMMT FORM AN")
     mr_t(f2, "SAVED", "GESPEICHERT")
     mr_t(f2, "THE WORLD COULD NOT BE SAVED", "DAS SPEICHERN GING NICHT")
-    mr_t(f2, "THE SAVED WORLD IS DAMAGED.", "DEINE ALTE WELT IST BESCHÄDIGT.")
-    mr_t(f2, "SAVED BY A NEWER VERSION.", "SIE IST AUS EINER NEUEREN VERSION.")
-    mr_t(f2, "IT STAYS AS IT IS.", "SIE BLEIBT, WIE SIE IST.")
     mr_t(f2, "THIS WORLD WILL NOT BE SAVED", "DIESE WELT WIRD NICHT GESPEICHERT")
     mr_t(f, "DAY ", "TAG ")
     mr_t(f, " KM/H", " KM/H")
-    mr_t(f, "ENERGY", "ENERGIE")
-    mr_t(f, "CARGO", "LADUNG")
     mr_t(f, "KNOWLEDGE", "WISSEN")
-    mr_t(f, "STORE", "LAGER")
-    mr_t(f, "SHELF", "REGAL")
-    mr_t(f, "BOOK OF MATERIALS", "WERKSTOFFBUCH")
     mr_t(f, "BOARD", "AUFTRAGSBRETT")
-    mr_t(f, "LAB", "LABOR")
     mr_t(f, "NEW STATION", "NEUE STATION")
-    mr_t(f, "MAP", "KARTE")
-    mr_t(f, "NOTEBOOK", "NOTIZBUCH")
     mr_t(f, "ROVER", "ROVER")
 end
 
@@ -485,9 +447,7 @@ proc mr_words_talk() in any
     mr_t(n, "Found: %.", "Gefunden: %.")
     mr_t(n, "Full to the brim. Off to the lab.", "Randvoll. Ab ins Labor.")
     mr_t(n, "Too dark to find anything. Headlights would help.", "Zu dunkel, um etwas zu finden. Scheinwerfer würden helfen.")
-    mr_t(n, "Brought into the store, pieces: #.", "Ins Lager gebracht, Stück: #.")
     mr_t(n, "New on the shelf: %.", "Neu im Regal: %.")
-    mr_t(n, "Done: %.", "Erledigt: %.")
     mr_t(n, "One step further.", "Ein Stück weiter.")
     mr_t(n, "Finds close by: #.", "Funde in der Nähe: #.")
     mr_t(n, "The scanner sees dust and quiet. Both of good quality.", "Der Scanner sieht Staub und Stille. Beides in guter Qualität.")
@@ -497,7 +457,6 @@ proc mr_words_talk() in any
     mr_t(n, "The new station is finished. It is even more beautiful than the plan.", "Die neue Station ist fertig. Sie ist noch schöner als der Plan.")
     mr_t(n, "The story goes on tomorrow.", "Die Geschichte geht morgen weiter.")
     mr_t(n, "Opens with knowledge: #.", "Öffnet sich mit Wissen: #.")
-    mr_t(n, "Takes: %, pieces: #.", "Braucht: %, Stück: #.")
     mr_group(MR_W_NEWS)
     mr_t(n, "Something blooms in the greenhouse. You look at it for longer than planned.", "Im Gewächshaus blüht etwas. Du schaust länger hin als geplant.")
     mr_t(n, "The well has brought up ice over night.", "Der Brunnen hat über Nacht Eis heraufgeholt.")
@@ -1019,13 +978,11 @@ proc mr_words_screens() in any
     mr_t(MR_F_LINE, "DELETE THIS WORLD FOR GOOD?", "DIESE WELT FÜR IMMER LÖSCHEN?")
     mr_t(MR_F_ROW, "YES, DELETE IT", "JA, LÖSCHEN")
     mr_t(MR_F_ROW, "DAMAGED", "BESCHÄDIGT")
-    mr_t(MR_F_ROW, "HOUSES", "HÄUSER")
     mr_t(MR_F_ROW, "WITHOUT A NAME", "OHNE NAMEN")
     mr_t(MR_F_ROW, "OFF WE GO", "LOS GEHT ES")
     mr_t(MR_F_ROW, "GO OUT", "HINAUSGEHEN")
     mr_t(MR_F_ROW, "GO ON", "WEITERGEHEN")
     mr_t(MR_F_ROW, "YOUR SUIT", "DEIN ANZUG")
-    mr_t(MR_F_ROW, "VOLUME", "LAUTSTÄRKE")
     mr_t(MR_F_LINE, "TYPE A NAME OR PICK ONE", "TIPPE EINEN NAMEN ODER WÄHLE")
     mr_t(MR_F_NAME, "Pebble", "Kiesel")
     mr_t(MR_F_NAME, "Biscuit", "Krümel")
@@ -1056,7 +1013,6 @@ proc mr_words_pages() in any
     mr_t(MR_F_NOTE, "The lens is bored. Bring something in from outside.", "Die Linse langweilt sich. Bring ihr etwas von draußen mit.")
     mr_t(MR_F_NOTE, "All of it known already. Looking again is allowed.", "Alles schon bekannt. Noch einmal hinschauen ist erlaubt.")
     mr_t(MR_F_ROW, "NEXT SAMPLE", "NÄCHSTE PROBE")
-    mr_t(MR_F_ROW, "NEW", "NEU")
     mr_t(MR_F_NOTE, "Knowledge: +#", "Wissen: +#")
     mr_t(MR_F_NOTE, "Energy: +#", "Energie: +#")
     mr_t(MR_F_NOTE, "%: +#", "%: +#")
@@ -1069,25 +1025,20 @@ proc mr_words_pages() in any
     mr_t(MR_F_NOTE, "Tried before. It did not become anything.", "Schon probiert. Es ist nichts daraus geworden.")
     mr_t(MR_F_NOTE, "That makes: %.", "Daraus wird: %.")
     mr_t(MR_F_NOTE, "An empty page. Somebody will think of something.", "Eine leere Seite. Jemandem wird schon etwas einfallen.")
-    mr_t(MR_F_ROW, "MADE OF", "GEMACHT AUS")
     mr_t(MR_F_ROW, "TRIED", "PROBIERT")
     mr_t(MR_F_ROW, "FIT IT", "EINBAUEN")
     mr_t(MR_F_ROW, "FITTED", "EINGEBAUT")
-    mr_t(MR_F_ROW, "NEEDS", "BRAUCHT")
-    mr_t(MR_F_ROW, "IN THE STORE", "IM LAGER")
     mr_t(MR_F_NOTE, "Still lying out there somewhere. Region: %.", "Liegt noch irgendwo da draußen. Gegend: %.")
     mr_t(MR_F_NOTE, "You have not met yet.", "Ihr kennt euch noch nicht.")
     mr_t(MR_F_ROW, "LIES IN", "LIEGT IN")
     mr_t(MR_F_ROW, "STORY", "GESCHICHTE")
     mr_t(MR_F_ROW, "SHOW THE WAY", "WEG ZEIGEN")
     mr_t(MR_F_ROW, "WAY IS MARKED", "WEG IST MARKIERT")
-    mr_t(MR_F_ROW, "DONE", "ERLEDIGT")
     mr_t(MR_F_NOTE, "Take what you like. Nobody is counting.", "Nimm, was dir gefällt. Niemand zählt mit.")
     mr_t(MR_F_NOTE, "Still empty. Things get noticed along the way.", "Noch leer. Bemerkt wird unterwegs.")
     mr_t(MR_F_NOTE, "You: %.", "Du: %.")
     mr_t(MR_F_ROW, "OVER NIGHT", "ÜBER NACHT")
     mr_t(MR_F_ROW, "ON THE WAY", "UNTERWEGS")
-    mr_t(MR_F_ROW, "NOT SEEN YET", "NOCH NICHT GESEHEN")
     mr_t(MR_F_ROW, "YOU", "DU")
     mr_t(MR_F_ROW, "BASE", "BASIS")
     mr_t(MR_F_ROW, "HINT", "HINWEIS")
@@ -1101,7 +1052,6 @@ proc mr_words_building() in any
     mr_t(MR_F_ROW, "REBUILD", "UMBAUEN")
     mr_t(MR_F_ROW, "STANDS", "STEHT")
     mr_t(MR_F_NOTE, "First a building material, then a house. The oven in the lab helps.", "Erst ein Werkstoff, dann ein Haus. Der Ofen im Labor hilft.")
-    mr_t(MR_F_NOTE, "Built: %.", "Gebaut: %.")
     mr_t(MR_F_NOTE, "It stands: %.", "Es steht: %.")
     mr_t(MR_F_LINE, "E  LOOK AT THE BOARD", "E  AUFTRÄGE ANSEHEN")
     mr_t(MR_F_LINE, "E  INTO THE LAB", "E  INS LABOR")

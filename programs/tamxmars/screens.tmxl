@@ -612,6 +612,17 @@ proc mr_snap_take() in any
     mr_flash_t <- 0.45
 end
 
+-- A letter in ink, without the dark edge that writing over the land has.
+proc mr_ink(x: i64, y: i64, c: u8, scale: u64, color: u32) in any
+    if c < 32 then return end
+    for row in 0 .. 8 do
+        bits = mr_font[(c - 32) as u64 * 8 + row] as u64
+        for col in 0 .. 8 do
+            if bits & (0x80 >> col) != 0 then mr_rect(x + (col * scale) as i64, y + (row * scale) as i64, scale, scale, color, 256) end
+        end
+    end
+end
+
 -- The photograph in its white frame with what it shows, slid in from the left and out again, and the flash before it.
 proc mr_draw_photo() in any
     if mr_flash_t > 0.0 then mr_rect(0, 0, mr_ow, mr_oh, 0xFFFFFF, (mr_soft(mr_flash_t / 0.45) * 220.0) as u32) end
@@ -629,9 +640,12 @@ proc mr_draw_photo() in any
     e = 5 * u
     x = (12 * u) as i64 - ((1.0 - in_) * (w + 40 * u) as f64) as i64
     y = (mr_oh * 44 / 100) as i64
+    p = mr_word(MR_W_MOTIF + mr_photo_what)
     n = mr_word_len(MR_W_MOTIF + mr_photo_what)
-    mr_rect(x - e as i64 + 3, y - e as i64 + 3, w + 2 * e, h + 2 * e + 11 * u, 0x140E18, 110)
-    mr_rect(x - e as i64, y - e as i64, w + 2 * e, h + 2 * e + 11 * u, 0xF6F0E6, 256)
+    cols = mr_line_even(p, n, (w + e) / (8 * u))
+    foot = mr_line_count(p, n, cols) * 10 * u + 2 * u
+    mr_rect(x - e as i64 + 3, y - e as i64 + 3, w + 2 * e, h + 2 * e + foot, 0x140E18, 110)
+    mr_rect(x - e as i64, y - e as i64, w + 2 * e, h + 2 * e + foot, 0xF6F0E6, 256)
     for yy in 0 .. h do
         for xx in 0 .. w do
             px = x + xx as i64
@@ -640,22 +654,32 @@ proc mr_draw_photo() in any
             mr_out[py as u64 * mr_ow + px as u64] <- mr_photo[(yy * MR_PHOTO_H / h) * MR_PHOTO_W + xx * MR_PHOTO_W / w]
         end
     end
-    var ts = u
-    while ts > 1 and n * 8 * ts > w + e do ts -= 1 end
-    k = mr_leastu(n, (w + 2 * e - 4) / (8 * ts))
-    mr_text(x + (w / 2) as i64 - (k * 4 * ts) as i64, y + (h + 4 * u) as i64, mr_word(MR_W_MOTIF + mr_photo_what), k, ts, 0xB07A50, 256)
+    var at: u64 = 0
+    var ty = y + (h + 4 * u) as i64
+    while at < n do
+        end_ = mr_line_end(p, n, at, cols)
+        for i in at .. end_ do mr_ink(x + (w / 2) as i64 - ((end_ - at) * 4 * u) as i64 + ((i - at) * 8 * u) as i64, ty, p[i], u, 0x6A4A3C) end
+        at <- mr_line_next(p, n, end_)
+        ty += (10 * u) as i64
+    end
+end
+
+-- Whether E does something here that its button should shine for.
+proc mr_use_shines(h: u64) -> bool in any
+    return h != MR_NONE and h != MR_W_HINT_CALL and h != MR_W_HINT_FREE and h != MR_W_HINT_CLICK
 end
 
 -- The fingers' buttons: soft rounds with the letters of the keys they stand for, the arrow of the jump, the book and the menu.
-proc mr_draw_buttons() in any
+proc mr_draw_buttons(w: @MrWorld) in any
     u = mr_ui_of(mr_ow, mr_oh)
+    shines = mr_use_shines(mr_hint(w))
     var r: MrRect
     for k in 0 .. MR_BUTTONS do
         mr_button(k, mr_ow, mr_oh, &r)
         cx = r.x as f64 + r.w as f64 * 0.5
         cy = r.y as f64 + r.h as f64 * 0.5
         rad = r.w as f64 * 0.5
-        mr_dot(cx, cy, rad, 0xF6ECDC, 60.0)
+        if k == MR_B_USE and shines then mr_dot(cx, cy, rad + 1.0, MR_C_CHOSEN, 210.0) else mr_dot(cx, cy, rad, 0xF6ECDC, 60.0) end
         mr_dot(cx, cy, rad - 2.0, 0x1E1722, 120.0)
         if k == MR_B_JUMP or k >= MR_B_BOOK then
             var sign = MR_IC_JUMP
@@ -694,5 +718,5 @@ proc mr_draw_hud(w: @MrWorld) in any
     mr_draw_say(below)
     mr_draw_low(mr_hint_y(mr_ow, mr_oh, u) as i64 - (10 * u) as i64)
     mr_draw_hint(w)
-    if mr_touch_on then mr_draw_buttons() end
+    if mr_touch_on then mr_draw_buttons(w) end
 end
