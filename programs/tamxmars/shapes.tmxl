@@ -1,0 +1,850 @@
+-- TamX Mars' bodies: the light on a face with the haze before it, shapes of few faces placed by a turning frame, and what is made of them – the figure in its suit, the rover with its looking head, the rocks and the base with its lab, its landing craft, panels and mast. It only fills raster.tmxl's list of triangles.
+
+use "raster.tmxl"
+use "walk.tmxl"
+
+-- The points of a shape being built, and how many frames wait below the one in use.
+const MR_POINTS: u64 = 128
+const MR_FRAMES: u64 = 8
+const MR_LAMPS: u64 = 8
+const MR_SUITS: u64 = 6
+
+const MR_C_SUIT: u32 = 0xF2EDE2
+const MR_C_JOINT: u32 = 0x8E96A2
+const MR_C_PACK: u32 = 0xC9CCD0
+const MR_C_HULL: u32 = 0xF3E9D6
+const MR_C_TEAL: u32 = 0x1F9C98
+const MR_C_DARK: u32 = 0x343944
+const MR_C_TYRE: u32 = 0x4A4650
+const MR_C_SUNNY: u32 = 0xF2B233
+const MR_C_WALL: u32 = 0xEFE7DA
+const MR_C_PANEL: u32 = 0x27508C
+
+-- A lamp by night: its place, reach and colour, and for a beam its direction.
+record MrLamp
+    x    : f64
+    y    : f64
+    z    : f64
+    r    : f64
+    cr   : f64
+    cg   : f64
+    cb   : f64
+    dx   : f64
+    dz   : f64
+    beam : bool
+end
+
+-- The light: the direction to the sun, its colour, the sky's light from all sides, the haze's colour and how it changes towards the sun, the metres over which it thickens, and how much night it is.
+static mr_sun_x : f64
+static mr_sun_y : f64
+static mr_sun_z : f64
+static mr_sun_r : f64
+static mr_sun_g : f64
+static mr_sun_b : f64
+static mr_amb_r : f64
+static mr_amb_g : f64
+static mr_amb_b : f64
+static mr_hz_r : f64
+static mr_hz_g : f64
+static mr_hz_b : f64
+static mr_gl_r : f64
+static mr_gl_g : f64
+static mr_gl_b : f64
+static mr_haze : f64
+static mr_night : f64
+static mr_lamp : [MrLamp; 8]
+static mr_lamps : u64
+-- The frame in use: its right, up and ahead and its origin, and those it was pushed from.
+static mr_m : [f64; 12]
+static mr_m_kept : [f64; 96]
+static mr_m_n : u64
+-- The shape's points in the world and in the camera's view, and a point inside it.
+static mr_wx : [f64; 128]
+static mr_wy : [f64; 128]
+static mr_wz : [f64; 128]
+static mr_tx : [f64; 128]
+static mr_ty : [f64; 128]
+static mr_tz : [f64; 128]
+static mr_ox : f64
+static mr_oy : f64
+static mr_oz : f64
+-- The normal of the face asked for last.
+static mr_nx : f64
+static mr_ny : f64
+static mr_nz : f64
+-- Twelve points of a body of twenty faces, and those of each rock shape.
+static mr_ico : [u64; 60] = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+static mr_rk : [f64; 216]
+static mr_suit_color : [u32; 6] = [0x2F8FD8, 0xF08A2C, 0x3FA864, 0xD9527E, 0xF0C030, 0x8A63C8]
+-- The seconds of the bodies' small movements.
+static mr_sway : f64
+
+-- The share of the haze at d metres: thin near by, nearly all far away.
+proc mr_haze_at(d: f64) -> f64 in any
+    x = d / mr_haze
+    return mr_minf(1.0 - 1.0 / (1.0 + x + x * x * 0.5), 0.97)
+end
+
+-- A lit colour with the haze between it and the camera: it goes over into the sky's own colour at the horizon, brighter towards the sun; (dx, dy, dz) leads from the camera to it.
+proc mr_fog(r: f64, g: f64, b: f64, dx: f64, dy: f64, dz: f64) -> u32 in any
+    flat = dx * dx + dz * dz
+    d = float.sqrt(flat + dy * dy)
+    f = mr_haze_at(d)
+    var hr = mr_hz_r
+    var hg = mr_hz_g
+    var hb = mr_hz_b
+    to = dx * mr_sun_x + dz * mr_sun_z
+    if to > 0.0 and d > 30.0 then
+        q = to * to / flat
+        hr += mr_gl_r * q * q
+        hg += mr_gl_g * q * q
+        hb += mr_gl_b * q * q
+    end
+    var cr = r + (hr - r) * f
+    var cg = g + (hg - g) * f
+    var cb = b + (hb - b) * f
+    if cr > 190.0 then cr <- mr_knee(cr) end
+    if cg > 190.0 then cg <- mr_knee(cg) end
+    if cb > 190.0 then cb <- mr_knee(cb) end
+    return (cr as u32) << 16 | (cg as u32) << 8 | cb as u32
+end
+
+-- A bright channel bent towards 255, so that white things keep their faces in full sun.
+proc mr_knee(v: f64) -> f64 in any
+    x = v - 190.0
+    return 190.0 + 65.0 * x / (x + 65.0)
+end
+
+-- The light of the lamps at a point with a normal, added to kr, kg and kb.
+proc mr_lamplight(x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, kr: @f64, kg: @f64, kb: @f64) in any
+    for i in 0 .. mr_lamps do
+        l = &mr_lamp[i]
+        dx = l.x - x
+        dy = l.y - y
+        dz = l.z - z
+        d2 = dx * dx + dy * dy + dz * dz
+        if d2 > l.r * l.r then continue end
+        d = float.sqrt(d2) + 0.01
+        var a = 1.0 - d2 / (l.r * l.r)
+        a <- a * a * mr_clampf(0.35 + 0.8 * (nx * dx + ny * dy + nz * dz) / d, 0.0, 1.0)
+        if l.beam then
+            on = -(dx * l.dx + dz * l.dz) / d
+            a <- a * mr_soft((on - 0.72) / 0.2)
+        end
+        kr^ <- kr^ + l.cr * a
+        kg^ <- kg^ + l.cg * a
+        kb^ <- kb^ + l.cb * a
+    end
+end
+
+-- The colour of a face of a base colour with the unit normal (nx, ny, nz) at (x, y, z): the sky's light, the sun, the ground's light from below, the lamps, its own glow from 0 to 1, and the haze.
+proc mr_lit(base: u32, nx: f64, ny: f64, nz: f64, x: f64, y: f64, z: f64, glow: f64) -> u32 in any
+    sun = mr_maxf(0.0, nx * mr_sun_x + ny * mr_sun_y + nz * mr_sun_z)
+    sky = 0.74 + 0.26 * ny
+    up = (1.0 - ny) * 0.10
+    var kr = mr_amb_r * sky + mr_sun_r * (sun + up) + glow
+    var kg = mr_amb_g * sky + mr_sun_g * (sun + up * 0.6) + glow
+    var kb = mr_amb_b * sky + mr_sun_b * (sun + up * 0.4) + glow
+    if mr_lamps > 0 then mr_lamplight(x, y, z, nx, ny, nz, &kr, &kg, &kb) end
+    return mr_fog(((base >> 16) & 0xFF) as f64 * kr, ((base >> 8) & 0xFF) as f64 * kg, (base & 0xFF) as f64 * kb, x - mr_cam_x, y - mr_cam_y, z - mr_cam_z)
+end
+
+-- Puts the frame at (x, y, z) of the world, upright and looking north.
+proc mr_at(x: f64, y: f64, z: f64) in any
+    for i in 0 .. 9 do mr_m[i] <- 0.0 end
+    mr_m[0] <- 1.0
+    mr_m[4] <- 1.0
+    mr_m[8] <- 1.0
+    mr_m[9] <- x
+    mr_m[10] <- y
+    mr_m[11] <- z
+    mr_m_n <- 0
+end
+
+proc mr_push() in any
+    if mr_m_n >= MR_FRAMES then return end
+    for i in 0 .. 12 do mr_m_kept[mr_m_n * 12 + i] <- mr_m[i] end
+    mr_m_n += 1
+end
+
+proc mr_pop() in any
+    if mr_m_n == 0 then return end
+    mr_m_n -= 1
+    for i in 0 .. 12 do mr_m[i] <- mr_m_kept[mr_m_n * 12 + i] end
+end
+
+proc mr_move(x: f64, y: f64, z: f64) in any
+    for i in 0 .. 3 do mr_m[9 + i] += mr_m[i] * x + mr_m[3 + i] * y + mr_m[6 + i] * z end
+end
+
+-- Turns the frame's axis a towards its axis b by an angle.
+proc mr_turn(a: u64, b: u64, angle: f64) in any
+    s = mr_sin(angle)
+    c = mr_cos(angle)
+    for i in 0 .. 3 do
+        p = mr_m[a * 3 + i]
+        q = mr_m[b * 3 + i]
+        mr_m[a * 3 + i] <- p * c + q * s
+        mr_m[b * 3 + i] <- q * c - p * s
+    end
+end
+
+-- Turns the frame about its up like a heading, to the right for a positive angle.
+proc mr_turn_y(a: f64) in any
+    mr_turn(2, 0, a)
+end
+
+-- Turns the frame about its right, its front upwards for a positive angle.
+proc mr_turn_x(a: f64) in any
+    mr_turn(2, 1, a)
+end
+
+-- Turns the frame about its front, its right side upwards for a positive angle.
+proc mr_turn_z(a: f64) in any
+    mr_turn(0, 1, a)
+end
+
+-- Point i of the shape at (x, y, z) of the frame.
+proc mr_v(i: u64, x: f64, y: f64, z: f64) in any
+    wx = mr_m[0] * x + mr_m[3] * y + mr_m[6] * z + mr_m[9]
+    wy = mr_m[1] * x + mr_m[4] * y + mr_m[7] * z + mr_m[10]
+    wz = mr_m[2] * x + mr_m[5] * y + mr_m[8] * z + mr_m[11]
+    mr_wx[i] <- wx
+    mr_wy[i] <- wy
+    mr_wz[i] <- wz
+    mr_view(wx, wy, wz)
+    mr_tx[i] <- mr_vx
+    mr_ty[i] <- mr_vy
+    mr_tz[i] <- mr_vz
+end
+
+-- A point of the frame that lies inside the shape, so that its faces know their outside.
+proc mr_inside(x: f64, y: f64, z: f64) in any
+    mr_ox <- mr_m[0] * x + mr_m[3] * y + mr_m[6] * z + mr_m[9]
+    mr_oy <- mr_m[1] * x + mr_m[4] * y + mr_m[7] * z + mr_m[10]
+    mr_oz <- mr_m[2] * x + mr_m[5] * y + mr_m[8] * z + mr_m[11]
+end
+
+-- Whether the face of the points i, j and k looks towards the camera; its normal into mr_nx, mr_ny and mr_nz.
+proc mr_faces(i: u64, j: u64, k: u64) -> bool in any
+    ax = mr_wx[i]
+    ay = mr_wy[i]
+    az = mr_wz[i]
+    ux = mr_wx[j] - ax
+    uy = mr_wy[j] - ay
+    uz = mr_wz[j] - az
+    vx = mr_wx[k] - ax
+    vy = mr_wy[k] - ay
+    vz = mr_wz[k] - az
+    var nx = uy * vz - uz * vy
+    var ny = uz * vx - ux * vz
+    var nz = ux * vy - uy * vx
+    if nx * (ax - mr_ox) + ny * (ay - mr_oy) + nz * (az - mr_oz) < 0.0 then
+        nx <- -nx
+        ny <- -ny
+        nz <- -nz
+    end
+    if nx * (ax - mr_cam_x) + ny * (ay - mr_cam_y) + nz * (az - mr_cam_z) >= 0.0 then return false end
+    len = float.sqrt(nx * nx + ny * ny + nz * nz)
+    if len < 0.0000000001 then return false end
+    mr_nx <- nx / len
+    mr_ny <- ny / len
+    mr_nz <- nz / len
+    return true
+end
+
+proc mr_three(i: u64, j: u64, k: u64, color: u32) in any
+    mr_tri_view(mr_tx[i], mr_ty[i], mr_tz[i], mr_tx[j], mr_ty[j], mr_tz[j], mr_tx[k], mr_ty[k], mr_tz[k], color)
+end
+
+-- A lit face of three points.
+proc mr_face(i: u64, j: u64, k: u64, base: u32, glow: f64) in any
+    if not mr_faces(i, j, k) then return end
+    mr_three(i, j, k, mr_lit(base, mr_nx, mr_ny, mr_nz, mr_wx[i], mr_wy[i], mr_wz[i], glow))
+end
+
+-- A lit flat face of four points in order.
+proc mr_four(i: u64, j: u64, k: u64, l: u64, base: u32, glow: f64) in any
+    if not mr_faces(i, j, k) and not mr_faces(i, k, l) then return end
+    c = mr_lit(base, mr_nx, mr_ny, mr_nz, mr_wx[i], mr_wy[i], mr_wz[i], glow)
+    mr_three(i, j, k, c)
+    mr_three(i, k, l, c)
+end
+
+-- A box around (cx, cy, cz) with half sizes (hx, hy, hz), its upper face tx and tz times as wide.
+proc mr_box(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, tx: f64, tz: f64, base: u32, glow: f64) in any
+    mr_inside(cx, cy, cz)
+    for i in 0 .. 4 do
+        var x = hx
+        var z = hz
+        if i == 0 or i == 3 then x <- -hx end
+        if i < 2 then z <- -hz end
+        mr_v(i, cx + x, cy - hy, cz + z)
+        mr_v(i + 4, cx + x * tx, cy + hy, cz + z * tz)
+    end
+    mr_four(0, 1, 2, 3, base, glow)
+    mr_four(4, 5, 6, 7, base, glow)
+    for i in 0 .. 4 do
+        j = (i + 1) & 3
+        mr_four(i, j, j + 4, i + 4, base, glow)
+    end
+end
+
+-- A tube of n sides about the frame's up through (cx, cz), from height y0 with radii (ax, az) to y1 with (bx, bz), closed above with caps 1, below with 2, both with 3.
+proc mr_tube(cx: f64, cz: f64, y0: f64, ax: f64, az: f64, y1: f64, bx: f64, bz: f64, n: u64, base: u32, glow: f64, caps: u64) in any
+    mr_inside(cx, (y0 + y1) * 0.5, cz)
+    for i in 0 .. n do
+        a = i as f64 * MR_TAU / n as f64
+        s = mr_sin(a)
+        c = mr_cos(a)
+        mr_v(i, cx + s * ax, y0, cz + c * az)
+        mr_v(n + i, cx + s * bx, y1, cz + c * bz)
+    end
+    for i in 0 .. n do
+        j = (i + 1) % n
+        mr_four(i, j, n + j, n + i, base, glow)
+    end
+    for i in 1 .. n - 1 do
+        if caps & 1 != 0 then mr_face(n, n + i, n + i + 1, base, glow) end
+        if caps & 2 != 0 then mr_face(0, i, i + 1, base, glow) end
+    end
+end
+
+-- A part of an ellipsoid around (cx, cy, cz): n faces around from angle a0 to a1 (0 ahead, turning right) and m up from latitude t0 to t1.
+proc mr_shell(cx: f64, cy: f64, cz: f64, rx: f64, ry: f64, rz: f64, a0: f64, a1: f64, n: u64, t0: f64, t1: f64, m: u64, base: u32, glow: f64) in any
+    mr_inside(cx, cy, cz)
+    w = n + 1
+    for j in 0 ..= m do
+        t = t0 + (t1 - t0) * j as f64 / m as f64
+        y = mr_sin(t)
+        r = mr_cos(t)
+        for i in 0 .. w do
+            a = a0 + (a1 - a0) * i as f64 / n as f64
+            mr_v(j * w + i, cx + mr_sin(a) * r * rx, cy + y * ry, cz + mr_cos(a) * r * rz)
+        end
+    end
+    for j in 0 .. m do
+        for i in 0 .. n do
+            p = j * w + i
+            if j == 0 and t0 < -1.57 then
+                mr_face(p, p + w, p + w + 1, base, glow)
+            elif j + 1 == m and t1 > 1.57 then
+                mr_face(p, p + 1, p + w, base, glow)
+            else
+                mr_four(p, p + 1, p + w + 1, p + w, base, glow)
+            end
+        end
+    end
+end
+
+-- A limb from the frame's origin down by len, its thickness going from r0 to r1, of n sides.
+proc mr_limb(len: f64, r0: f64, r1: f64, n: u64, base: u32) in any
+    mr_tube(0.0, 0.0, -len, r1, r1, 0.0, r0, r0, n, base, 0.0, 2)
+end
+
+-- A dark patch on the ground around (x, z): an ellipse of radii a along the direction (dx, dz) and b across it, that keeps keep of 256 of the light.
+proc mr_patch(w: @MrWorld, x: f64, z: f64, dx: f64, dz: f64, a: f64, b: f64, keep: u32) in any
+    mr_kind <- MR_K_SHADE
+    mr_view(x, mr_ground(w, x, z) + 0.02, z)
+    mx = mr_vx
+    my = mr_vy
+    mz = mr_vz
+    var px = 0.0
+    var py = 0.0
+    var pz = 0.0
+    for i in 0 ..= 10 do
+        t = i as f64 * MR_TAU / 10.0
+        u = mr_cos(t) * a
+        v = mr_sin(t) * b
+        gx = x + dx * u + dz * v
+        gz = z + dz * u - dx * v
+        mr_view(gx, mr_ground(w, gx, gz) + 0.02, gz)
+        if i > 0 then mr_tri_view(mx, my, mz, px, py, pz, mr_vx, mr_vy, mr_vz, keep) end
+        px <- mr_vx
+        py <- mr_vy
+        pz <- mr_vz
+    end
+    mr_kind <- MR_K_SOLID
+end
+
+-- The shadow of a thing of radius r and height h at (x, z): a dark patch that lengthens away from a low sun and fades with it.
+proc mr_shadow(w: @MrWorld, x: f64, z: f64, r: f64, h: f64) in any
+    if mr_sun_y < 0.03 then return end
+    flat = float.sqrt(mr_sun_x * mr_sun_x + mr_sun_z * mr_sun_z) + 0.0001
+    long = mr_minf(h * flat / mr_sun_y, h * 4.0) * 0.5
+    dx = -mr_sun_x / flat
+    dz = -mr_sun_z / flat
+    deep = 92.0 * mr_soft(mr_sun_y * 4.0)
+    if deep < 4.0 then return end
+    mr_patch(w, x + dx * long, z + dz * long, dx, dz, long + r, r * 0.92, 256 - deep as u32)
+end
+
+-- The rocks' shapes, the same in every world: the body of twenty faces with each point drawn in or out.
+proc mr_shapes_init() in any
+    var r: MrRng
+    mr_stream(&r, 0x7A11, 1)
+    p = 0.525731112
+    q = 0.850650808
+    for s in 0 .. MR_ROCK_SHAPES do
+        for i in 0 .. 12 do
+            -- The points come in three rectangles, one across each pair of axes.
+            k = i >> 2
+            var a = -p
+            var b = q
+            if i & 1 != 0 then a <- p end
+            if i & 2 != 0 then b <- -q end
+            f = mr_range(&r, 0.74, 1.16)
+            at = (s * 12 + i) * 3
+            if k == 0 then
+                mr_rk[at] <- a * f
+                mr_rk[at + 1] <- b * f
+                mr_rk[at + 2] <- 0.0
+            elif k == 1 then
+                mr_rk[at] <- 0.0
+                mr_rk[at + 1] <- a * f
+                mr_rk[at + 2] <- b * f
+            else
+                mr_rk[at] <- b * f
+                mr_rk[at + 1] <- 0.0
+                mr_rk[at + 2] <- a * f
+            end
+        end
+    end
+end
+
+-- A rock: rough faces in the darker colour of its ground, dusted where they look up.
+proc mr_draw_rock(w: @MrWorld, k: @MrRock) in any
+    size = k.size as f64
+    x = k.x as f64
+    z = k.z as f64
+    mr_at(x, k.y as f64 + size * k.flat as f64 * 0.34, z)
+    mr_turn_y(k.yaw as f64)
+    mr_inside(0.0, 0.0, 0.0)
+    at = k.shape as u64 * 36
+    for i in 0 .. 12 do
+        p = &mr_rk[at + i * 3]
+        mr_v(i, p[0] * size, p[1] * size * k.flat as f64, p[2] * size)
+    end
+    i = (x / MR_CELL + 0.5) as u64
+    j = (z / MR_CELL + 0.5) as u64
+    dust = w.col[j * MR_N + i]
+    f = 0.60 + (k.tint & 0x7F) as f64 * 0.0016
+    stone = mr_pack(((dust >> 16) & 0xFF) as f64 * f, ((dust >> 8) & 0xFF) as f64 * f * 0.92, (dust & 0xFF) as f64 * f * 0.98)
+    half = mr_mix(stone, dust, 150)
+    for t in 0 .. 20 do
+        a = mr_ico[t * 3]
+        b = mr_ico[t * 3 + 1]
+        c = mr_ico[t * 3 + 2]
+        if not mr_faces(a, b, c) then continue end
+        var base = stone
+        if mr_ny > 0.62 then base <- half end
+        mr_three(a, b, c, mr_lit(base, mr_nx, mr_ny, mr_nz, mr_wx[a], mr_wy[a], mr_wz[a], 0.0))
+    end
+end
+
+-- A leg from the hip at the frame's origin: the thigh turned forward by swing, the shin back by knee, and the boot level again.
+proc mr_draw_leg(swing: f64, knee: f64, suit: u32, accent: u32) in any
+    mr_push()
+    mr_turn_x(swing)
+    mr_limb(0.36, 0.150, 0.125, 7, suit)
+    mr_tube(0.0, 0.0, -0.20, 0.146, 0.146, -0.13, 0.150, 0.150, 7, accent, 0.0, 0)
+    mr_move(0.0, -0.34, 0.0)
+    mr_box(0.0, 0.0, 0.065, 0.085, 0.075, 0.075, 0.85, 0.85, MR_C_JOINT, 0.0)
+    mr_turn_x(-knee)
+    mr_limb(0.30, 0.130, 0.120, 7, suit)
+    mr_move(0.0, -0.32, 0.0)
+    mr_turn_x(knee - swing * 0.8)
+    mr_box(0.0, -0.035, 0.045, 0.125, 0.105, 0.205, 0.88, 0.78, MR_C_JOINT, 0.0)
+    mr_box(0.0, -0.125, 0.045, 0.135, 0.020, 0.215, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_pop()
+end
+
+-- An arm from the shoulder at the frame's origin: turned forward by swing, outward by out, the elbow bent by bend.
+proc mr_draw_arm(swing: f64, out: f64, bend: f64, suit: u32, accent: u32) in any
+    mr_push()
+    mr_turn_z(out)
+    mr_turn_x(swing)
+    mr_shell(0.0, 0.0, 0.0, 0.138, 0.130, 0.138, 0.0, MR_TAU, 7, -0.6, 1.58, 3, suit, 0.0)
+    mr_limb(0.28, 0.120, 0.100, 7, suit)
+    mr_tube(0.0, 0.0, -0.17, 0.114, 0.114, -0.10, 0.120, 0.120, 7, accent, 0.0, 0)
+    mr_move(0.0, -0.25, 0.0)
+    mr_turn_x(bend)
+    mr_tube(0.0, 0.0, -0.25, 0.088, 0.088, 0.04, 0.102, 0.102, 7, suit, 0.0, 3)
+    mr_tube(0.0, 0.0, -0.28, 0.098, 0.098, -0.23, 0.098, 0.098, 7, accent, 0.0, 2)
+    mr_box(0.0, -0.335, 0.005, 0.075, 0.075, 0.085, 1.1, 1.1, MR_C_JOINT, 0.0)
+    mr_pop()
+end
+
+-- The figure in its suit at its place, walking, running, floating in a jump, giving after a landing, or sitting in the rover; suit chooses the colour of its stripes.
+proc mr_draw_figure(suit: u64) in any
+    p = &mr_me
+    accent = mr_suit_color[suit % MR_SUITS]
+    sits = mr_mode == MR_M_RIDE
+    g = mr_minf(p.gait, 1.0)
+    fast = mr_maxf(p.gait - 1.0, 0.0)
+    s = mr_sin(p.phase)
+    c = mr_cos(p.phase)
+    var air = 0.0
+    if not p.ground then air <- mr_minf(p.air * 4.0, 1.0) end
+    swing = 0.52 * g + 0.35 * fast
+    breath = mr_sin(mr_sway * 1.7) * 0.006 * (1.0 - g)
+    var left = swing * c * (1.0 - air) + 0.75 * air + p.dip * 2.2
+    var right = -swing * c * (1.0 - air) - 0.15 * air + p.dip * 2.2
+    var kl = 0.06 + (0.85 * g + 0.5 * fast) * mr_maxf(0.0, -s) * (1.0 - air) + 1.05 * air + p.dip * 4.2
+    var kr = 0.06 + (0.85 * g + 0.5 * fast) * mr_maxf(0.0, s) * (1.0 - air) + 0.65 * air + p.dip * 4.2
+    var drop = 0.05 * g * mr_absf(c) * (1.0 - air) + p.dip * 0.9
+    var lean = 0.09 * g + 0.16 * fast
+    if sits then
+        left <- 1.42
+        right <- 1.42
+        kl <- 1.25
+        kr <- 1.25
+        drop <- 0.42
+        lean <- 0.0
+    end
+    mr_at(p.x, p.y, p.z)
+    mr_turn_y(p.yaw)
+    if sits then
+        mr_turn_x(mr_rv.tilt)
+        mr_turn_z(mr_rv.roll)
+    end
+    mr_move(0.0, 0.80 - drop, 0.0)
+    mr_turn_x(-lean)
+    mr_push()
+    mr_move(-0.155, 0.0, 0.0)
+    mr_turn_x(lean)
+    mr_draw_leg(left, kl, MR_C_SUIT, accent)
+    mr_pop()
+    mr_push()
+    mr_move(0.155, 0.0, 0.0)
+    mr_turn_x(lean)
+    mr_draw_leg(right, kr, MR_C_SUIT, accent)
+    mr_pop()
+    mr_turn_y(0.14 * g * c)
+    mr_tube(0.0, 0.0, -0.10, 0.215, 0.185, 0.02, 0.285, 0.215, 9, MR_C_SUIT, 0.0, 2)
+    mr_tube(0.0, 0.0, 0.02, 0.290, 0.220, 0.09, 0.290, 0.220, 9, accent, 0.0, 0)
+    mr_tube(0.0, 0.0, 0.09, 0.280, 0.212, 0.42 + breath, 0.315, 0.235, 9, MR_C_SUIT, 0.0, 0)
+    mr_tube(0.0, 0.0, 0.42 + breath, 0.315, 0.235, 0.54 + breath, 0.215, 0.195, 9, MR_C_SUIT, 0.0, 1)
+    mr_tube(0.0, 0.01, 0.52 + breath, 0.235, 0.215, 0.58 + breath, 0.225, 0.210, 9, accent, 0.0, 1)
+    mr_box(0.0, 0.28, 0.225, 0.12, 0.085, 0.045, 1.0, 1.0, MR_C_JOINT, 0.0)
+    mr_box(-0.05, 0.30, 0.272, 0.028, 0.025, 0.006, 1.0, 1.0, 0x7CF0C0, 0.6)
+    mr_box(0.04, 0.30, 0.272, 0.028, 0.025, 0.006, 1.0, 1.0, MR_C_SUNNY, 0.5)
+    mr_box(0.0, 0.29, -0.315, 0.235, 0.265, 0.125, 0.86, 0.80, MR_C_PACK, 0.0)
+    for i in 0 .. 2 do mr_tube((i as f64 * 2.0 - 1.0) * 0.215, -0.33, 0.06, 0.062, 0.062, 0.46, 0.062, 0.062, 6, 0xE8E4DC, 0.0, 3) end
+    mr_box(0.0, 0.31, -0.442, 0.125, 0.085, 0.014, 1.0, 1.0, accent, 0.14)
+    mr_box(0.0, 0.16, -0.442, 0.125, 0.018, 0.014, 1.0, 1.0, 0xFFF0C0, 0.35)
+    mr_box(0.15, 0.68, -0.33, 0.012, 0.17, 0.012, 0.6, 0.6, MR_C_JOINT, 0.0)
+    mr_box(0.15, 0.86, -0.33, 0.028, 0.028, 0.028, 0.8, 0.8, 0xFF6A4A, 0.75)
+    var al = -0.62 * swing * 2.0 * c * (1.0 - air) + 0.5 * air
+    var ar = 0.62 * swing * 2.0 * c * (1.0 - air) + 0.5 * air
+    var bend = 0.28 + 0.35 * g + 0.5 * fast
+    var out = 0.10 + 0.75 * air
+    if sits then
+        al <- 0.95
+        ar <- 0.95
+        bend <- 0.55
+        out <- 0.02
+    end
+    mr_push()
+    mr_move(-0.375, 0.38 + breath, 0.0)
+    mr_draw_arm(al, -out, bend, MR_C_SUIT, accent)
+    mr_pop()
+    mr_push()
+    mr_move(0.375, 0.38 + breath, 0.0)
+    mr_draw_arm(ar, out, bend, MR_C_SUIT, accent)
+    mr_pop()
+    mr_move(0.0, 0.80 + breath, 0.02)
+    mr_turn_x(lean * 0.8)
+    mr_shell(0.0, 0.0, 0.0, 0.290, 0.285, 0.285, 0.0, MR_TAU, 12, -0.95, 1.58, 5, MR_C_SUIT, 0.0)
+    mr_shell(0.0, -0.01, 0.014, 0.296, 0.290, 0.296, -1.15, 1.15, 6, -0.50, 0.62, 3, mr_visor(), 0.22)
+    mr_box(0.0, 0.285, -0.03, 0.035, 0.022, 0.17, 0.8, 0.8, accent, 0.0)
+    for i in 0 .. 2 do mr_box((i as f64 * 2.0 - 1.0) * 0.292, -0.01, -0.02, 0.022, 0.075, 0.075, 0.9, 0.9, accent, 0.0) end
+end
+
+-- The visor's colour: dark amber with the sky's light in it.
+proc mr_visor() -> u32 in any
+    return mr_mix(0x4A2C1C, mr_pack(mr_hz_r, mr_hz_g * 0.9, mr_hz_b * 0.8), 90)
+end
+
+-- A wheel of the rover with its middle at the frame's origin and its outside to the right for side 1, left for side -1.
+proc mr_draw_wheel(side: f64, spin: f64) in any
+    mr_push()
+    mr_turn_z(-MR_HALF_PI * side)
+    mr_turn_y(spin * side)
+    n = 10
+    mr_inside(0.0, 0.0, 0.0)
+    for i in 0 .. n do
+        a = i as f64 * MR_TAU / n as f64
+        mr_v(i, mr_sin(a) * 0.41, -0.16, mr_cos(a) * 0.41)
+        mr_v(n + i, mr_sin(a) * 0.43, 0.09, mr_cos(a) * 0.43)
+        mr_v(2 * n + i, mr_sin(a) * 0.30, 0.17, mr_cos(a) * 0.30)
+    end
+    mr_v(3 * n, 0.0, 0.13, 0.0)
+    for i in 0 .. n do
+        j = (i + 1) % n
+        var tread = MR_C_TYRE
+        if i & 1 != 0 then tread <- 0x2E2C36 end
+        mr_four(i, j, n + j, n + i, tread, 0.0)
+        mr_four(n + i, n + j, 2 * n + j, 2 * n + i, 0x5C5864, 0.0)
+        var hub = MR_C_SUNNY
+        if i & 1 != 0 then hub <- 0xC98A20 end
+        mr_face(2 * n + i, 2 * n + j, 3 * n, hub, 0.05)
+    end
+    mr_pop()
+end
+
+-- The rover: a hull on six wheels that follow the ground, a seat, a rack behind, lamps before, a whip with a pennant and a head on a mast that looks about.
+proc mr_draw_rover(accent: u32) in any
+    r = &mr_rv
+    s = mr_sin(r.yaw)
+    c = mr_cos(r.yaw)
+    for i in 0 .. 6 do
+        var side = 1.0
+        if i & 1 == 0 then side <- -1.0 end
+        along = MR_WHEEL_Z * (1.0 - (i >> 1) as f64)
+        x = r.x + c * MR_WHEEL_X * side + s * along
+        z = r.z - s * MR_WHEEL_X * side + c * along
+        body = r.y + r.tilt * along + r.roll * MR_WHEEL_X * side
+        y = mr_maxf(mr_minf(r.wheel[i], body + 0.35), body - 0.35)
+        mr_at(x, y + 0.42, z)
+        mr_turn_y(r.yaw)
+        mr_draw_wheel(side, r.spin)
+    end
+    mr_at(r.x, r.y, r.z)
+    mr_turn_y(r.yaw)
+    mr_turn_x(r.tilt)
+    mr_turn_z(r.roll)
+    for i in 0 .. 2 do
+        x = 0.74 * (i as f64 * 2.0 - 1.0)
+        mr_box(x, 0.60, 0.0, 0.06, 0.07, 1.30, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(x * 1.06, 0.83, 0.15, 0.05, 0.055, 0.95, 1.0, 1.0, accent, 0.06)
+    end
+    mr_box(0.0, 0.58, 0.0, 0.62, 0.12, 1.22, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_box(0.0, 0.80, 0.62, 0.74, 0.15, 0.72, 0.92, 0.82, MR_C_HULL, 0.0)
+    mr_box(0.0, 0.76, -0.80, 0.74, 0.11, 0.62, 0.96, 0.96, MR_C_HULL, 0.0)
+    mr_box(0.0, 0.97, 0.72, 0.40, 0.03, 0.40, 0.9, 0.8, accent, 0.04)
+    -- The seat with its back, the handle before it.
+    mr_box(0.0, 0.86, -0.22, 0.30, 0.07, 0.26, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_push()
+    mr_move(0.0, 0.92, -0.50)
+    mr_turn_x(0.16)
+    mr_box(0.0, 0.30, 0.0, 0.29, 0.32, 0.06, 0.85, 1.0, accent, 0.04)
+    mr_pop()
+    mr_box(0.0, 1.10, 0.34, 0.28, 0.025, 0.025, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_box(0.0, 1.02, 0.38, 0.03, 0.10, 0.03, 1.0, 1.0, MR_C_DARK, 0.0)
+    -- The rack with two boxes.
+    mr_box(-0.30, 1.02, -1.02, 0.26, 0.16, 0.30, 0.94, 0.94, 0xD9A441, 0.0)
+    mr_box(0.32, 0.97, -1.02, 0.24, 0.11, 0.30, 0.94, 0.94, 0xB8C0C8, 0.0)
+    for i in 0 .. 2 do
+        x = 0.70 * (i as f64 * 2.0 - 1.0)
+        mr_box(x, 1.05, -1.02, 0.025, 0.20, 0.38, 1.0, 1.0, MR_C_DARK, 0.0)
+        -- The lamps before.
+        mr_box(x * 0.72, 0.80, 1.35, 0.13, 0.085, 0.04, 0.9, 1.0, 0xFFF2C8, 0.35 + 0.65 * mr_night)
+        mr_box(x * 0.9, 0.74, -1.43, 0.08, 0.04, 0.02, 1.0, 1.0, 0xFF5038, 0.45)
+    end
+    -- The whip with its pennant, bent by the drive.
+    mr_push()
+    mr_move(-0.62, 0.92, -1.28)
+    mr_turn_x(mr_clampf(r.v * 0.018, -0.2, 0.28) + mr_sin(mr_sway * 2.1) * 0.02)
+    mr_box(0.0, 0.85, 0.0, 0.014, 0.85, 0.014, 0.5, 0.5, MR_C_JOINT, 0.0)
+    mr_move(0.0, 1.56, -0.02)
+    mr_turn_y(mr_sin(mr_sway * 3.1) * 0.25)
+    mr_box(0.0, 0.0, -0.22, 0.012, 0.12, 0.20, 1.0, 1.0, 0xFF7A2A, 0.22)
+    mr_pop()
+    -- The mast and the head: a dark face with two round eyes, that blinks now and then.
+    mr_box(0.50, 1.30, 0.98, 0.035, 0.38, 0.035, 0.8, 0.8, MR_C_JOINT, 0.0)
+    mr_move(0.50, 1.80, 0.98)
+    mr_turn_y(r.head)
+    mr_turn_x(r.nod + mr_sin(mr_sway * 1.3) * 0.03)
+    mr_box(0.0, 0.02, 0.0, 0.25, 0.145, 0.15, 0.86, 0.86, MR_C_HULL, 0.0)
+    mr_box(0.0, 0.185, -0.01, 0.20, 0.02, 0.12, 0.9, 0.9, accent, 0.05)
+    mr_box(0.0, 0.01, 0.15, 0.215, 0.085, 0.012, 1.0, 1.0, 0x1C2230, 0.0)
+    var lid = 0.055
+    t = mr_sway * 0.23 - mr_floorf(mr_sway * 0.23)
+    if t < 0.035 then lid <- 0.010 end
+    mr_box(-0.10, 0.012, 0.166, 0.050, lid, 0.006, 0.8, 1.0, 0x9CF4FF, 0.9)
+    mr_box(0.10, 0.012, 0.166, 0.050, lid, 0.006, 0.8, 1.0, 0x9CF4FF, 0.9)
+end
+
+-- The dwelling dome: five bands of panels, some of them windows that shine warm by night, a coloured foot, and the lock with its door to the south.
+proc mr_draw_dome() in any
+    lit = 0.10 + 0.75 * mr_night
+    n = 14
+    mr_inside(0.0, 0.0, 10.0)
+    for j in 0 ..= 5 do
+        t = j as f64 * 0.31
+        for i in 0 .. n do
+            a = (i as f64 + 0.5) * MR_TAU / n as f64
+            mr_v(j * n + i, mr_sin(a) * mr_cos(t) * 6.1, mr_sin(t) * 4.7, 10.0 + mr_cos(a) * mr_cos(t) * 6.1)
+        end
+    end
+    mr_v(6 * n, 0.0, 4.72, 10.0)
+    for i in 0 .. n do
+        k = (i + 1) % n
+        for j in 0 .. 5 do
+            var base = MR_C_WALL
+            var glow = 0.0
+            if j == 0 then base <- MR_C_TEAL end
+            if j == 1 and i % 3 != 1 then
+                base <- 0xFFD890
+                glow <- lit * 0.8
+                if mr_night < 0.4 then base <- 0x6E8CA0 end
+            end
+            if j == 4 then base <- 0xD8CDBC end
+            mr_four(j * n + i, j * n + k, (j + 1) * n + k, (j + 1) * n + i, base, glow)
+        end
+        mr_face(5 * n + i, 5 * n + k, 6 * n, MR_C_TEAL, 0.0)
+    end
+    mr_box(0.0, 1.25, 4.75, 1.35, 1.25, 1.2, 0.86, 1.0, MR_C_WALL, 0.0)
+    mr_box(0.0, 2.58, 4.70, 1.22, 0.09, 1.25, 1.0, 1.0, MR_C_TEAL, 0.0)
+    mr_box(0.0, 1.02, 3.54, 0.66, 1.0, 0.03, 0.92, 1.0, MR_C_SUNNY, 0.06 + 0.2 * mr_night)
+    mr_box(0.0, 1.35, 3.50, 0.30, 0.22, 0.02, 1.0, 1.0, 0x9CF4FF, 0.3 + 0.5 * mr_night)
+    mr_box(0.0, 2.28, 3.50, 0.34, 0.07, 0.04, 1.0, 1.0, 0xFFF0C0, 0.35 + 0.65 * mr_night)
+end
+
+-- A vault along the frame's right from x0 to x1 over z 10, of radius r and height h in eight faces, with both its ends closed; face seven is a band of windows where glass is set.
+proc mr_draw_vault(x0: f64, x1: f64, r: f64, h: f64, parts: u64, base: u32, glass: bool) in any
+    mr_inside((x0 + x1) * 0.5, 0.0, 10.0)
+    for j in 0 ..= parts do
+        x = mr_lerpf(x0, x1, j as f64 / parts as f64)
+        for i in 0 .. 9 do
+            a = i as f64 * MR_PI / 8.0
+            mr_v(j * 9 + i, x, mr_sin(a) * h, 10.0 + mr_cos(a) * r)
+        end
+    end
+    for j in 0 .. parts do
+        for i in 0 .. 8 do
+            var c = base
+            var glow = 0.0
+            if j & 1 != 0 and i != 6 then c <- 0xDDD3C3 end
+            if i == 0 or i == 7 then c <- MR_C_TEAL end
+            if glass and i == 6 and j > 0 and j + 1 < parts then
+                c <- 0x74C8B8
+                if mr_night > 0.4 then c <- 0xB8FFE4 end
+                glow <- 0.10 + 0.5 * mr_night
+            end
+            p = j * 9 + i
+            mr_four(p, p + 1, p + 10, p + 9, c, glow)
+        end
+    end
+    for i in 1 .. 8 do
+        mr_face(0, i, i + 1, base, 0.0)
+        q = parts * 9
+        mr_face(q, q + i, q + i + 1, base, 0.0)
+    end
+end
+
+-- The landing craft: a capsule on four legs, its engine below, with stripes, windows and a nose.
+proc mr_draw_craft() in any
+    mr_push()
+    mr_move(-19.0, 0.0, 15.0)
+    mr_turn_y(0.5)
+    for i in 0 .. 4 do
+        mr_push()
+        mr_turn_y(i as f64 * MR_HALF_PI + 0.785)
+        mr_push()
+        mr_move(0.0, 1.35, 2.35)
+        mr_turn_x(-0.62)
+        mr_box(0.0, 0.0, 0.0, 0.09, 1.55, 0.09, 1.0, 1.0, MR_C_JOINT, 0.0)
+        mr_pop()
+        mr_box(0.0, 0.07, 3.22, 0.42, 0.07, 0.42, 0.7, 0.7, MR_C_JOINT, 0.0)
+        mr_pop()
+    end
+    mr_tube(0.0, 0.0, 0.75, 0.95, 0.95, 1.5, 0.45, 0.45, 10, MR_C_DARK, 0.0, 0)
+    mr_tube(0.0, 0.0, 1.5, 1.75, 1.75, 2.5, 2.25, 2.25, 12, 0xC8C2B8, 0.0, 2)
+    mr_tube(0.0, 0.0, 2.5, 2.25, 2.25, 2.95, 2.12, 2.12, 12, 0xF08A2C, 0.03, 0)
+    mr_tube(0.0, 0.0, 2.95, 2.12, 2.12, 5.0, 1.28, 1.28, 12, MR_C_WALL, 0.0, 0)
+    mr_tube(0.0, 0.0, 5.0, 1.28, 1.28, 5.4, 1.05, 1.05, 12, MR_C_TEAL, 0.0, 0)
+    mr_tube(0.0, 0.0, 5.4, 1.05, 1.05, 6.6, 0.25, 0.25, 12, 0xDDD3C3, 0.0, 1)
+    for i in 0 .. 3 do
+        mr_push()
+        mr_turn_y(MR_PI + (i as f64 - 1.0) * 0.75)
+        mr_move(0.0, 3.95, 1.70)
+        mr_turn_x(0.39)
+        mr_box(0.0, 0.0, 0.03, 0.26, 0.32, 0.05, 0.85, 1.0, 0x5C86A8, 0.15 + 0.6 * mr_night)
+        mr_pop()
+    end
+    mr_pop()
+end
+
+-- The solar panels on their posts, turned to the southern sky.
+proc mr_draw_panels() in any
+    for i in 0 .. 4 do
+        mr_push()
+        mr_move(25.0 + (i & 1) as f64 * 5.6, 0.0, -6.0 + (i >> 1) as f64 * 6.5)
+        mr_box(0.0, 0.7, 0.0, 0.09, 0.7, 0.09, 1.0, 1.0, MR_C_JOINT, 0.0)
+        mr_move(0.0, 1.45, 0.0)
+        mr_turn_x(0.55)
+        mr_box(0.0, 0.0, 0.0, 2.3, 0.05, 1.35, 1.0, 1.0, 0xC8CCD2, 0.0)
+        for k in 0 .. 6 do
+            x = ((k % 3) as f64 - 1.0) * 1.5
+            z = ((k / 3) as f64 - 0.5) * 1.28
+            mr_box(x, 0.06, z, 0.70, 0.02, 0.59, 1.0, 1.0, MR_C_PANEL, 0.03)
+        end
+        mr_pop()
+    end
+end
+
+-- The mast with its dish and the light on top, and the two lamps.
+proc mr_draw_mast() in any
+    mr_push()
+    mr_move(-8.5, 0.0, 19.0)
+    mr_tube(0.0, 0.0, 0.0, 0.5, 0.5, 0.7, 0.32, 0.32, 6, MR_C_DARK, 0.0, 1)
+    mr_box(0.0, 6.2, 0.0, 0.14, 5.6, 0.14, 0.45, 0.45, MR_C_WALL, 0.0)
+    mr_box(0.0, 5.0, 0.0, 0.17, 0.25, 0.17, 1.0, 1.0, 0xF08A2C, 0.05)
+    mr_box(0.0, 9.6, 0.0, 1.1, 0.04, 0.04, 1.0, 1.0, MR_C_JOINT, 0.0)
+    mr_push()
+    mr_move(0.0, 7.6, -0.3)
+    mr_turn_x(0.7)
+    mr_shell(0.0, 0.0, 0.0, 1.15, 1.15, 0.45, 2.2, 4.08, 6, -0.95, 0.95, 4, 0xE4E0D8, 0.0)
+    mr_pop()
+    var on = 0.2
+    if mr_beacon() then on <- 1.0 end
+    mr_box(0.0, 11.95, 0.0, 0.16, 0.18, 0.16, 0.7, 0.7, 0xFF5A3C, on)
+    mr_pop()
+    mr_box(10.2, 0.5, 5.4, 0.55, 0.5, 0.55, 0.96, 0.96, 0xD9A441, 0.0)
+    mr_box(10.2, 0.52, 5.4, 0.565, 0.10, 0.565, 1.0, 1.0, MR_C_DARK, 0.0)
+    mr_box(8.7, 0.34, 4.9, 0.40, 0.34, 0.40, 0.95, 0.95, 0x5FA8A0, 0.0)
+    for i in 0 .. 2 do
+        mr_push()
+        if i == 0 then mr_move(-9.0, 0.0, 1.0) else mr_move(19.5, 0.0, 2.5) end
+        mr_box(0.0, 1.6, 0.0, 0.06, 1.6, 0.06, 0.8, 0.8, MR_C_JOINT, 0.0)
+        mr_box(0.0, 3.3, 0.0, 0.20, 0.14, 0.20, 0.7, 0.7, 0xFFEFC0, 0.15 + 0.85 * mr_night)
+        mr_pop()
+    end
+end
+
+-- Whether the light on the mast is on: a short flash every two seconds and a half.
+proc mr_beacon() -> bool in any
+    t = mr_sway * 0.4
+    return t - mr_floorf(t) < 0.16
+end
+
+-- The base; far says that its small parts are too far away to tell.
+proc mr_draw_base(w: @MrWorld, far: bool) in any
+    mr_at(w.base_x, w.base_y, w.base_z)
+    mr_draw_dome()
+    mr_draw_vault(5.4, 8.8, 1.7, 2.3, 3, 0xC9CCD0, false)
+    mr_draw_vault(8.6, 19.6, 2.9, 3.1, 7, MR_C_WALL, true)
+    mr_draw_craft()
+    if far then
+        mr_box(-8.5, 6.0, 19.0, 0.2, 6.0, 0.2, 0.5, 0.5, MR_C_WALL, 0.0)
+        return
+    end
+    -- On the lab's roof: a skylight, a vent and a small dish; on its end a round port.
+    mr_box(11.5, 3.18, 10.0, 1.1, 0.14, 0.55, 0.9, 0.85, 0x74C8B8, 0.15 + 0.7 * mr_night)
+    mr_tube(16.5, 10.3, 2.9, 0.28, 0.28, 3.9, 0.28, 0.28, 8, MR_C_JOINT, 0.0, 1)
+    mr_tube(16.5, 10.3, 3.9, 0.40, 0.40, 4.05, 0.40, 0.40, 8, 0xF08A2C, 0.0, 3)
+    mr_draw_panels()
+    mr_draw_mast()
+end
+
+-- The shadows of the base's things.
+proc mr_base_shadows(w: @MrWorld) in any
+    for i in 0 .. mr_solids do
+        s = &mr_solid[i]
+        var h = s.h
+        if h > 9.0 then h <- 5.0 end
+        mr_shadow(w, s.x, s.z, s.r * 0.95, h)
+    end
+end

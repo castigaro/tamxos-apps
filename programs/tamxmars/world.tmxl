@@ -1,0 +1,760 @@
+-- TamX Mars' world from one number: separate streams of chance, the heights of a basin of 2 x 2 km on a grid of 4 m with its six regions, the ground's colours, the rocks and the base's place; every procedure reads only the world it is given, so threads build it side by side and mars_test.tmxl tries it on the host.
+
+use "/lib/thread.tmxl"
+
+const MR_PI: f64 = 3.141592653589793
+const MR_TAU: f64 = 6.283185307179586
+const MR_HALF_PI: f64 = 1.5707963267948966
+const MR_NONE: u64 = 0xFFFFFFFFFFFFFFFF
+
+-- The grid: vertices along a side and in all, the metres between two, the metres of a side, and how near to the border one may go.
+const MR_N: u64 = 512
+const MR_NN: u64 = 262144
+const MR_CELL: f64 = 4.0
+const MR_SPAN: f64 = 2044.0
+const MR_MARGIN: f64 = 70.0
+const MR_BUILD_ROWS: u64 = 8
+
+const MR_REGIONS: u64 = 6
+const MR_R_PLAIN: u64 = 0
+const MR_R_DUNES: u64 = 1
+const MR_R_DELTA: u64 = 2
+const MR_R_RIDGES: u64 = 3
+const MR_R_LAVA: u64 = 4
+const MR_R_ICE: u64 = 5
+-- The metres over which two regions run into each other.
+const MR_BLEND: f64 = 95.0
+
+-- The streams of chance, one for each part of the world; a later part takes a new number, so that it never changes an old world.
+const MR_S_LATTICE: u64 = 1
+const MR_S_PLACES: u64 = 2
+const MR_S_CRATERS: u64 = 3
+const MR_S_ROCKS: u64 = 4
+const MR_S_PITS: u64 = 5
+const MR_S_FORMS: u64 = 6
+
+-- The noise's lattice: a square of numbers from 0 to 1, repeated.
+const MR_LAT: u64 = 128
+const MR_CRATERS: u64 = 14
+const MR_PITS: u64 = 3
+-- Rocks lie in tiles of 32 m; from MR_BIG metres on a rock is seen from afar, from MR_HARD on it stops a walker and the rover.
+const MR_TILES: u64 = 64
+const MR_TILE: f64 = 32.0
+const MR_ROCKS: u64 = 8192
+const MR_BIGS: u64 = 1024
+const MR_BIG: f64 = 1.5
+const MR_HARD: f64 = 0.7
+const MR_ROCK_SHAPES: u64 = 6
+-- The ground around the base: flat to the first radius, as it grew from the second on.
+const MR_FLAT: f64 = 44.0
+const MR_FLAT_END: f64 = 105.0
+
+record MrRng
+    s : u64
+end
+
+-- What the generator says of a point: its height, its colour from 0 to 255 and its region.
+record MrSpot
+    h   : f64
+    r   : f64
+    g   : f64
+    b   : f64
+    reg : u64
+end
+
+-- A rock: its place, the height of its foot, its radius, how it is turned and which shape it has.
+record MrRock
+    x     : f32
+    z     : f32
+    y     : f32
+    size  : f32
+    yaw   : f32
+    flat  : f32
+    shape : u32
+    tint  : u32
+end
+
+record MrWorld
+    seed     : u64
+    -- The regions' middles, how much their width counts and how much farther each reaches.
+    cx       : [f64; 6]
+    cz       : [f64; 6]
+    sx       : [f64; 6]
+    reach    : [f64; 6]
+    wind_x   : f64
+    wind_z   : f64
+    -- The two directions of the ridges' labyrinth.
+    ra_x     : f64
+    ra_z     : f64
+    rb_x     : f64
+    rb_z     : f64
+    ice_z    : f64
+    pit_x    : [f64; 3]
+    pit_z    : [f64; 3]
+    pit_r    : [f64; 3]
+    pit_d    : [f64; 3]
+    pit_ax   : [f64; 3]
+    pit_az   : [f64; 3]
+    craters  : u64
+    cr_x     : [f64; 14]
+    cr_z     : [f64; 14]
+    cr_r     : [f64; 14]
+    base_x   : f64
+    base_z   : f64
+    base_y   : f64
+    base_on  : bool
+    lat      : [f64; 16384]
+    h        : [f32; 262144]
+    col      : [u32; 262144]
+    reg      : [u8; 262144]
+    rocks    : u64
+    rock     : [MrRock; 8192]
+    tile     : [u32; 4097]
+    bigs     : u64
+    big      : [u32; 1024]
+end
+
+static mr_world : MrWorld
+static mr_build_lock : u64 shared
+static mr_build_at : @MrWorld guarded by mr_build_lock
+
+proc mr_absf(x: f64) -> f64 in any
+    if x < 0.0 then return -x end
+    return x
+end
+
+proc mr_minf(a: f64, b: f64) -> f64 in any
+    if a < b then return a end
+    return b
+end
+
+proc mr_maxf(a: f64, b: f64) -> f64 in any
+    if a > b then return a end
+    return b
+end
+
+proc mr_clampf(x: f64, lo: f64, hi: f64) -> f64 in any
+    if x < lo then return lo end
+    if x > hi then return hi end
+    return x
+end
+
+proc mr_floorf(x: f64) -> f64 in any
+    t = (x as i64) as f64
+    if t > x then return t - 1.0 end
+    return t
+end
+
+proc mr_lerpf(a: f64, b: f64, t: f64) -> f64 in any
+    return a + (b - a) * t
+end
+
+-- 0 below 0, 1 above 1 and a soft step between.
+proc mr_soft(x: f64) -> f64 in any
+    if x <= 0.0 then return 0.0 end
+    if x >= 1.0 then return 1.0 end
+    return x * x * (3.0 - 2.0 * x)
+end
+
+-- The sine of x for any angle: folded to a quarter turn and a polynomial of degree 11, within 1e-7.
+proc mr_sin(x: f64) -> f64 in any
+    var r = x - mr_floorf(x / MR_TAU) * MR_TAU
+    if r > MR_PI then r <- r - MR_TAU end
+    if r > MR_HALF_PI then
+        r <- MR_PI - r
+    elif r < -MR_HALF_PI then
+        r <- -MR_PI - r
+    end
+    r2 = r * r
+    return r * (1.0 + r2 * (-1.0 / 6.0 + r2 * (1.0 / 120.0 + r2 * (-1.0 / 5040.0 + r2 * (1.0 / 362880.0 + r2 * (-1.0 / 39916800.0))))))
+end
+
+proc mr_cos(x: f64) -> f64 in any
+    return mr_sin(x + MR_HALF_PI)
+end
+
+-- An angle brought into -pi to pi.
+proc mr_wrap(a: f64) -> f64 in any
+    r = a - mr_floorf(a / MR_TAU) * MR_TAU
+    if r > MR_PI then return r - MR_TAU end
+    return r
+end
+
+-- The angle whose tangent is y over x, within 0.002, as the heading of a direction.
+proc mr_atan2(y: f64, x: f64) -> f64 in any
+    ax = mr_absf(x)
+    ay = mr_absf(y)
+    if ax + ay < 0.000000001 then return 0.0 end
+    var swap = false
+    var q = 0.0
+    if ay > ax then
+        q <- ax / ay
+        swap <- true
+    else
+        q <- ay / ax
+    end
+    var a = q * (0.9997878412794807 + q * q * (-0.3258083974640975 + q * q * (0.1555786518463281 + q * q * -0.04432655554792128)))
+    if swap then a <- MR_HALF_PI - a end
+    if x < 0.0 then a <- MR_PI - a end
+    if y < 0.0 then a <- -a end
+    return a
+end
+
+-- Stirs the bits of v.
+proc mr_stir(v: u64) -> u64 in any
+    var z = v
+    z <- (z xor (z >> 30)) * 0xBF58476D1CE4E5B9
+    z <- (z xor (z >> 27)) * 0x94D049BB133111EB
+    return z xor (z >> 31)
+end
+
+-- Starts stream number n of a world's seed.
+proc mr_stream(r: @MrRng, seed: u64, n: u64) in any
+    r.s <- mr_stir(seed + 0x9E3779B97F4A7C15) xor mr_stir(n * 0xD1342543DE82EF95 + 0x2545F4914F6CDD1D)
+end
+
+proc mr_next(r: @MrRng) -> u64 in any
+    r.s += 0x9E3779B97F4A7C15
+    return mr_stir(r.s)
+end
+
+-- A number in [0, 1).
+proc mr_unit(r: @MrRng) -> f64 in any
+    return (mr_next(r) >> 11) as f64 / 9007199254740992.0
+end
+
+proc mr_range(r: @MrRng, lo: f64, hi: f64) -> f64 in any
+    return lo + (hi - lo) * mr_unit(r)
+end
+
+-- Smooth noise from 0 to 1 over the lattice l, one hump per unit; x and z from -1024 on.
+proc mr_noise(l: @f64, x: f64, z: f64) -> f64 in any
+    px = x + 1024.0
+    pz = z + 1024.0
+    ix = px as u64
+    iz = pz as u64
+    tx = px - ix as f64
+    tz = pz - iz as f64
+    sx = tx * tx * (3.0 - 2.0 * tx)
+    sz = tz * tz * (3.0 - 2.0 * tz)
+    r0 = (iz & 127) << 7
+    r1 = ((iz + 1) & 127) << 7
+    c0 = ix & 127
+    c1 = (ix + 1) & 127
+    a = l[r0 | c0]
+    b = l[r1 | c0]
+    p = a + (l[r0 | c1] - a) * sx
+    q = b + (l[r1 | c1] - b) * sx
+    return p + (q - p) * sz
+end
+
+-- Mixes the colour r, g, b into the spot by t from 0 to 1.
+proc mr_tint(s: @MrSpot, r: f64, g: f64, b: f64, t: f64) in any
+    s.r += (r - s.r) * t
+    s.g += (g - s.g) * t
+    s.b += (b - s.b) * t
+end
+
+proc mr_paint(s: @MrSpot, r: f64, g: f64, b: f64) in any
+    s.r <- r
+    s.g <- g
+    s.b <- b
+end
+
+-- The landing plain: gentle hills of rust-red dust.
+proc mr_land_plain(l: @f64, x: f64, z: f64, s: @MrSpot) in any
+    n = mr_noise(l, x / 74.0 + 5.0, z / 74.0 + 12.0)
+    s.h <- n * 6.0 + mr_noise(l, x / 23.0 + 33.0, z / 23.0 + 8.0) * 1.1
+    mr_paint(s, 182.0, 100.0, 68.0)
+    mr_tint(s, 212.0, 142.0, 98.0, n)
+end
+
+-- The dune sea: waves of golden sand across the wind, rising slowly and falling faster, their crests swelling and sinking.
+proc mr_land_dunes(w: @MrWorld, x: f64, z: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    u = (x * w.wind_x + z * w.wind_z + (mr_noise(l, x / 120.0 + 60.0, z / 120.0 + 13.0) - 0.5) * 40.0) / 86.0 + 64.0
+    t = u - mr_floorf(u)
+    tall = 3.0 + 8.5 * mr_noise(l, x / 140.0 + 7.0, z / 140.0 + 88.0)
+    var p = 0.0
+    if t < 0.64 then
+        p <- mr_soft(t / 0.64)
+    else
+        k = (t - 0.64) / 0.36
+        p <- (1.0 - k) * (1.0 - k) * (1.0 + 0.9 * k)
+    end
+    s.h <- p * tall + mr_noise(l, x / 13.0 + 3.0, z / 13.0 + 91.0) * 0.4
+    mr_paint(s, 206.0, 132.0, 70.0)
+    mr_tint(s, 240.0, 182.0, 108.0, p)
+end
+
+-- The old delta: terraces of pale clay in layers, cut by the beds of rivers long gone.
+proc mr_land_delta(l: @f64, x: f64, z: f64, s: @MrSpot) in any
+    q = (mr_noise(l, x / 150.0 + 20.0, z / 150.0 + 64.0) * 0.65 + mr_noise(l, x / 58.0 + 9.0, z / 58.0 + 33.0) * 0.35) * 6.0 - 1.4
+    var h = 0.0
+    if q > 0.0 then
+        k = mr_floorf(q)
+        h <- (k + mr_soft((q - k - 0.62) / 0.38)) * 7.5
+    end
+    c = mr_absf(mr_noise(l, x / 190.0 + 70.0, z / 190.0 + 21.0) - 0.5) * 2.0
+    if c < 0.17 then
+        cut = mr_soft(1.0 - c / 0.17)
+        h <- h * (1.0 - cut) - 1.5 * cut
+    end
+    s.h <- h + mr_noise(l, x / 19.0 + 14.0, z / 19.0 + 47.0) * 0.8
+    band = h / 3.4 + 8.0
+    f = band - mr_floorf(band)
+    mr_paint(s, 214.0, 170.0, 126.0)
+    if f > 0.35 and f < 0.75 then mr_paint(s, 182.0, 112.0, 82.0) end
+    if h < 0.0 then mr_paint(s, 198.0, 142.0, 108.0) end
+end
+
+-- The distance in metres from the nearest of parallel lines gap metres apart, across the direction (dx, dz).
+proc mr_lines(x: f64, z: f64, dx: f64, dz: f64, gap: f64, bend: f64) -> f64 in any
+    u = (x * dx + z * dz + bend) / gap + 64.0
+    return mr_absf(u - mr_floorf(u) - 0.5) * gap
+end
+
+-- The city of ridges: two crossing families of hard pale walls over dark ground, broken here and there.
+proc mr_land_ridges(w: @MrWorld, x: f64, z: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    bend = (mr_noise(l, x / 130.0 + 44.0, z / 130.0 + 18.0) - 0.5) * 40.0
+    a = mr_lines(x, z, w.ra_x, w.ra_z, 62.0, bend)
+    b = mr_lines(x, z, w.rb_x, w.rb_z, 78.0, bend)
+    var wall = 0.0
+    if a < 7.0 then wall <- (1.0 - a / 7.0) * mr_soft((mr_noise(l, x / 42.0 + 2.0, z / 42.0 + 71.0) - 0.28) / 0.12) end
+    if b < 7.0 then wall <- mr_maxf(wall, (1.0 - b / 7.0) * mr_soft((mr_noise(l, x / 42.0 + 81.0, z / 42.0 + 29.0) - 0.28) / 0.12)) end
+    tall = 6.0 + 10.0 * mr_noise(l, x / 75.0 + 52.0, z / 75.0 + 6.0)
+    s.h <- wall * tall + mr_noise(l, x / 45.0 + 17.0, z / 45.0 + 38.0) * 3.0
+    mr_paint(s, 146.0, 84.0, 74.0)
+    mr_tint(s, 232.0, 204.0, 174.0, mr_soft(wall * 2.0))
+end
+
+-- The lava field: a flat old volcano with a hollow top, dark and rough, dusted red and spotted with sulphur.
+proc mr_land_lava(w: @MrWorld, x: f64, z: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    dx = x - w.cx[MR_R_LAVA]
+    dz = z - w.cz[MR_R_LAVA]
+    d = float.sqrt(dx * dx + dz * dz)
+    n = mr_noise(l, x / 34.0 + 25.0, z / 34.0 + 59.0)
+    s.h <- 46.0 * mr_soft(1.0 - d / 300.0) - 20.0 * mr_soft(1.0 - d / 60.0) + mr_absf(n - 0.5) * 9.0 + mr_noise(l, x / 12.0 + 66.0, z / 12.0 + 4.0) * 1.4
+    mr_paint(s, 84.0, 64.0, 66.0)
+    mr_tint(s, 142.0, 78.0, 58.0, mr_soft((mr_noise(l, x / 52.0 + 90.0, z / 52.0 + 10.0) - 0.35) * 2.4))
+    mr_tint(s, 206.0, 178.0, 74.0, mr_soft((mr_noise(l, x / 21.0 + 37.0, z / 21.0 + 95.0) - 0.8) * 9.0) * 0.8)
+end
+
+-- The ice's edge: steps of old snow towards the north, dusty below and blue-white above.
+proc mr_land_ice(w: @MrWorld, x: f64, z: f64, qz: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    t = (qz - w.ice_z) / 300.0
+    n = mr_noise(l, x / 66.0 + 48.0, z / 66.0 + 73.0)
+    q = mr_soft(t) * 5.0 + n * 0.8
+    k = mr_floorf(q)
+    f = q - k
+    step = mr_soft((f - 0.5) / 0.5)
+    s.h <- (k + step) * 7.5 + mr_noise(l, x / 28.0 + 12.0, z / 28.0 + 84.0) * 1.6
+    mr_paint(s, 206.0, 160.0, 140.0)
+    mr_tint(s, 228.0, 234.0, 240.0, mr_soft(t * 2.6 + 0.2))
+    if f > 0.5 then mr_tint(s, 142.0, 186.0, 214.0, 0.7 * mr_soft(t * 2.6 + 0.2)) end
+end
+
+-- The bowls of old impacts: deepest in the middle, with a raised edge; what they add to the height at (x, z).
+proc mr_bowls(w: @MrWorld, x: f64, z: f64) -> f64 in any
+    var h = 0.0
+    for i in 0 .. w.craters do
+        dx = x - w.cr_x[i]
+        dz = z - w.cr_z[i]
+        r = w.cr_r[i]
+        d2 = dx * dx + dz * dz
+        if d2 > r * r * 3.24 then continue end
+        q = float.sqrt(d2) / r
+        if q < 1.0 then
+            h += r * (0.19 * q * q - 0.14)
+        else
+            k = 1.0 - (q - 1.0) / 0.8
+            h += r * 0.05 * k * k
+        end
+    end
+    return h
+end
+
+-- The lava field's hollows where the roof of a cave fell in, steep but for one side that leads down; what they take from the height at (x, z).
+proc mr_hollows(w: @MrWorld, x: f64, z: f64) -> f64 in any
+    var h = 0.0
+    for i in 0 .. MR_PITS do
+        dx = x - w.pit_x[i]
+        dz = z - w.pit_z[i]
+        r = w.pit_r[i]
+        d2 = dx * dx + dz * dz
+        if d2 > r * r * 16.0 then continue end
+        d = float.sqrt(d2) + 0.001
+        way = (dx * w.pit_ax[i] + dz * w.pit_az[i]) / d
+        var wide = 0.45
+        if way > 0.8 then wide <- 0.45 + 1.9 * mr_soft((way - 0.8) / 0.15) end
+        h -= w.pit_d[i] * (1.0 - mr_soft((d / r - 0.5) / wide))
+    end
+    return h
+end
+
+-- The height, the colour and the region of the point (x, z): the regions' own land mixed where they meet, the basin's rim along the border, craters, hollows and the flat ground of the base.
+proc mr_land(w: @MrWorld, x: f64, z: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    qx = x + (mr_noise(l, x / 230.0 + 11.0, z / 230.0 + 5.0) - 0.5) * 170.0 + (mr_noise(l, x / 61.0 + 31.0, z / 61.0 + 77.0) - 0.5) * 44.0
+    qz = z + (mr_noise(l, x / 230.0 + 71.0, z / 230.0 + 35.0) - 0.5) * 170.0 + (mr_noise(l, x / 61.0 + 91.0, z / 61.0 + 17.0) - 0.5) * 44.0
+    var d: [f64; 6]
+    var best = 1.0e18
+    s.reg <- 0
+    for i in 0 .. MR_REGIONS do
+        dx = (qx - w.cx[i]) * w.sx[i]
+        dz = qz - w.cz[i]
+        e = float.sqrt(dx * dx + dz * dz) - w.reach[i]
+        d[i] <- e
+        if e < best then
+            best <- e
+            s.reg <- i
+        end
+    end
+    var sum = 0.0
+    var h = 0.0
+    var cr = 0.0
+    var cg = 0.0
+    var cb = 0.0
+    var o: MrSpot
+    for i in 0 .. MR_REGIONS do
+        t = mr_soft(1.0 - (d[i] - best) / MR_BLEND)
+        if t <= 0.0 then continue end
+        match i
+        case MR_R_PLAIN then mr_land_plain(l, x, z, &o)
+        case MR_R_DUNES then mr_land_dunes(w, x, z, &o)
+        case MR_R_DELTA then mr_land_delta(l, x, z, &o)
+        case MR_R_RIDGES then mr_land_ridges(w, x, z, &o)
+        case MR_R_LAVA then mr_land_lava(w, x, z, &o)
+        else mr_land_ice(w, x, z, qz, &o)
+        end
+        sum += t
+        h += o.h * t
+        cr += o.r * t
+        cg += o.g * t
+        cb += o.b * t
+    end
+    s.h <- h / sum + mr_noise(l, x / 410.0 + 3.0, z / 410.0 + 9.0) * 22.0 + mr_noise(l, x / 170.0 + 40.0, z / 170.0 + 2.0) * 6.0
+    shade = 0.90 + 0.18 * mr_noise(l, x / 37.0 + 19.0, z / 37.0 + 55.0)
+    s.r <- cr / sum * shade
+    s.g <- cg / sum * shade
+    s.b <- cb / sum * shade
+    s.h += mr_bowls(w, x, z)
+    if s.reg == MR_R_LAVA then s.h += mr_hollows(w, x, z) end
+    e = mr_minf(mr_minf(x, MR_SPAN - x), mr_minf(z, MR_SPAN - z)) + (mr_noise(l, x / 95.0 + 58.0, z / 95.0 + 23.0) - 0.5) * 80.0
+    if e < 210.0 then
+        t = 1.0 - e / 210.0
+        s.h += t * t * (70.0 + 90.0 * mr_noise(l, x / 150.0 + 29.0, z / 150.0 + 62.0)) + t * mr_absf(mr_noise(l, x / 48.0 + 6.0, z / 48.0 + 67.0) - 0.5) * 80.0
+        mr_tint(s, 150.0, 82.0, 62.0, mr_soft(t * 1.6) * 0.8)
+        if t > 0.75 then mr_tint(s, 226.0, 206.0, 196.0, mr_soft((t - 0.75) * 3.0) * 0.7) end
+    end
+    if w.base_on then
+        dx = x - w.base_x
+        dz = z - w.base_z
+        b = float.sqrt(dx * dx + dz * dz)
+        if b < MR_FLAT_END then s.h <- mr_lerpf(w.base_y, s.h, mr_soft((b - MR_FLAT) / (MR_FLAT_END - MR_FLAT))) end
+    end
+end
+
+-- Chooses where everything lies: the dune sea, the delta, the ridges and the lava field around the plain in an order of chance, the ice in the north, the wind, the craters, the hollows and the base.
+proc mr_places(w: @MrWorld) in any
+    var r: MrRng
+    mr_stream(&r, w.seed, MR_S_PLACES)
+    var order: [u64; 4]
+    for i in 0 .. 4 do order[i] <- i end
+    for i in 1 .. 4 reverse do
+        j = mr_next(&r) % (i + 1)
+        t = order[i]
+        order[i] <- order[j]
+        order[j] <- t
+    end
+    for i in 0 .. MR_REGIONS do
+        w.sx[i] <- 1.0
+        w.reach[i] <- 0.0
+    end
+    for i in 0 .. 4 do
+        k = order[i] + 1
+        var x = 350.0
+        var z = 1230.0
+        if i & 1 != 0 then x <- 1694.0 end
+        if i >= 2 then z <- 430.0 end
+        w.cx[k] <- x + mr_range(&r, -50.0, 50.0)
+        w.cz[k] <- z + mr_range(&r, -50.0, 50.0)
+    end
+    w.cx[MR_R_PLAIN] <- 1022.0 + mr_range(&r, -40.0, 40.0)
+    w.cz[MR_R_PLAIN] <- 860.0 + mr_range(&r, -40.0, 40.0)
+    w.reach[MR_R_PLAIN] <- 50.0
+    w.cx[MR_R_ICE] <- 1022.0
+    w.cz[MR_R_ICE] <- 2000.0
+    w.sx[MR_R_ICE] <- 0.4
+    w.reach[MR_R_ICE] <- -130.0
+    w.ice_z <- 1500.0
+    a = mr_range(&r, 0.0, MR_TAU)
+    w.wind_x <- mr_cos(a)
+    w.wind_z <- mr_sin(a)
+    b = mr_range(&r, 0.0, MR_TAU)
+    w.ra_x <- mr_cos(b)
+    w.ra_z <- mr_sin(b)
+    c = b + mr_range(&r, 1.25, 1.75)
+    w.rb_x <- mr_cos(c)
+    w.rb_z <- mr_sin(c)
+    w.base_x <- w.cx[MR_R_PLAIN] + mr_range(&r, -60.0, 60.0)
+    w.base_z <- w.cz[MR_R_PLAIN] + mr_range(&r, -60.0, 60.0)
+    mr_stream(&r, w.seed, MR_S_PITS)
+    turn = mr_range(&r, 0.0, MR_TAU)
+    for i in 0 .. MR_PITS do
+        p = turn + (i as f64) * MR_TAU / 3.0 + mr_range(&r, -0.3, 0.3)
+        far = mr_range(&r, 130.0, 190.0)
+        w.pit_x[i] <- w.cx[MR_R_LAVA] + mr_cos(p) * far
+        w.pit_z[i] <- w.cz[MR_R_LAVA] + mr_sin(p) * far
+        w.pit_r[i] <- mr_range(&r, 15.0, 19.0)
+        w.pit_d[i] <- mr_range(&r, 10.0, 13.0)
+        q = mr_range(&r, 0.0, MR_TAU)
+        w.pit_ax[i] <- mr_cos(q)
+        w.pit_az[i] <- mr_sin(q)
+    end
+    mr_stream(&r, w.seed, MR_S_CRATERS)
+    w.craters <- 0
+    for i in 0 .. 60 do
+        x = mr_range(&r, 260.0, MR_SPAN - 260.0)
+        z = mr_range(&r, 260.0, MR_SPAN - 260.0)
+        u = mr_unit(&r)
+        size = 16.0 + u * u * 62.0
+        if w.craters >= MR_CRATERS then break end
+        if mr_far(x, z, w.base_x, w.base_z, 170.0 + size) and mr_craters_clear(w, x, z, size) then
+            w.cr_x[w.craters] <- x
+            w.cr_z[w.craters] <- z
+            w.cr_r[w.craters] <- size
+            w.craters += 1
+        end
+    end
+end
+
+-- Whether (x, z) lies at least d metres from (px, pz).
+proc mr_far(x: f64, z: f64, px: f64, pz: f64, d: f64) -> bool in any
+    dx = x - px
+    dz = z - pz
+    return dx * dx + dz * dz >= d * d
+end
+
+-- Whether a crater of radius size at (x, z) stays off the others, the dune sea, the ridges and the lava field's hollows.
+proc mr_craters_clear(w: @MrWorld, x: f64, z: f64, size: f64) -> bool in any
+    for i in 0 .. w.craters do
+        if not mr_far(x, z, w.cr_x[i], w.cr_z[i], (size + w.cr_r[i]) * 1.8) then return false end
+    end
+    if not mr_far(x, z, w.cx[MR_R_DUNES], w.cz[MR_R_DUNES], 330.0 + size) then return false end
+    return mr_far(x, z, w.cx[MR_R_RIDGES], w.cz[MR_R_RIDGES], 260.0 + size) and mr_far(x, z, w.cx[MR_R_LAVA], w.cz[MR_R_LAVA], 260.0 + size)
+end
+
+proc mr_pack(r: f64, g: f64, b: f64) -> u32 in any
+    return (mr_clampf(r, 0.0, 255.0) as u32) << 16 | (mr_clampf(g, 0.0, 255.0) as u32) << 8 | mr_clampf(b, 0.0, 255.0) as u32
+end
+
+-- Builds rows z0 to z1 of the grid: heights, colours and regions.
+proc mr_build_rows(w: @MrWorld, z0: u64, z1: u64) in any
+    var s: MrSpot
+    for j in z0 .. z1 do
+        for i in 0 .. MR_N do
+            mr_land(w, (i as f64) * MR_CELL, (j as f64) * MR_CELL, &s)
+            k = j * MR_N + i
+            w.h[k] <- s.h as f32
+            w.col[k] <- mr_pack(s.r, s.g, s.b)
+            w.reg[k] <- s.reg as u8
+        end
+    end
+end
+
+-- A thread's share of the world: MR_BUILD_ROWS rows.
+proc mr_build_worker(i: u64) in worker
+    var w: @MrWorld = 0
+    locked mr_build_lock do
+        w <- mr_build_at
+    end
+    mr_build_rows(w, i * MR_BUILD_ROWS, (i + 1) * MR_BUILD_ROWS)
+end
+
+-- Darkens the steep ground, where the dust slides off the rock.
+proc mr_steep_paint(w: @MrWorld) in any
+    for j in 1 .. MR_N - 1 do
+        for i in 1 .. MR_N - 1 do
+            k = j * MR_N + i
+            gx = (w.h[k + 1] - w.h[k - 1]) as f64 / 8.0
+            gz = (w.h[k + MR_N] - w.h[k - MR_N]) as f64 / 8.0
+            g = gx * gx + gz * gz
+            if g < 0.30 then continue end
+            reg = w.reg[k] as u64
+            if reg == MR_R_RIDGES or reg == MR_R_DUNES or reg == MR_R_ICE then continue end
+            t = mr_soft((float.sqrt(g) - 0.55) / 0.6) * 0.5
+            c = w.col[k]
+            r = ((c >> 16) & 0xFF) as f64
+            gg = ((c >> 8) & 0xFF) as f64
+            b = (c & 0xFF) as f64
+            w.col[k] <- mr_pack(mr_lerpf(r, 112.0, t), mr_lerpf(gg, 62.0, t), mr_lerpf(b, 52.0, t))
+        end
+    end
+end
+
+-- The seeds of the noise and the places of a world, without its grid, as the tests take it for single points.
+proc mr_world_plan(w: @MrWorld, seed: u64) in any
+    w.seed <- seed
+    var r: MrRng
+    mr_stream(&r, seed, MR_S_LATTICE)
+    for i in 0 .. MR_LAT * MR_LAT do w.lat[i] <- mr_unit(&r) end
+    mr_places(w)
+    w.base_on <- false
+    var s: MrSpot
+    mr_land(w, w.base_x, w.base_z, &s)
+    w.base_y <- s.h
+    w.base_on <- true
+end
+
+-- Builds the whole world of a seed, on every core where threads start.
+proc mr_world_make(w: @MrWorld, seed: u64) in any
+    mr_world_plan(w, seed)
+    locked mr_build_lock do
+        mr_build_at <- w
+    end
+    if not par_for(MR_N / MR_BUILD_ROWS, mr_build_worker) then mr_build_rows(w, 0, MR_N) end
+    mr_steep_paint(w)
+    mr_rocks_make(w)
+end
+
+-- The height of the ground at (x, z) as it is drawn: each cell is two triangles.
+proc mr_ground(w: @MrWorld, x: f64, z: f64) -> f64 in any
+    gx = mr_clampf(x, 0.0, MR_SPAN - 0.01) / MR_CELL
+    gz = mr_clampf(z, 0.0, MR_SPAN - 0.01) / MR_CELL
+    i = gx as u64
+    j = gz as u64
+    fx = gx - i as f64
+    fz = gz - j as f64
+    h = &w.h[j * MR_N + i]
+    b = h[1] as f64
+    c = h[MR_N] as f64
+    if fx + fz <= 1.0 then
+        a = h[0] as f64
+        return a + (b - a) * fx + (c - a) * fz
+    end
+    d = h[MR_N + 1] as f64
+    return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+end
+
+-- The rise per metre of the ground at (x, z), east into gx and north into gz.
+proc mr_rise(w: @MrWorld, x: f64, z: f64, gx: @f64, gz: @f64) in any
+    px = mr_clampf(x, 0.0, MR_SPAN - 0.01) / MR_CELL
+    pz = mr_clampf(z, 0.0, MR_SPAN - 0.01) / MR_CELL
+    i = px as u64
+    j = pz as u64
+    h = &w.h[j * MR_N + i]
+    b = h[1] as f64
+    c = h[MR_N] as f64
+    if px - i as f64 + pz - j as f64 <= 1.0 then
+        a = h[0] as f64
+        gx^ <- (b - a) / MR_CELL
+        gz^ <- (c - a) / MR_CELL
+    else
+        d = h[MR_N + 1] as f64
+        gx^ <- (d - c) / MR_CELL
+        gz^ <- (d - b) / MR_CELL
+    end
+end
+
+-- The region of the ground at (x, z).
+proc mr_region_at(w: @MrWorld, x: f64, z: f64) -> u64 in any
+    i = (mr_clampf(x, 0.0, MR_SPAN) / MR_CELL + 0.5) as u64
+    j = (mr_clampf(z, 0.0, MR_SPAN) / MR_CELL + 0.5) as u64
+    return w.reg[j * MR_N + i] as u64
+end
+
+-- Puts a rock of radius size at (x, z) into the table; false when it is full.
+proc mr_rock_put(w: @MrWorld, r: @MrRng, x: f64, z: f64, size: f64) -> bool in any
+    if w.rocks >= MR_ROCKS then return false end
+    k = &w.rock[w.rocks]
+    var y = mr_ground(w, x, z)
+    if size > MR_BIG then
+        e = size * 0.6
+        y <- mr_minf(y, mr_minf(mr_minf(mr_ground(w, x - e, z), mr_ground(w, x + e, z)), mr_minf(mr_ground(w, x, z - e), mr_ground(w, x, z + e))))
+    end
+    k.x <- x as f32
+    k.z <- z as f32
+    k.y <- y as f32
+    k.size <- size as f32
+    k.yaw <- mr_range(r, 0.0, MR_TAU) as f32
+    k.flat <- mr_range(r, 0.62, 1.05) as f32
+    k.shape <- (mr_next(r) % MR_ROCK_SHAPES) as u32
+    k.tint <- (mr_next(r) & 0xFF) as u32
+    if size > MR_BIG and w.bigs < MR_BIGS then
+        w.big[w.bigs] <- w.rocks as u32
+        w.bigs += 1
+    end
+    w.rocks += 1
+    return true
+end
+
+-- How many rocks of every size a tile of a region holds at most.
+proc mr_rock_crowd(reg: u64) -> u64 in any
+    match reg
+    case MR_R_PLAIN then return 3
+    case MR_R_DUNES then return 1
+    case MR_R_DELTA then return 3
+    case MR_R_RIDGES then return 3
+    case MR_R_LAVA then return 5
+    else return 2
+    end
+    return 0
+end
+
+-- Scatters the rocks tile by tile: many small ones, few boulders and here and there one as tall as a house; none near the base.
+proc mr_rocks_make(w: @MrWorld) in any
+    w.rocks <- 0
+    w.bigs <- 0
+    var r: MrRng
+    var f: MrRng
+    mr_stream(&r, w.seed, MR_S_ROCKS)
+    mr_stream(&f, w.seed, MR_S_FORMS)
+    for tz in 0 .. MR_TILES do
+        for tx in 0 .. MR_TILES do
+            w.tile[tz * MR_TILES + tx] <- w.rocks as u32
+            x0 = (tx as f64) * MR_TILE
+            z0 = (tz as f64) * MR_TILE
+            reg = mr_region_at(w, x0 + 16.0, z0 + 16.0)
+            n = mr_next(&r) % (mr_rock_crowd(reg) + 1)
+            for k in 0 .. n do
+                x = x0 + mr_unit(&r) * MR_TILE
+                z = z0 + mr_unit(&r) * MR_TILE
+                u = mr_unit(&r)
+                if mr_rock_free(w, x, z, 3.0) then mr_rock_put(w, &r, x, z, 0.22 + u * u * u * u * 2.5) end
+            end
+            chance = mr_unit(&f)
+            x = x0 + mr_range(&f, 8.0, 24.0)
+            z = z0 + mr_range(&f, 8.0, 24.0)
+            size = mr_range(&f, 3.0, 7.5)
+            if chance < 0.035 and reg != MR_R_DUNES and reg != MR_R_ICE and mr_rock_free(w, x, z, 60.0) then mr_rock_put(w, &f, x, z, size) end
+        end
+    end
+    w.tile[MR_TILES * MR_TILES] <- w.rocks as u32
+end
+
+-- Whether a rock may lie at (x, z): off the base by its flat ground and more metres, and inside the rim.
+proc mr_rock_free(w: @MrWorld, x: f64, z: f64, more: f64) -> bool in any
+    if x < MR_MARGIN or z < MR_MARGIN or x > MR_SPAN - MR_MARGIN or z > MR_SPAN - MR_MARGIN then return false end
+    return mr_far(x, z, w.base_x, w.base_z, MR_FLAT + more)
+end
+
+-- A checksum of the world's heights in millimetres, regions and rocks, the same on every machine.
+proc mr_world_sum(w: @MrWorld) -> u64 in any
+    var s: u64 = 0xCBF29CE484222325
+    for k in 0 .. MR_NN do
+        v = ((w.h[k] as f64) * 1000.0) as i64
+        s <- (s xor (v as u64)) * 0x100000001B3
+        s <- (s xor (w.reg[k] as u64) xor (w.col[k] as u64) << 8) * 0x100000001B3
+    end
+    for k in 0 .. w.rocks do
+        q = &w.rock[k]
+        s <- (s xor (((q.x as f64) * 1000.0) as i64) as u64) * 0x100000001B3
+        s <- (s xor (((q.y as f64) * 1000.0) as i64) as u64) * 0x100000001B3
+        s <- (s xor (((q.size as f64) * 1000.0) as i64) as u64) * 0x100000001B3
+    end
+    return s
+end
