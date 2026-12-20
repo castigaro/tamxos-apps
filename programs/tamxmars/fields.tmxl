@@ -141,11 +141,11 @@ proc mr_field_picked() -> u64 in any
     return MR_NONE
 end
 
--- Picks the first field that can be pressed when the one picked is gone.
+-- Picks the first field that can be pressed when the one picked is gone, and the closing cross only when there is nothing else.
 proc mr_pick_hold() in any
     if mr_field_picked() != MR_NONE or mr_flds == 0 then return end
     for i in 0 .. mr_flds do
-        if mr_fld[i].on then
+        if mr_fld[i].on and mr_fld[i].act != MR_A_CLOSE then
             mr_pick_to(mr_fld[i].act, mr_fld[i].arg)
             return
         end

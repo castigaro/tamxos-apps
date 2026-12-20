@@ -775,6 +775,8 @@ proc t_player(test: u64, window: u64, fingers: bool) -> u64 in any
     t_stand(MR_BOARD_X, MR_BOARD_Z - 1.4, 0.0)
     t_use()
     if mr_page != MR_PG_BOARD then return t_fail(test, 1) end
+    mr_page_make(w)
+    if not mr_picked(MR_A_ITEM, MR_GOAL_TALE) then return t_fail(test, 34) end
     if not t_press(MR_A_ITEM, 1) then return t_fail(test, 2) end
     -- The way from a job to what marks it is one arrow.
     if not fingers then
@@ -827,6 +829,8 @@ proc t_player(test: u64, window: u64, fingers: bool) -> u64 in any
     t_use()
     if mr_page != MR_PG_BUILD or mr_bd_m != 0 or mr_bd_mat != 1 then return t_fail(test, 18) end
     if mr_try_m != 0 or mr_part_mat(0, 0) != 1 or mr_part(0, 0) != 0 then return t_fail(test, 19) end
+    mr_page_make(w)
+    if not mr_picked(MR_A_MAT, 1) then return t_fail(test, 35) end
     for p in 0 .. 3 do
         if mr_bd_p != p or mr_part(0, p) != 0 then return t_fail(test, 20) end
         if not t_press(MR_A_BUILD, 0) or mr_part(0, p) != 2 then return t_fail(test, 21) end

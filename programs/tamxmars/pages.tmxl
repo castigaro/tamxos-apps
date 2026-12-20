@@ -253,6 +253,7 @@ proc mr_build_open(m: u64) in any
         end
     end
     mr_page_open(MR_PG_BUILD)
+    if mr_bd_mat != MR_NONE then mr_pick_to(MR_A_MAT, mr_bd_mat) end
     mr_build_try()
 end
 
