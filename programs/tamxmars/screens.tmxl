@@ -1,0 +1,322 @@
+-- TamX Mars' writing over the picture: the title and the menus, the day and the hour, the compass with the base and the rover on it, the names of the regions, hints and messages. It knows the game's state but no services, so mars_test.tmxl draws it on the host.
+
+use "render.tmxl"
+use "layout.tmxl"
+use "text.tmxl"
+use "save.tmxl"
+
+const MR_ST_TITLE: u64 = 0
+const MR_ST_PLAY: u64 = 1
+const MR_ST_PAUSE: u64 = 2
+const MR_ST_ASK: u64 = 3
+-- What a menu's row does.
+const MR_DO_CONTINUE: u64 = 0
+const MR_DO_NEW: u64 = 1
+const MR_DO_SUIT: u64 = 2
+const MR_DO_MUSIC: u64 = 3
+const MR_DO_EFFECTS: u64 = 4
+const MR_DO_MOUSE: u64 = 5
+const MR_DO_QUIT: u64 = 6
+const MR_DO_RESUME: u64 = 7
+const MR_DO_SAVE: u64 = 8
+const MR_DO_LEAVE: u64 = 9
+const MR_DO_YES: u64 = 10
+const MR_DO_NO: u64 = 11
+const MR_SAY_SECS: f64 = 4.0
+const MR_C_TEXT: u32 = 0xF6ECDC
+const MR_C_QUIET: u32 = 0xD8BFAE
+const MR_C_CHOSEN: u32 = 0xFFD27A
+
+static mr_state : u64
+static mr_sel : u64
+-- What reading the saved world said, as MR_SV_GOOD and its like, and whether this stay is saved at all.
+static mr_kept : u64
+static mr_visit : bool
+static mr_prefs : MrPrefs
+-- The message shown and its seconds left, the region last named and since when the figure is in another.
+static mr_say_text : str = ""
+static mr_say_t : f64
+static mr_region : u64
+static mr_region_t : f64
+static mr_region_new : f64
+-- Whether the mouse turns the camera, and the share of the light while a night passes or a world begins, from 0 to 1.
+static mr_mouse_on : bool
+static mr_light : f64
+
+proc mr_say(s: str) in any
+    mr_say_text <- s
+    mr_say_t <- MR_SAY_SECS
+end
+
+proc mr_items() -> u64 in any
+    if mr_state == MR_ST_TITLE then
+        if mr_kept == MR_SV_GOOD then return 7 end
+        return 6
+    end
+    if mr_state == MR_ST_PAUSE then return 7 end
+    if mr_state == MR_ST_ASK then return 2 end
+    return 0
+end
+
+-- What row k of the menu shown does.
+proc mr_item(k: u64) -> u64 in any
+    if mr_state == MR_ST_ASK then
+        if k == 0 then return MR_DO_NO end
+        return MR_DO_YES
+    end
+    if mr_state == MR_ST_PAUSE then
+        match k
+        case 0 then return MR_DO_RESUME
+        case 1 then return MR_DO_SAVE
+        case 2 then return MR_DO_SUIT
+        case 3 then return MR_DO_MUSIC
+        case 4 then return MR_DO_EFFECTS
+        case 5 then return MR_DO_MOUSE
+        else return MR_DO_LEAVE
+        end
+    end
+    var i = k
+    if mr_kept != MR_SV_GOOD then i += 1 end
+    return i
+end
+
+proc mr_item_text(d: u64) -> str in any
+    match d
+    case MR_DO_CONTINUE then return MR_W_CONTINUE
+    case MR_DO_NEW then return MR_W_NEW
+    case MR_DO_SUIT then return MR_W_SUIT
+    case MR_DO_MUSIC then return MR_W_MUSIC
+    case MR_DO_EFFECTS then return MR_W_EFFECTS
+    case MR_DO_MOUSE then return MR_W_MOUSE
+    case MR_DO_QUIT then return MR_W_QUIT
+    case MR_DO_RESUME then return MR_W_RESUME
+    case MR_DO_SAVE then return MR_W_SAVE
+    case MR_DO_LEAVE then return MR_W_LEAVE
+    case MR_DO_YES then return MR_W_YES
+    else return MR_W_NO
+    end
+    return ""
+end
+
+-- A number without zeros in front, two digits at least where two says so; the x after it.
+proc mr_num(x: i64, y: i64, v: u64, two: bool, scale: u64, color: u32, a: u32) -> i64 in any
+    var buf: [u8; 20]
+    var n: u64 = 20
+    var left = v
+    loop
+        n -= 1
+        buf[n] <- '0' + (left % 10) as u8
+        left /= 10
+        if left == 0 or n == 0 then break end
+    end
+    if two and n > 18 then
+        n <- 18
+        buf[18] <- '0'
+    end
+    return mr_text(x, y, &buf[n], 20 - n, scale, color, a)
+end
+
+-- A row of the menu: its word, and for a setting the ten steps of its value or the suit's colour.
+proc mr_draw_item(k: u64, y: i64, u: u64) in any
+    d = mr_item(k)
+    name = mr_item_text(d)
+    mid = (mr_ow / 2) as i64
+    var color = MR_C_QUIET
+    if k == mr_sel then color <- MR_C_CHOSEN end
+    value = d == MR_DO_SUIT or d == MR_DO_MUSIC or d == MR_DO_EFFECTS or d == MR_DO_MOUSE
+    if not value then
+        mr_str_mid(mid, y, name, u, color, 256)
+        return
+    end
+    left = mid - (74 * u) as i64
+    mr_str(left, y, name, u, color, 256)
+    at = mid + (6 * u) as i64
+    if d == MR_DO_SUIT then
+        mr_rect(at, y - u as i64, 10 * u, 10 * u, mr_suit_color[mr_prefs.suit % MR_SUITS], 256)
+        mr_str(at + (14 * u) as i64, y, mr_suit_name(mr_prefs.suit), u, color, 256)
+        return
+    end
+    var v = mr_prefs.music
+    if d == MR_DO_EFFECTS then v <- mr_prefs.effects end
+    if d == MR_DO_MOUSE then v <- mr_prefs.mouse end
+    for i in 0 .. 10 do
+        var lit: u32 = 70
+        if i < v then lit <- 256 end
+        mr_rect(at + (i * 6 * u) as i64, y, 4 * u, 8 * u, color, lit)
+    end
+end
+
+proc mr_draw_menu() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    items = mr_items()
+    top = mr_menu_top(mr_ow, mr_oh, u, items)
+    row = mr_menu_row(mr_oh, u)
+    var wide = 190 * u
+    if wide > mr_ow then wide <- mr_ow end
+    mr_panel(((mr_ow - wide) / 2) as i64, top as i64 - (4 * u) as i64, wide, items * row + 6 * u, 128)
+    for k in 0 .. items do mr_draw_item(k, (top + k * row + (row - 8 * u) / 2) as i64, u) end
+end
+
+proc mr_draw_help() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    if MR_HELP_LETTERS * 8 > mr_ow then return end
+    mid = (mr_ow / 2) as i64
+    mr_str_mid(mid, mr_oh as i64 - 30, MR_W_KEYS_1, 1, MR_C_TEXT, 230)
+    mr_str_mid(mid, mr_oh as i64 - 16, MR_W_KEYS_2, 1, MR_C_TEXT, 230)
+end
+
+-- The title, or the question before a saved world goes, over the menu.
+proc mr_draw_title() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    mid = (mr_ow / 2) as i64
+    items = mr_items()
+    s = mr_title_size(mr_ow, mr_oh, u, items)
+    y = mr_title_y(mr_ow, mr_oh, u, items) as i64
+    if mr_state == MR_ST_ASK then
+        mr_str_mid(mid, mr_menu_top(mr_ow, mr_oh, u, items) as i64 - (20 * u) as i64, MR_W_ASK, mr_fit(MR_W_ASK.len, u, mr_ow, 96), MR_C_TEXT, 256)
+    else
+        mr_str_mid(mid, y, MR_W_TITLE, s, 0xFFE9CF, 256)
+        mr_str_mid(mid, y + (10 * s) as i64, MR_W_UNDER, u, MR_C_CHOSEN, 256)
+    end
+    mr_draw_menu()
+    mr_draw_help()
+end
+
+-- The day and the hour in minutes, and the rover's speed while one rides.
+proc mr_draw_clock() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    var r: MrRect
+    mr_clock(mr_ow, mr_oh, u, &r)
+    mr_panel(r.x as i64, r.y as i64, r.w, r.h, 90)
+    y = (r.y + (r.h - 8 * u) / 2) as i64
+    var x = mr_str((r.x + 4 * u) as i64, y, MR_W_DAY, u, MR_C_QUIET, 256)
+    x <- mr_num(x, y, mr_day, false, u, MR_C_TEXT, 256)
+    x <- mr_str(x, y, " ", u, MR_C_TEXT, 256)
+    minutes = (mr_hour * 60.0) as u64
+    x <- mr_num(x, y, minutes / 60, true, u, MR_C_TEXT, 256)
+    x <- mr_str(x, y, ":", u, MR_C_TEXT, 256)
+    mr_num(x, y, minutes % 60, true, u, MR_C_TEXT, 256)
+    if mr_mode != MR_M_RIDE then return end
+    x <- mr_ow as i64 - (9 * 8 * u) as i64
+    y2 = mr_oh as i64 - (16 * u) as i64
+    v = (mr_absf(mr_rv.v) * 3.6 + 0.5) as u64
+    if v < 10 then x += (8 * u) as i64 end
+    x <- mr_num(x, y2, v, false, u, MR_C_TEXT, 256)
+    mr_str(x, y2, MR_W_SPEED, u, MR_C_QUIET, 256)
+end
+
+-- The compass: the winds, small strokes between them, the base as a teal dome and the rover as a dot of the suit's colour; what lies behind shows at the nearer end.
+proc mr_draw_compass(w: @MrWorld) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    var r: MrRect
+    mr_compass(mr_ow, mr_oh, u, &r)
+    mr_panel(r.x as i64, r.y as i64, r.w, r.h, 90)
+    mid = (r.x + r.w / 2) as f64
+    half = (r.w / 2) as f64 - (6 * u) as f64
+    y = (r.y + (r.h - 8 * u) / 2) as i64
+    for i in 0 .. 24 do
+        a = mr_wrap(i as f64 * MR_TAU / 24.0 - mr_eye.yaw) / 1.35
+        if a < -1.0 or a > 1.0 then continue end
+        x = (mid + a * half) as i64
+        if i % 6 == 0 then
+            var c = "N"
+            if i == 6 then c <- "E" end
+            if i == 12 then c <- "S" end
+            if i == 18 then c <- "W" end
+            mr_str(x - (4 * u) as i64, y, c, u, MR_C_TEXT, 256)
+        else
+            mr_rect(x, y + (3 * u) as i64, u, 2 * u, MR_C_QUIET, 200)
+        end
+    end
+    far = (r.y + r.h) as f64 + (4 * u) as f64
+    bx = mid + mr_clampf(mr_wrap(mr_atan2(w.base_x - mr_me.x, w.base_z - mr_me.z) - mr_eye.yaw) / 1.35, -1.0, 1.0) * half
+    if mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 25.0) then
+        size = (3 * u) as f64
+        mr_dot(bx, far, size + 1.0, 0x1A1420, 200.0)
+        mr_dot(bx, far, size, 0x3FD0C0, 256.0)
+    end
+    if mr_mode == MR_M_FOOT and mr_far(mr_me.x, mr_me.z, mr_rv.x, mr_rv.z, 12.0) then
+        x = mid + mr_clampf(mr_wrap(mr_atan2(mr_rv.x - mr_me.x, mr_rv.z - mr_me.z) - mr_eye.yaw) / 1.35, -1.0, 1.0) * half
+        mr_dot(x, far, (2 * u) as f64 + 1.0, 0x1A1420, 200.0)
+        mr_dot(x, far, (2 * u) as f64, mr_suit_color[mr_prefs.suit % MR_SUITS], 256.0)
+    end
+end
+
+-- What E would do here, or what the mouse waits for.
+proc mr_hint(w: @MrWorld) -> str in any
+    if mr_mode == MR_M_RIDE then
+        if mr_rv.free_t > 0.0 then return MR_W_HINT_FREE end
+        if mr_absf(mr_rv.v) < 0.5 then return MR_W_HINT_OUT end
+        return ""
+    end
+    if mr_at_door(w) then return MR_W_HINT_SLEEP end
+    if mr_rv.coming then return MR_W_HINT_CALL end
+    if mr_at_rover() then return MR_W_HINT_IN end
+    if not mr_mouse_on then return MR_W_HINT_CLICK end
+    return ""
+end
+
+-- Passes secs seconds of the messages and the regions' names; a region is named once the figure stayed in it for a moment.
+proc mr_screens_step(w: @MrWorld, secs: f64) in any
+    if mr_say_t > 0.0 then mr_say_t -= secs end
+    if mr_region_t > 0.0 then mr_region_t -= secs end
+    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    if reg == mr_region then
+        mr_region_new <- 0.0
+        return
+    end
+    mr_region_new += secs
+    if mr_region_new > 1.5 then
+        mr_region <- reg
+        mr_region_t <- 5.0
+        mr_region_new <- 0.0
+    end
+end
+
+-- The share of 256 a text shows that has t of all seconds left: in and out softly.
+proc mr_ease(t: f64, all: f64) -> u32 in any
+    return (mr_minf(mr_soft(t / 0.8), mr_soft((all - t) / 0.5)) * 256.0) as u32
+end
+
+-- The message shown at a height.
+proc mr_draw_say(y: i64) in any
+    if mr_say_t <= 0.0 then return end
+    u = mr_ui_of(mr_ow, mr_oh)
+    s = mr_fit(mr_say_text.len, u, mr_ow, 96)
+    mr_str_mid((mr_ow / 2) as i64, y, mr_say_text, s, MR_C_CHOSEN, mr_ease(mr_say_t, MR_SAY_SECS))
+end
+
+-- Everything written over the picture, as the state asks.
+proc mr_draw_screens(w: @MrWorld) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    mid = (mr_ow / 2) as i64
+    if mr_state == MR_ST_TITLE or mr_state == MR_ST_ASK then
+        mr_draw_title()
+        mr_draw_say(mr_menu_top(mr_ow, mr_oh, u, mr_items()) as i64 - (14 * u) as i64)
+        return
+    end
+    mr_draw_clock()
+    mr_draw_compass(w)
+    if mr_state == MR_ST_PAUSE then
+        s = mr_fit(MR_W_PAUSED.len, 2 * u + 1, mr_ow, 80)
+        y = mr_menu_top(mr_ow, mr_oh, u, mr_items())
+        if y > 10 * s + 24 * u then mr_str_mid(mid, (y - 10 * s - 6 * u) as i64, MR_W_PAUSED, s, 0xFFE9CF, 256) end
+        mr_draw_menu()
+        mr_draw_help()
+        mr_draw_say((y - 14 * u) as i64)
+        return
+    end
+    if mr_region_t > 0.0 then
+        name = mr_region_name(mr_region)
+        mr_str_mid(mid, (mr_oh * 17 / 100) as i64, name, mr_fit(name.len, 2 * u, mr_ow, 80), 0xFFE9CF, mr_ease(mr_region_t, 5.0))
+    end
+    mr_draw_say((mr_oh * 27 / 100) as i64)
+    h = mr_hint(w)
+    if h.len > 0 then
+        s = mr_fit(h.len, u, mr_ow, 90)
+        y = mr_hint_y(mr_ow, mr_oh, u) as i64
+        wide = (h.len * 8 + 12) * s
+        mr_panel(mid - (wide / 2) as i64, y - (4 * s) as i64, wide, 16 * s, 110)
+        mr_str_mid(mid, y, h, s, MR_C_TEXT, 256)
+    end
+end

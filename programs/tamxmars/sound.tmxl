@@ -1,0 +1,410 @@
+-- TamX Mars' sound: soft steps, jumps and landings, the rover's hum that follows its speed and ends with it, its gliding voice, single gusts of wind, and two calm pieces for the FM synthesizer, one for the day and one for the night, with long silence between. No drums, no noise that lasts. Music and effects each have their volume.
+
+use "/lib/audio/mix.tmxl"
+use "/lib/audio/opl.tmxl"
+use "world.tmxl"
+
+const MR_RATE: u64 = 22050
+const MR_MUSIC_GAIN: i32 = 250
+-- The volume that plays everything at its own level, and the highest.
+const MR_VOL_UNITY: u64 = 8
+const MR_VOL_MAX: u64 = 10
+
+const MR_FX_STEP: u64 = 0
+const MR_FX_STEP2: u64 = 1
+const MR_FX_JUMP: u64 = 2
+const MR_FX_LAND: u64 = 3
+const MR_FX_HUM: u64 = 4
+const MR_FX_COME: u64 = 5
+const MR_FX_HERE: u64 = 6
+const MR_FX_SEAT: u64 = 7
+const MR_FX_BUMP: u64 = 8
+const MR_FX_GUST: u64 = 9
+const MR_FX_BLIP: u64 = 10
+const MR_FX_KEPT: u64 = 11
+const MR_FX_REST: u64 = 12
+const MR_FXS: u64 = 13
+const MR_FX_SAMPLES: u64 = 524288
+
+const MR_TUNES: u64 = 2
+const MR_T_DAY: u64 = 0
+const MR_T_NIGHT: u64 = 1
+-- A piece: 16 chords of 8 eighths, played twice; then silence for this many seconds at least and as many more by chance.
+const MR_CHORDS: u64 = 16
+const MR_TUNE_STEPS: u64 = 256
+const MR_STILL: u64 = 45
+const MR_STILL_MORE: u64 = 50
+-- The channels: three voices of a pad on two sets that take turns, so that one chord fades under the next, one for the bass and two for the melody.
+const MR_CH_BASS: u64 = 6
+const MR_CH_LEAD: u64 = 7
+
+static mr_mix_rec : AudioMix
+static mr_opl : Opl
+static mr_sound_on : bool
+static mr_music_vol : u64 = 8
+static mr_fx_vol : u64 = 8
+-- Where the session was shown when the sound last looked, and when.
+static mr_place : u64
+static mr_place_at : u64
+-- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead.
+static mr_pump_last : u64
+static mr_pump_gap : u64
+static mr_fx : [u8; 1048576]
+static mr_fx_at : [u64; 13]
+static mr_fx_len : [u64; 13]
+static mr_fx_end : u64
+static mr_fx_rng : MrRng
+static mr_hum : u64
+static mr_hum_v : f64
+static mr_gust_at : u64
+static mr_foot : u64
+-- The music: the piece, its step, the mixer's frames until the next, and whether it plays or rests.
+static mr_tune : u64
+static mr_tune_step : u64
+static mr_tune_left : u64
+static mr_tune_on : bool
+static mr_pad_set : u64
+static mr_held : [u64; 9]
+static mr_lead_at : u64
+static mr_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
+-- The mixer's frames of an eighth at 48 kHz: the day's at 63 quarters a minute, the night's at 50.
+static mr_tune_frames : [u64; 2] = [22857, 28800]
+-- The instruments, nine register values each for pad, bass and melody: slow strings and a soft flute by day, lower and rounder ones by night.
+static mr_tune_patch : [u64; 54] = [0x21, 0x26, 0x31, 0x14, 0x61, 0x0E, 0x32, 0x15, 0x02, 0x21, 0x2A, 0x51, 0x16, 0x21, 0x06, 0x53, 0x15, 0x00, 0x62, 0x2C, 0x63, 0x25, 0x61, 0x08, 0x54, 0x16, 0x00, 0x21, 0x2C, 0x21, 0x13, 0x61, 0x10, 0x22, 0x14, 0x00, 0x21, 0x30, 0x41, 0x15, 0x21, 0x05, 0x42, 0x14, 0x00, 0x61, 0x32, 0x53, 0x24, 0x61, 0x0A, 0x43, 0x15, 0x00]
+-- The chords: the bass's root and the pad's three notes.
+static mr_tune_bass : [u64; 32] = [38, 43, 42, 40, 47, 43, 45, 45, 38, 42, 43, 43, 40, 45, 38, 38, 41, 40, 38, 36, 45, 43, 41, 43, 41, 45, 38, 40, 41, 43, 45, 45]
+static mr_tune_pad : [u64; 96] = [57, 62, 66, 59, 62, 66, 57, 62, 69, 59, 62, 67, 54, 62, 66, 55, 59, 66, 57, 62, 64, 57, 61, 64, 57, 64, 66, 57, 61, 66, 59, 62, 67, 59, 64, 67, 55, 59, 66, 57, 62, 64, 57, 62, 66, 54, 57, 64, 53, 57, 64, 52, 55, 62, 53, 57, 64, 52, 55, 59, 52, 57, 60, 55, 59, 62, 53, 57, 60, 55, 60, 62, 53, 57, 64, 52, 57, 60, 53, 60, 64, 52, 55, 62, 53, 57, 60, 55, 59, 62, 52, 57, 59, 52, 57, 60]
+-- The melodies in eighths over the chords: a note, 0 to hold, 1 to let go.
+static mr_tune_lead : [u64; 256] = [78, 0, 0, 0, 76, 0, 74, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 74, 0, 76, 0, 78, 0, 76, 0, 0, 0, 0, 0, 1, 0, 78, 0, 0, 0, 81, 0, 0, 0, 78, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 73, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 74, 0, 76, 0, 78, 0, 0, 0, 73, 0, 0, 0, 74, 0, 0, 0, 0, 0, 1, 0, 0, 0, 71, 0, 76, 0, 79, 0, 78, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 72, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 71, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 77, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 72, 0, 74, 0, 0, 0, 71, 0, 0, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 67, 0, 71, 0, 0, 0, 0, 0, 0, 0, 69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+
+proc mr_noise_next() -> f64 in any
+    return mr_unit(&mr_fx_rng) * 2.0 - 1.0
+end
+
+-- About e to the minus x for x from 0 on.
+proc mr_fall(x: f64) -> f64 in any
+    var b = 1.0 + x / 8.0
+    b <- b * b
+    b <- b * b
+    b <- b * b
+    return 1.0 / b
+end
+
+-- Starts effect k of secs seconds in silence; its number of samples.
+proc mr_fx_begin(k: u64, secs: f64) -> u64 in any
+    var n = (secs * MR_RATE as f64) as u64
+    if mr_fx_end + n > MR_FX_SAMPLES then n <- MR_FX_SAMPLES - mr_fx_end end
+    mr_fx_at[k] <- mr_fx_end
+    mr_fx_len[k] <- n
+    mr_fx_end += n
+    for i in 0 .. n * 2 do mr_fx[mr_fx_at[k] * 2 + i] <- 0 end
+    return n
+end
+
+-- Sample i of effect k from -1 to 1.
+proc mr_fx_get(k: u64, i: u64) -> f64 in any
+    at = (mr_fx_at[k] + i) * 2
+    return ((mr_fx[at] as u16 | (mr_fx[at + 1] as u16) << 8) as i16) as f64 / 32000.0
+end
+
+-- Adds v to sample i of effect k.
+proc mr_fx_add(k: u64, i: u64, v: f64) in any
+    if i >= mr_fx_len[k] then return end
+    s = (mr_clampf(mr_fx_get(k, i) + v, -1.0, 1.0) * 32000.0) as i16
+    at = (mr_fx_at[k] + i) * 2
+    mr_fx[at] <- (s as u16 & 0xFF) as u8
+    mr_fx[at + 1] <- (s as u16 >> 8) as u8
+end
+
+-- Adds a soft tone to effect k from second at for secs, gliding from f0 to f1 and on to f2, swelling in over rise seconds and out over the rest, with a little of its octave.
+proc mr_fx_tone(k: u64, at: f64, secs: f64, f0: f64, f1: f64, f2: f64, rise: f64, level: f64) in any
+    s0 = (at * MR_RATE as f64) as u64
+    n = (secs * MR_RATE as f64) as u64
+    var ph = 0.0
+    for i in 0 .. n do
+        t = i as f64 / n as f64
+        u = i as f64 / MR_RATE as f64
+        var f = mr_lerpf(f0, f1, mr_soft(t * 2.0))
+        if t > 0.5 then f <- mr_lerpf(f1, f2, mr_soft(t * 2.0 - 1.0)) end
+        ph += MR_TAU * f / MR_RATE as f64
+        e = mr_soft(u / rise) * mr_soft((secs - u) / mr_maxf(secs - rise, 0.01))
+        mr_fx_add(k, s0 + i, (mr_sin(ph) * 0.88 + mr_sin(ph * 2.0) * 0.12) * e * level)
+    end
+end
+
+-- Adds a breath of noise to effect k from second at for secs: smoothed twice by c from 0 to 1, swelling in over rise seconds and dying away.
+proc mr_fx_breath(k: u64, at: f64, secs: f64, c: f64, rise: f64, level: f64) in any
+    s0 = (at * MR_RATE as f64) as u64
+    n = (secs * MR_RATE as f64) as u64
+    var y = 0.0
+    var z = 0.0
+    for i in 0 .. n do
+        u = i as f64 / MR_RATE as f64
+        y += c * (mr_noise_next() - y)
+        z += c * (y - z)
+        e = mr_soft(u / rise) * mr_soft((secs - u) / mr_maxf(secs - rise, 0.01))
+        mr_fx_add(k, s0 + i, z * e * level)
+    end
+end
+
+-- A dull knock at f Hz that dies in about ring seconds.
+proc mr_fx_knock(k: u64, at: f64, f: f64, ring: f64, level: f64) in any
+    s0 = (at * MR_RATE as f64) as u64
+    n = (ring * 6.0 * MR_RATE as f64) as u64
+    for i in 0 .. n do
+        u = i as f64 / MR_RATE as f64
+        mr_fx_add(k, s0 + i, mr_sin(MR_TAU * f * u * (1.0 - mr_minf(u * 1.2, 0.3))) * mr_fall(u / ring) * mr_soft(u / 0.004) * level)
+    end
+end
+
+-- Builds every effect.
+proc mr_fx_make() in any
+    mr_stream(&mr_fx_rng, 0x50F7, 1)
+    mr_fx_end <- 0
+    -- Two steps in dust, a short breath over a dull touch, so that they do not sound all alike.
+    mr_fx_begin(MR_FX_STEP, 0.16)
+    mr_fx_breath(MR_FX_STEP, 0.0, 0.13, 0.22, 0.015, 1.1)
+    mr_fx_knock(MR_FX_STEP, 0.0, 78.0, 0.018, 0.35)
+    mr_fx_begin(MR_FX_STEP2, 0.16)
+    mr_fx_breath(MR_FX_STEP2, 0.0, 0.14, 0.18, 0.02, 1.2)
+    mr_fx_knock(MR_FX_STEP2, 0.0, 70.0, 0.02, 0.35)
+    mr_fx_begin(MR_FX_JUMP, 0.34)
+    mr_fx_breath(MR_FX_JUMP, 0.0, 0.32, 0.12, 0.06, 1.3)
+    mr_fx_begin(MR_FX_LAND, 0.40)
+    mr_fx_breath(MR_FX_LAND, 0.0, 0.36, 0.10, 0.02, 2.0)
+    mr_fx_knock(MR_FX_LAND, 0.0, 62.0, 0.035, 0.7)
+    -- The hum: half a second whose waves all end where they began, so that it runs round without a seam.
+    n = mr_fx_begin(MR_FX_HUM, 0.5)
+    for i in 0 .. n do
+        u = i as f64 / n as f64 * MR_TAU
+        mr_fx_add(MR_FX_HUM, i, mr_sin(u * 38.0) * 0.42 + mr_sin(u * 76.0 + 0.6) * 0.20 + mr_sin(u * 57.0 + 1.1) * 0.12 + mr_sin(u * 114.0) * 0.05)
+    end
+    -- The rover's voice: two gliding tones as a question when it is called, three calmer ones when it is there.
+    mr_fx_begin(MR_FX_COME, 0.62)
+    mr_fx_tone(MR_FX_COME, 0.0, 0.24, 420.0, 520.0, 500.0, 0.05, 0.42)
+    mr_fx_tone(MR_FX_COME, 0.26, 0.34, 500.0, 700.0, 740.0, 0.06, 0.42)
+    mr_fx_begin(MR_FX_HERE, 0.86)
+    mr_fx_tone(MR_FX_HERE, 0.0, 0.26, 620.0, 700.0, 660.0, 0.06, 0.38)
+    mr_fx_tone(MR_FX_HERE, 0.30, 0.52, 660.0, 520.0, 440.0, 0.08, 0.40)
+    -- The seat: a soft double knock.
+    mr_fx_begin(MR_FX_SEAT, 0.4)
+    mr_fx_knock(MR_FX_SEAT, 0.0, 130.0, 0.022, 0.6)
+    mr_fx_knock(MR_FX_SEAT, 0.16, 98.0, 0.028, 0.6)
+    mr_fx_begin(MR_FX_BUMP, 0.4)
+    mr_fx_knock(MR_FX_BUMP, 0.0, 74.0, 0.05, 0.9)
+    mr_fx_breath(MR_FX_BUMP, 0.0, 0.2, 0.15, 0.01, 1.0)
+    -- A gust: three seconds and a half that swell and go, smoothed until only a soft wind is left.
+    mr_fx_begin(MR_FX_GUST, 3.6)
+    mr_fx_breath(MR_FX_GUST, 0.0, 3.6, 0.045, 1.7, 3.4)
+    mr_fx_begin(MR_FX_BLIP, 0.09)
+    mr_fx_tone(MR_FX_BLIP, 0.0, 0.08, 520.0, 540.0, 540.0, 0.02, 0.4)
+    -- Saved: a low and a higher tone that flow into each other.
+    mr_fx_begin(MR_FX_KEPT, 0.9)
+    mr_fx_tone(MR_FX_KEPT, 0.0, 0.45, 392.0, 392.0, 392.0, 0.10, 0.30)
+    mr_fx_tone(MR_FX_KEPT, 0.28, 0.6, 523.3, 523.3, 523.3, 0.14, 0.30)
+    -- Rest: a long falling breath of three tones.
+    mr_fx_begin(MR_FX_REST, 2.2)
+    mr_fx_tone(MR_FX_REST, 0.0, 1.2, 392.0, 370.0, 330.0, 0.3, 0.26)
+    mr_fx_tone(MR_FX_REST, 0.5, 1.6, 294.0, 280.0, 247.0, 0.4, 0.26)
+end
+
+-- Starts the mixer where the session is shown: the viewers when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
+proc mr_sound_to(place: u64) -> u64 in any
+    if place & SYS_PLACE_VIEWERS != 0 then return am_start(&mr_mix_rec, SYS_AUDIO_VIEWERS) end
+    dest = am_start(&mr_mix_rec, SYS_AUDIO_SPEAKERS)
+    if dest != 0 then return dest end
+    return am_start(&mr_mix_rec, SYS_AUDIO_VIEWERS)
+end
+
+-- Opens the sound: the effects, the mixer and the synthesizer; false when nothing plays.
+proc mr_sound_init(now: u64) -> bool in any
+    mr_fx_make()
+    am_init(&mr_mix_rec, 12)
+    mr_place <- sys_place()
+    mr_place_at <- now
+    mr_sound_on <- mr_sound_to(mr_place) != 0
+    mr_music_init()
+    mr_gust_at <- now + 9000
+    return mr_sound_on
+end
+
+proc mr_music_init() in any
+    opl_reset(&mr_opl)
+    opl_write(&mr_opl, 0x01, 0x20)
+    mr_tune_on <- false
+    mr_tune <- MR_T_DAY
+    mr_tune_left <- 48000
+end
+
+-- Once a second asks where the session is shown and moves the sound there when it changed.
+proc mr_sound_follow(now: u64) in any
+    if now - mr_place_at < 1000 then return end
+    mr_place_at <- now
+    p = sys_place()
+    if p == mr_place then return end
+    mr_place <- p
+    am_stop(&mr_mix_rec)
+    mr_hum <- 0
+    mr_sound_on <- mr_sound_to(p) != 0
+end
+
+proc mr_sound_stop() in any
+    if mr_sound_on then am_stop(&mr_mix_rec) end
+end
+
+-- Sets channel c's two operators and its feedback from nine values of the instruments.
+proc mr_patch_set(c: u64, at: u64) in any
+    v = &mr_tune_patch[at]
+    m = (c / 3) * 8 + c % 3
+    for i in 0 .. 4 do
+        opl_write(&mr_opl, 0x20 + i * 0x20 + m, v[i])
+        opl_write(&mr_opl, 0x23 + i * 0x20 + m, v[4 + i])
+    end
+    opl_write(&mr_opl, 0xC0 + c, v[8])
+end
+
+-- Starts or lets go of a note, 60 being middle C, on channel c.
+proc mr_note(c: u64, note: u64, on: bool) in any
+    fnum = mr_fnums[note % 12]
+    opl_write(&mr_opl, 0xA0 + c, fnum & 0xFF)
+    var b = (note / 12 - 1) << 2 | fnum >> 8
+    if on then b <- b | 0x20 end
+    opl_write(&mr_opl, 0xB0 + c, b)
+end
+
+proc mr_note_on(c: u64, note: u64) in any
+    mr_note_off(c)
+    mr_note(c, note, true)
+    mr_held[c] <- note
+end
+
+proc mr_note_off(c: u64) in any
+    if mr_held[c] != 0 then mr_note(c, mr_held[c], false) end
+    mr_held[c] <- 0
+end
+
+-- Begins piece t from its start.
+proc mr_tune_begin(t: u64) in any
+    mr_tune <- t
+    mr_tune_step <- 0
+    mr_tune_on <- true
+    for c in 0 .. 6 do mr_patch_set(c, t * 27) end
+    mr_patch_set(MR_CH_BASS, t * 27 + 9)
+    mr_patch_set(MR_CH_LEAD, t * 27 + 18)
+    mr_patch_set(MR_CH_LEAD + 1, t * 27 + 18)
+end
+
+-- One eighth of the piece: on the first of each chord the other set of pads swells up as the last one fades, the bass takes the root, and the melody goes its way.
+proc mr_tune_tick() in any
+    chord = mr_tune_step / 8 % MR_CHORDS
+    eighth = mr_tune_step % 8
+    again = mr_tune_step / 8 >= MR_CHORDS
+    at = mr_tune * MR_CHORDS + chord
+    if eighth == 0 then
+        for i in 0 .. 3 do mr_note_off(mr_pad_set * 3 + i) end
+        mr_pad_set <- 1 - mr_pad_set
+        for i in 0 .. 3 do mr_note_on(mr_pad_set * 3 + i, mr_tune_pad[at * 3 + i]) end
+        mr_note_on(MR_CH_BASS, mr_tune_bass[at])
+    end
+    if eighth == 6 then mr_note_off(MR_CH_BASS) end
+    -- The first time the melody waits for the fifth chord.
+    if again or chord >= 4 then
+        n = mr_tune_lead[mr_tune * 128 + chord * 8 + eighth]
+        if n != 0 then mr_note_off(MR_CH_LEAD + mr_lead_at) end
+        if n > 1 then
+            mr_lead_at <- 1 - mr_lead_at
+            mr_note_on(MR_CH_LEAD + mr_lead_at, n)
+        end
+    end
+    mr_tune_step += 1
+end
+
+-- The music's next moment: an eighth of the piece, its end with a long silence after it, or the next piece by the hour.
+proc mr_music_next(night: bool) in any
+    if mr_tune_on and mr_tune_step < MR_TUNE_STEPS then
+        mr_tune_tick()
+        mr_tune_left <- mr_tune_frames[mr_tune]
+        return
+    end
+    if mr_tune_on then
+        for c in 0 .. OPL_CHANNELS do mr_note_off(c) end
+        mr_tune_on <- false
+        mr_tune_left <- (MR_STILL + mr_next(&mr_fx_rng) % MR_STILL_MORE) * AM_RATE
+        return
+    end
+    if night then mr_tune_begin(MR_T_NIGHT) else mr_tune_begin(MR_T_DAY) end
+    mr_tune_left <- 0
+end
+
+-- Keeps the sound fed: the mixer's frames with the synthesizer added at the music's volume, each eighth of the piece played at its frame, so the tempo holds however the frames come.
+proc mr_sound_pump(now: u64, night: bool) in any
+    mr_sound_follow(now)
+    if not mr_sound_on then return end
+    if mr_pump_last != 0 and now - mr_pump_last > mr_pump_gap then mr_pump_gap <- now - mr_pump_last end
+    mr_pump_last <- now
+    n = am_due(&mr_mix_rec)
+    if n == 0 then return end
+    mr_sound_fill(n, night)
+    am_send(&mr_mix_rec, n)
+end
+
+-- Mixes n frames of the voices and the music.
+proc mr_sound_fill(n: u64, night: bool) in any
+    am_mix(&mr_mix_rec, n)
+    gain = (MR_MUSIC_GAIN as u64 * mr_music_vol / MR_VOL_UNITY) as i32
+    var done: u64 = 0
+    while done < n do
+        while mr_tune_left == 0 do mr_music_next(night) end
+        var k = n - done
+        if k > mr_tune_left then k <- mr_tune_left end
+        mr_tune_left -= k
+        opl_render(&mr_opl, &mr_mix_rec.acc[done * 2], k, gain)
+        done += k
+    end
+end
+
+-- Plays effect k at pitch of 100 and vol of 256, from the left (0) or the right (256).
+proc mr_fx_play(k: u64, pitch: u64, vol: u64, pan: u64) in any
+    v = vol * mr_fx_vol / MR_VOL_UNITY
+    if not mr_sound_on or v == 0 then return end
+    am_play(&mr_mix_rec, &mr_fx[mr_fx_at[k] * 2], mr_fx_len[k], AM_S16, MR_RATE * pitch / 100, v as i32, pan as i32)
+end
+
+-- A step, the left and the right foot in turn, a little different each time.
+proc mr_fx_step(strong: f64) in any
+    mr_foot <- 1 - mr_foot
+    mr_fx_play(MR_FX_STEP + mr_foot, 88 + mr_next(&mr_fx_rng) % 22, (34.0 + 22.0 * strong) as u64, 116 + mr_foot * 24)
+end
+
+-- Follows the rover's speed in metres per second with its hum, as loud as near says from 0 to 1: silent at rest, a little higher the faster it goes.
+proc mr_fx_hum(speed: f64, near: f64) in any
+    if not mr_sound_on then return end
+    var v = speed
+    if v < 0.0 then v <- -v end
+    var want = 0.0
+    if v > 0.25 then want <- (18.0 + mr_minf(v, 14.0) * 2.6) * near end
+    mr_hum_v += (want - mr_hum_v) * 0.10
+    if mr_hum_v < 0.6 and want == 0.0 then
+        mr_hum_v <- 0.0
+        am_silence(&mr_mix_rec, mr_hum)
+        mr_hum <- 0
+        return
+    end
+    level = (mr_hum_v * mr_fx_vol as f64 / MR_VOL_UNITY as f64) as i32
+    step = am_step((MR_RATE as f64 * (0.72 + mr_minf(v, 16.0) * 0.045)) as u64)
+    if mr_hum == 0 or not am_playing(&mr_mix_rec, mr_hum) then
+        i = am_voice(&mr_mix_rec)
+        if i == AM_NONE then return end
+        mr_hum <- am_play_on(&mr_mix_rec, i, &mr_fx[mr_fx_at[MR_FX_HUM] * 2], mr_fx_len[MR_FX_HUM], AM_S16, step, level, level, true)
+        return
+    end
+    am_set_gains(&mr_mix_rec, mr_hum, level, level)
+    am_set_step(&mr_mix_rec, mr_hum, step)
+end
+
+-- Now and then a single gust, every twenty to seventy seconds, from one side or the other.
+proc mr_gusts(now: u64) in any
+    if now < mr_gust_at then return end
+    mr_gust_at <- now + 20000 + mr_next(&mr_fx_rng) % 50000
+    mr_fx_play(MR_FX_GUST, 80 + mr_next(&mr_fx_rng) % 40, 60 + mr_next(&mr_fx_rng) % 50, 60 + mr_next(&mr_fx_rng) % 136)
+end

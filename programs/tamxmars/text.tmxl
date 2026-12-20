@@ -1,0 +1,59 @@
+-- TamX Mars' words: every text a player reads stands here and nowhere else.
+
+const MR_W_TITLE: str = "TAMX MARS"
+const MR_W_UNDER: str = "A QUIET EXPEDITION"
+const MR_W_CONTINUE: str = "CONTINUE"
+const MR_W_NEW: str = "NEW WORLD"
+const MR_W_SUIT: str = "SUIT"
+const MR_W_MUSIC: str = "MUSIC"
+const MR_W_EFFECTS: str = "EFFECTS"
+const MR_W_MOUSE: str = "MOUSE"
+const MR_W_QUIT: str = "QUIT"
+const MR_W_RESUME: str = "RESUME"
+const MR_W_SAVE: str = "SAVE"
+const MR_W_LEAVE: str = "SAVE AND LEAVE"
+const MR_W_PAUSED: str = "RESTING"
+const MR_W_YES: str = "YES, A NEW WORLD"
+const MR_W_NO: str = "NO, KEEP IT"
+const MR_W_ASK: str = "THIS REPLACES YOUR SAVED WORLD"
+const MR_W_KEYS_1: str = "WASD OR ARROWS: GO   MOUSE: LOOK   SHIFT: RUN   SPACE: JUMP"
+const MR_W_KEYS_2: str = "E: ROVER, DOOR   R: CALL THE ROVER   ESC: MENU   F11: FULL SCREEN"
+const MR_W_HINT_IN: str = "E  GET IN"
+const MR_W_HINT_OUT: str = "E  GET OUT"
+const MR_W_HINT_SLEEP: str = "E  SLEEP UNTIL MORNING"
+const MR_W_HINT_FREE: str = "THE ROVER PULLS ITSELF FREE"
+const MR_W_HINT_CALL: str = "THE ROVER IS ON ITS WAY"
+const MR_W_HINT_CLICK: str = "CLICK TO LOOK AROUND"
+const MR_W_SHAPING: str = "THE WORLD TAKES SHAPE"
+const MR_W_SAVED: str = "SAVED"
+const MR_W_NOT_SAVED: str = "THE WORLD COULD NOT BE SAVED"
+const MR_W_DAMAGED: str = "THE SAVED WORLD IS DAMAGED. IT STAYS UNTOUCHED."
+const MR_W_NEWER: str = "THE SAVED WORLD COMES FROM A NEWER VERSION. IT STAYS UNTOUCHED."
+const MR_W_NO_SAVES: str = "THIS WORLD WILL NOT BE SAVED"
+const MR_W_DAY: str = "DAY "
+const MR_W_SPEED: str = " KM/H"
+
+-- The regions' names, by their number in world.tmxl.
+proc mr_region_name(k: u64) -> str in any
+    match k
+    case 0 then return "LANDING PLAIN"
+    case 1 then return "SEA OF DUNES"
+    case 2 then return "OLD DELTA"
+    case 3 then return "CITY OF RIDGES"
+    case 4 then return "FIELD OF LAVA"
+    else return "EDGE OF THE ICE"
+    end
+    return ""
+end
+
+proc mr_suit_name(k: u64) -> str in any
+    match k
+    case 0 then return "BLUE"
+    case 1 then return "ORANGE"
+    case 2 then return "GREEN"
+    case 3 then return "ROSE"
+    case 4 then return "YELLOW"
+    else return "VIOLET"
+    end
+    return ""
+end

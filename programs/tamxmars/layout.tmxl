@@ -1,0 +1,145 @@
+-- TamX Mars' places on the screen: the title, the menus, the compass, the clock, hints and messages, and the buttons fingers will have; pure functions of the window's size, so mars_test.tmxl can try them on a phone's window and a PC's.
+
+const MR_HELP_LETTERS: u64 = 68
+-- The buttons for fingers: the use of what is near, the jump, the rover's call and the menu; left of them lies the ground for walking.
+const MR_B_USE: u64 = 0
+const MR_B_JUMP: u64 = 1
+const MR_B_CALL: u64 = 2
+const MR_B_MENU: u64 = 3
+const MR_BUTTONS: u64 = 4
+
+-- A rectangle of the window.
+record MrRect
+    x : u64
+    y : u64
+    w : u64
+    h : u64
+end
+
+-- The size of a letter's pixel: 1 on a small window, 2 from 900 x 560 pixels on, 3 on a large screen.
+proc mr_ui_of(w: u64, h: u64) -> u64 in any
+    if w >= 1800 and h >= 1000 then return 3 end
+    if w >= 900 and h >= 560 then return 2 end
+    return 1
+end
+
+-- Whether the window is as narrow as a phone's held upright.
+proc mr_narrow(w: u64) -> bool in any
+    return w < 420
+end
+
+-- The largest letter size up to most at which n letters fit in share hundredths of the width.
+proc mr_fit(n: u64, most: u64, w: u64, share: u64) -> u64 in any
+    var s = most
+    while s > 1 and n * 8 * s > w * share / 100 do s -= 1 end
+    return s
+end
+
+proc mr_menu_row(h: u64, u: u64) -> u64 in any
+    if h < 300 then return 11 * u + 4 end
+    return 13 * u + 6
+end
+
+-- The room at the bottom for the help: two lines where they fit, none where they would not.
+proc mr_help_room(w: u64, u: u64) -> u64 in any
+    if MR_HELP_LETTERS * 8 > w then return 6 end
+    if u > 1 then return 40 end
+    return 30
+end
+
+-- A menu's first row: a little under the middle, higher where its last row would reach the help.
+proc mr_menu_top(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    tall = items * mr_menu_row(h, u)
+    limit = h - mr_help_room(w, u)
+    var top = h * 46 / 100
+    if top + tall > limit then
+        if limit > tall then top <- limit - tall else top <- 0 end
+    end
+    return top
+end
+
+-- The menu's row at y, items or more for none.
+proc mr_menu_at(y: u64, w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    top = mr_menu_top(w, h, u, items)
+    if y < top then return items end
+    return (y - top) / mr_menu_row(h, u)
+end
+
+-- The title's letter size over a menu of items: as large as the width and the room above the menu allow.
+proc mr_title_size(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    var s = mr_fit(9, 9, w, 84)
+    top = mr_menu_top(w, h, u, items)
+    while s > 2 and h / 12 + 10 * s + 16 * u > top do s -= 1 end
+    return s
+end
+
+proc mr_title_y(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    s = mr_title_size(w, h, u, items)
+    top = mr_menu_top(w, h, u, items)
+    need = 10 * s + 16 * u
+    if h / 8 + need <= top then return h / 8 end
+    if need < top then return (top - need) / 2 end
+    return 2
+end
+
+-- The compass: a strip at the top in the middle, below the clock on a narrow window.
+proc mr_compass(w: u64, h: u64, u: u64, r: @MrRect) in any
+    var wide = w * 34 / 100
+    if wide > 190 * u then wide <- 190 * u end
+    r.y <- 6 * u
+    if mr_narrow(w) then
+        wide <- w * 62 / 100
+        r.y <- 22
+    end
+    r.w <- wide
+    r.h <- 13 * u
+    r.x <- (w - wide) / 2
+end
+
+-- The day and the hour: at the top left.
+proc mr_clock(w: u64, h: u64, u: u64, r: @MrRect) in any
+    r.x <- 6 * u
+    r.y <- 6 * u
+    r.w <- 14 * 8 * u
+    r.h <- 13 * u
+end
+
+-- A hint of what E does: at the bottom in the middle, above the fingers' buttons on a narrow window.
+proc mr_hint_y(w: u64, h: u64, u: u64) -> u64 in any
+    if mr_narrow(w) then return h * 66 / 100 end
+    return h - 30 * u
+end
+
+-- The middle of the fingers' use button.
+proc mr_button_size(w: u64, h: u64) -> u64 in any
+    var side = w
+    if h < side then side <- h end
+    var s = side * 19 / 100
+    if s > 110 then s <- 110 end
+    if s < 40 then s <- 40 end
+    return s
+end
+
+-- The square of button k: use at the bottom right, the jump above it, the call left of it, the menu at the top right.
+proc mr_button(k: u64, w: u64, h: u64, r: @MrRect) in any
+    s = mr_button_size(w, h)
+    gap = s / 5
+    r.w <- s
+    r.h <- s
+    r.x <- w - s - gap
+    r.y <- h - s - gap
+    if k == MR_B_JUMP then r.y <- h - 2 * s - 2 * gap end
+    if k == MR_B_CALL then r.x <- w - 2 * s - 2 * gap end
+    if k == MR_B_MENU then
+        small = s * 2 / 3
+        r.w <- small
+        r.h <- small
+        r.x <- w - small - gap
+        r.y <- gap
+    end
+end
+
+-- Whether two rectangles share a pixel.
+proc mr_overlap(a: @MrRect, b: @MrRect) -> bool in any
+    return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+end

@@ -155,7 +155,7 @@ proc mr_sky_at(dx: f64, dy: f64, dz: f64) in any
         c2 = c * c
         c8 = c2 * c2 * c2 * c2
         c32 = c8 * c8 * c8 * c8
-        m = (c8 * 0.35 + c32 * c32 * 0.65) * (1.0 - mr_night)
+        m = (c8 * 0.24 + c32 * c32 * 0.60) * (1.0 - mr_night)
         r += (mr_gl_r * 0.9 + 34.0) * m
         g += (mr_gl_g * 0.9 + 34.0) * m
         b += (mr_gl_b * 0.9 + 32.0) * m
@@ -726,9 +726,11 @@ proc mr_draw_clouds() in any
             for k in 0 ..= 12 do
                 q = k as f64 / 6.0 - 1.0
                 wob = 0.65 + ((g >> (k * 3 + layer)) & 15) as f64 * 0.045
-                tall = float.sqrt(mr_maxf(1.0 - q * q, 0.0)) * thin * size * wob
                 b = a + q * long * size + layer as f64 * 0.02
                 e = up + q * 0.014 + mr_sin(q * 5.0 + i as f64) * 0.004
+                -- A band thins out towards the sun, whose light changes too fast for its pieces.
+                near = mr_soft((mr_sin(b) * mr_sun_x + e * mr_sun_y + mr_cos(b) * mr_sun_z - 0.70) / 0.22)
+                tall = float.sqrt(mr_maxf(1.0 - q * q, 0.0)) * thin * size * wob * (1.0 - near)
                 far = 5200.0 - layer as f64 * 60.0
                 sx = mr_cam_x + mr_sin(b) * far
                 sz = mr_cam_z + mr_cos(b) * far

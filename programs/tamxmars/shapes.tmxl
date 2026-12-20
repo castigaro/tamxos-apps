@@ -580,6 +580,7 @@ proc mr_draw_wheel(side: f64, spin: f64) in any
         mr_v(2 * n + i, mr_sin(a) * 0.30, 0.17, mr_cos(a) * 0.30)
     end
     mr_v(3 * n, 0.0, 0.13, 0.0)
+    mr_v(3 * n + 1, 0.0, -0.13, 0.0)
     for i in 0 .. n do
         j = (i + 1) % n
         var tread = MR_C_TYRE
@@ -589,6 +590,7 @@ proc mr_draw_wheel(side: f64, spin: f64) in any
         var hub = MR_C_SUNNY
         if i & 1 != 0 then hub <- 0xC98A20 end
         mr_face(2 * n + i, 2 * n + j, 3 * n, hub, 0.05)
+        mr_face(i, j, 3 * n + 1, MR_C_DARK, 0.0)
     end
     mr_pop()
 end

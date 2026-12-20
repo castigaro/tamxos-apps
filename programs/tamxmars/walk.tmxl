@@ -19,7 +19,7 @@ const MR_WHEEL_X: f64 = 1.02
 const MR_WHEEL_Z: f64 = 1.32
 -- How near one stands to get in, where the called rover stops, and from how far away it comes out of nowhere.
 const MR_REACH: f64 = 4.6
-const MR_CALL_STOP: f64 = 6.0
+const MR_CALL_STOP: f64 = 4.3
 const MR_CALL_FAR: f64 = 150.0
 
 const MR_M_FOOT: u64 = 0
@@ -45,6 +45,7 @@ const MR_EVS: u64 = 16
 const MR_SOLIDS: u64 = 32
 const MR_MARKS: u64 = 640
 const MR_SAFE: u64 = 8
+const MR_POCKET: f64 = 2.5
 const MR_S_WALK: u64 = 100
 -- The hours a second of play takes by day, 18 minutes from 5 to 22 o'clock, and how much faster the night goes.
 const MR_HOURS: f64 = 17.0 / 1080.0
@@ -695,11 +696,11 @@ proc mr_rover_height(w: @MrWorld) in any
     if r.ground then mr_rover_lean(0.15) end
 end
 
--- Notices a rover that wants to go and cannot: both ways tried, or one of them for five seconds, and it frees itself.
+-- Notices a rover that wants to go and stays in a small pocket: both ways tried for four seconds, or one of them for six, and it frees itself.
 proc mr_rover_held(w: @MrWorld, throttle: f64) in any
     r = &mr_rv
     if mr_absf(throttle) <= 0.5 then return end
-    if mr_far(r.x, r.z, r.held_x, r.held_z, 0.8) then
+    if mr_far(r.x, r.z, r.held_x, r.held_z, MR_POCKET) then
         r.held_x <- r.x
         r.held_z <- r.z
         r.held_t <- 0.0
@@ -708,7 +709,7 @@ proc mr_rover_held(w: @MrWorld, throttle: f64) in any
     end
     r.held_t += MR_DT
     if throttle > 0.0 then r.held_w <- r.held_w | 1 else r.held_w <- r.held_w | 2 end
-    if (r.held_w == 3 and r.held_t > 2.0) or r.held_t > 5.0 then mr_rover_free(w) end
+    if (r.held_w == 3 and r.held_t > 4.0) or r.held_t > 6.0 then mr_rover_free(w) end
 end
 
 -- Takes the rover's step: throttle and steer from -1 to 1 and the brake; slopes, rocks and the edge of a fall do the rest.
@@ -738,6 +739,13 @@ proc mr_rover_step(w: @MrWorld, throttle: f64, steer: f64, brake: bool) in any
         against = (s * mr_out_nx + c * mr_out_nz) * r.v
         if against < 0.0 then
             if mr_absf(r.v) > 3.0 then mr_event(MR_EV_BUMP, mr_absf(r.v)) end
+            -- It turns along what it pushes against, so that it slides off instead of standing before it.
+            var aside = c * mr_out_nx - s * mr_out_nz
+            if mr_absf(aside) < 0.15 then
+                if aside < 0.0 then aside <- -0.15 else aside <- 0.15 end
+            end
+            if r.v < 0.0 then aside <- -aside end
+            r.yaw <- mr_wrap(r.yaw + aside * 1.5 * MR_DT)
             r.v <- r.v * (1.0 - mr_minf(1.0, mr_absf(s * mr_out_nx + c * mr_out_nz) * 1.2))
         end
     end
@@ -1053,4 +1061,83 @@ proc mr_step(w: @MrWorld, in_: @MrInput) in any
     end
     mr_head_step()
     mr_eye_step(w)
+end
+
+-- What the picture needs of the figure, the rover and the camera, so that a frame between two ticks can show them between two places.
+const MR_POSE: u64 = 28
+
+proc mr_pose_take(a: @f64) in any
+    p = &mr_me
+    r = &mr_rv
+    e = &mr_eye
+    -- The first four are angles.
+    a[0] <- p.yaw
+    a[1] <- r.yaw
+    a[2] <- r.spin
+    a[3] <- e.yaw
+    a[4] <- p.x
+    a[5] <- p.y
+    a[6] <- p.z
+    a[7] <- p.phase
+    a[8] <- p.gait
+    a[9] <- p.dip
+    a[10] <- p.air
+    a[11] <- r.x
+    a[12] <- r.y
+    a[13] <- r.z
+    a[14] <- r.tilt
+    a[15] <- r.roll
+    a[16] <- r.head
+    a[17] <- r.nod
+    for i in 0 .. 6 do a[18 + i] <- r.wheel[i] end
+    a[24] <- e.x
+    a[25] <- e.y
+    a[26] <- e.z
+    a[27] <- e.pitch
+end
+
+proc mr_pose_give(a: @f64) in any
+    p = &mr_me
+    r = &mr_rv
+    e = &mr_eye
+    p.yaw <- a[0]
+    r.yaw <- a[1]
+    r.spin <- a[2]
+    e.yaw <- a[3]
+    p.x <- a[4]
+    p.y <- a[5]
+    p.z <- a[6]
+    p.phase <- a[7]
+    p.gait <- a[8]
+    p.dip <- a[9]
+    p.air <- a[10]
+    r.x <- a[11]
+    r.y <- a[12]
+    r.z <- a[13]
+    r.tilt <- a[14]
+    r.roll <- a[15]
+    r.head <- a[16]
+    r.nod <- a[17]
+    for i in 0 .. 6 do r.wheel[i] <- a[18 + i] end
+    e.x <- a[24]
+    e.y <- a[25]
+    e.z <- a[26]
+    e.pitch <- a[27]
+end
+
+-- The pose a share t of the way from a to b into out; a figure, a rover or a camera set elsewhere in one tick does not glide there.
+proc mr_pose_mix(a: @f64, b: @f64, t: f64, out: @f64) in any
+    for i in 0 .. 4 do out[i] <- a[i] + mr_wrap(b[i] - a[i]) * t end
+    for i in 4 .. MR_POSE do out[i] <- a[i] + (b[i] - a[i]) * t end
+    if mr_far(a[4], a[6], b[4], b[6], 3.0) then
+        for i in 4 .. 11 do out[i] <- b[i] end
+    end
+    if mr_far(a[11], a[13], b[11], b[13], 3.0) then
+        for i in 11 .. 24 do out[i] <- b[i] end
+        out[1] <- b[1]
+    end
+    if mr_far(a[24], a[26], b[24], b[26], 3.0) then
+        for i in 24 .. MR_POSE do out[i] <- b[i] end
+        out[3] <- b[3]
+    end
 end
