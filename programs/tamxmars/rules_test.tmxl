@@ -196,7 +196,8 @@ proc t_finds() -> u64 in any
         for i in 0 .. MR_FINDS do
             f = &mr_find[i]
             t_count[f.kind] += 1
-            if mr_way_at(f.x, f.z) == 0 then return t_fail(4, 2) end
+            -- A crystal in a hollow may lie close beside the mouth that was set there later.
+            if mr_way_at(f.x, f.z) == 0 and f.kind != MR_GD_GLOW then return t_fail(4, 2) end
             if not mr_far(f.x, f.z, w.base_x, w.base_z, 50.0) then return t_fail(4, 3) end
             for q in i + 1 .. MR_FINDS do
                 var d = MR_FINDS_APART
@@ -209,7 +210,7 @@ proc t_finds() -> u64 in any
             for r in 0 .. MR_REGIONS do n += mr_lay[r * MR_GOODS + g] end
             if t_count[g] != n or n == 0 then return t_fail(4, 10 + g) end
         end
-        for k in MR_GOODS .. MR_KINDS do
+        for k in MR_GOODS .. MR_GOODS + MR_KEEPS_LAND do
             if t_count[k] != 1 then return t_fail(4, 5) end
         end
     end
@@ -628,15 +629,24 @@ proc t_story() -> u64 in any
             mr_g[MR_G_KNOW] <- 500
             for p in 0 .. 3 do mr_build_part(w, n, p, 1) end
         case MR_TK_PLACE then
-            x = mr_tale_x[t]
-            z = mr_tale_z[t]
+            var x = mr_tale_x[t]
+            var z = mr_tale_z[t]
             if mr_region_at(w, x, z) != n or mr_way_at(x, z) == 0 then return t_fail(11, 61) end
             mr_mode <- MR_M_FOOT
+            if n == MR_R_LAVA then
+                -- The hollow only leads there: the story waits below.
+                mr_walker_place(w, x, z, 0.0)
+                if mr_use_here(w) == MR_U_TALE then return t_fail(11, 66) end
+                mr_cave_enter(w, mr_tale_pit)
+                x <- mr_spot_x
+                z <- mr_spot_z
+            end
             mr_walker_place(w, x + 9.0, z, 0.0)
             if mr_use_here(w) == MR_U_TALE then return t_fail(11, 62) end
             mr_walker_place(w, x + 1.0, z, 0.0)
             mr_rover_place(w, w.base_x, w.base_z - 8.0, 0.0)
             if not mr_use(w) then return t_fail(11, 63) end
+            mr_cave_leave(w)
         else
             for m in 0 .. MR_MODS do
                 for p in 0 .. 3 do mr_build_part(w, m, p, 1) end

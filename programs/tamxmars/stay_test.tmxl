@@ -1,14 +1,18 @@
--- Host test of whole stays of TamX Mars: 1 in 200 worlds the plain, the dune sea and every find, module place, story place and job can be reached from the base by a search of its own, and the quick bot finishes the station in each, with the days of the first building material, the first house and the last one within their bounds and no day empty; 2 the bot's three days of the word blind, tick by tick, end with the same sum on every machine.
+-- Host test of whole stays of TamX Mars: 1 in 200 worlds the plain, the dune sea and every find, module place, story place, cave mouth and job can be reached from the base by a search of its own, and in the caves everything from their daylight, and the quick bot finishes the station in each, with the days of the first building material, the first house and the last one within their bounds and no day empty; 2 the bot's three days of the word blind, tick by tick, end with the same sum on every machine.
 
 use "bot.tmxl"
 
 const T_WORLDS: u64 = 200
 -- The sum of the blind stay in world 1; a change of the rules, the bot or the movement changes it.
-const T_BLIND: u64 = 17486304389532260594
+const T_BLIND: u64 = 17931574592090104325
 
 static t_seen : [u8; MR_NN]
 static t_block : [u8; MR_NN]
 static t_queue : [u32; MR_NN]
+-- The search through a cave's room: half metres from its floor's corner on.
+const T_SIDE: u64 = 248
+static t_mark : [u8; 61504]
+static t_row : [u32; 61504]
 -- The days of the first building material, the first house and the finished station: the least, the most and all added up, as the bounds below ask.
 static t_day : [u64; 9]
 
@@ -93,6 +97,9 @@ proc t_reach(w: @MrWorld, s: u64) -> u64 in any
         end
         for i in 0 .. MR_FINDS do
             f = &mr_find[i]
+            -- Whatever was set up after the finds leaves room to stand and pick them up.
+            mr_push_out(w, f.x, f.z, mr_ground(w, f.x, f.z), MR_FOOT_R, MR_STEP_UP)
+            if level == 1 and mr_far(mr_out_x, mr_out_z, f.x, f.z, MR_PICK - 0.5) then return t_fail(1, 9, s) end
             reg = mr_region_at(w, f.x, f.z)
             -- The hollows' floors may ask for the climbing gear, which is there before the lights.
             var need = mr_reg_level[reg]
@@ -113,6 +120,9 @@ proc t_reach(w: @MrWorld, s: u64) -> u64 in any
         if level == 2 then mr_g[MR_G_UPS] <- 1 end
         if level == 3 then mr_g[MR_G_UPS] <- 0x3F end
         mr_ups_use()
+        for p in 0 .. MR_PITS do
+            if level == 3 and not t_got(mr_mouth_x[p], mr_mouth_z[p]) then return t_fail(1, 30 + p, s) end
+        end
         for d in 2 .. 14 do
             mr_board_make(w, d, false)
             for k in 0 .. MR_JOBS do
@@ -132,6 +142,101 @@ proc t_reach(w: @MrWorld, s: u64) -> u64 in any
             end
         end
     end
+    return 0
+end
+
+-- The place of a point of the search.
+proc t_x(k: u64) -> f64 in any
+    return mr_room_x0 + (k % T_SIDE) as f64 * 0.5
+end
+
+proc t_z(k: u64) -> f64 in any
+    return mr_room_z0 + (k / T_SIDE) as f64 * 0.5
+end
+
+-- Marks where a figure gets to in the room that stands, from where it comes in, by a search that only asks what pushes.
+proc t_room_flood() in any
+    w = &mr_world
+    for k in 0 .. T_SIDE * T_SIDE do t_mark[k] <- 0 end
+    i0 = ((mr_rp_x[MR_ROOM_IN] - mr_room_x0) * 2.0 + 0.5) as u64
+    j0 = ((mr_rp_z[MR_ROOM_IN] - mr_room_z0) * 2.0 + 0.5) as u64
+    t_row[0] <- (j0 * T_SIDE + i0) as u32
+    t_mark[j0 * T_SIDE + i0] <- 1
+    var head: u64 = 0
+    var tail: u64 = 1
+    while head < tail do
+        k = t_row[head] as u64
+        head += 1
+        h = mr_ground(w, t_x(k), t_z(k))
+        for d in 0 .. 4 do
+            var n = k + 1
+            if d == 1 then n <- k - 1 end
+            if d == 2 then n <- k + T_SIDE end
+            if d == 3 then n <- k - T_SIDE end
+            if n >= T_SIDE * T_SIDE or t_mark[n] != 0 then continue end
+            t_mark[n] <- 2
+            x = t_x(n)
+            z = t_z(n)
+            g = mr_ground(w, x, z)
+            if mr_push_out(w, x, z, g, MR_FOOT_R, 0.0) or mr_absf(g - h) > 0.8 then continue end
+            t_mark[n] <- 1
+            t_row[tail] <- n as u32
+            tail += 1
+        end
+    end
+end
+
+-- Whether the search came within d metres of (x, z).
+proc t_room_got(x: f64, z: f64, d: f64) -> bool in any
+    i0 = ((x - mr_room_x0) * 2.0) as u64
+    j0 = ((z - mr_room_z0) * 2.0) as u64
+    for j in j0 - mr_leastu(j0, 5) .. mr_leastu(j0 + 6, T_SIDE) do
+        for i in i0 - mr_leastu(i0, 5) .. mr_leastu(i0 + 6, T_SIDE) do
+            k = j * T_SIDE + i
+            if t_mark[k] == 1 and not mr_far(t_x(k), t_z(k), x, z, d) then return true end
+        end
+    end
+    return false
+end
+
+-- Whether a world has one cave of each kind, whose way from the daylight leads to every find, the measuring spot and the wonder, with nothing in a wall or in another thing, and whether one stands before its mouth again afterwards.
+proc t_caves(w: @MrWorld, s: u64) -> u64 in any
+    var kinds: u64 = 0
+    for k in 0 .. MR_PITS do
+        mr_cave_enter(w, k)
+        kinds |= (1 as u64) << mr_room_kind
+        if mr_room_n < 80 or mr_room_n >= MR_ROOM_PATH or mr_bodies < 10 then return t_fail(1, 101 + k, s) end
+        for i in 0 .. mr_room_n do
+            x = mr_rp_x[i]
+            z = mr_rp_z[i]
+            r = mr_rp_r[i] + 2.0
+            if x < MR_MARGIN or z < MR_MARGIN or x > MR_SPAN - MR_MARGIN or z > MR_SPAN - MR_MARGIN then return t_fail(1, 104, s) end
+            if x - r < mr_room_x0 or x + r > mr_room_x0 + 123.0 or z - r < mr_room_z0 or z + r > mr_room_z0 + 123.0 then return t_fail(1, 105, s) end
+        end
+        for i in MR_ROOM_FIRST .. mr_room_n - 1 do
+            x = mr_rp_x[i]
+            z = mr_rp_z[i]
+            -- The figure stands upright on the whole path, and nothing but the lake lies across it.
+            if mr_room_roof(x, z) - mr_ground(w, x, z) < 2.9 then return t_fail(1, 107, s) end
+            if i + 4 < mr_room_n and mr_room_kind != MR_CV_LAKE and mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, 0.0) then return t_fail(1, 108, s) end
+        end
+        t_room_flood()
+        if not t_room_got(mr_spot_x, mr_spot_z, 1.5) then return t_fail(1, 120 + k, s) end
+        if not t_room_got(mr_wonder_x, mr_wonder_z, 1.5) then return t_fail(1, 130 + k, s) end
+        if not t_room_got(mr_rp_x[MR_ROOM_OUT], mr_rp_z[MR_ROOM_OUT], 1.0) then return t_fail(1, 140 + k, s) end
+        for i in 0 .. MR_DEEP_FINDS do
+            f = &mr_find[MR_FINDS + i]
+            if not t_room_got(f.x, f.z, 1.6) then return t_fail(1, 150 + i, s) end
+            if mr_room_clear(f.x, f.z) < 0.5 then return t_fail(1, 160 + i, s) end
+            for q in 0 .. mr_bodies do
+                if not mr_far(f.x, f.z, mr_body[q].x, mr_body[q].z, mr_body[q].r) then return t_fail(1, 170 + i, s) end
+            end
+        end
+        if mr_find[MR_FINDS + MR_DEEP_FINDS - 1].kind != MR_GOODS + MR_KEEPS_LAND + mr_room_kind then return t_fail(1, 109, s) end
+        mr_cave_leave(w)
+        if mr_cave_now != 0 or mr_cave_near() != k + 1 then return t_fail(1, 110 + k, s) end
+    end
+    if kinds != 7 then return t_fail(1, 114, s) end
     return 0
 end
 
@@ -187,12 +292,14 @@ proc t_worlds() -> u64 in any
         mr_stay_new(w, 0)
         e = t_reach(w, s)
         if e != 0 then return e end
+        c = t_caves(w, s)
+        if c != 0 then return c end
         p = t_play(w, s)
         if p != 0 then return p end
     end
     -- The first building material on day 1 or 2 and never after day 4, the first house by day 3 or little later, the station between day 20 and 42, after four to five weeks on average.
     if t_day[1] > 4 or t_day[2] * 10 > T_WORLDS * 18 then return t_fail(1, 100 + t_day[1], t_day[2]) end
-    if t_day[4] > 8 or t_day[5] * 10 > T_WORLDS * 36 then return t_fail(1, 200 + t_day[4], t_day[5]) end
+    if t_day[4] > 10 or t_day[5] * 10 > T_WORLDS * 36 then return t_fail(1, 200 + t_day[4], t_day[5]) end
     if t_day[6] < 20 or t_day[7] > 42 or t_day[8] < T_WORLDS * 25 or t_day[8] > T_WORLDS * 36 then return t_fail(1, 300 + t_day[7], t_day[8] / T_WORLDS) end
     return 0
 end

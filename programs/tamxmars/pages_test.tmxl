@@ -56,10 +56,13 @@ proc t_full() in any
     mr_g[MR_G_KNOWN] <- 0xFFF
     mr_g[MR_G_MATS] <- 0xFFF
     mr_g[MR_G_HINTS] <- 0xFFF
-    mr_g[MR_G_SHELF] <- 0xFFFFFF
+    mr_g[MR_G_SHELF] <- 0x7FFFFFF
     mr_g[MR_G_KNOW] <- 999
     mr_g[MR_G_NIGHT_SEEN] <- 0xFFFFF
     mr_g[MR_G_ANSWERS] <- 0x55555555
+    mr_g[MR_G_SIGNS_SEEN] <- 0xFFF
+    mr_g[MR_G_WONDERS] <- 7
+    mr_g[MR_G_STONES] <- 2
     for g in 0 .. MR_GOODS do
         mr_g[MR_G_STORE + g] <- 888
         mr_g[MR_G_TRIED + g] <- 0xFFF
@@ -201,6 +204,16 @@ proc t_cards(i: u64) -> u64 in any
             if e != 0 then return e end
         end
     end
+    for lean in 0 .. 4 do
+        mr_feast_lean <- lean
+        for c in 0 .. MR_FEAST_CARDS do
+            mr_feast_card <- c
+            mr_page_open(MR_PG_FEAST)
+            e = t_both(at + 170 + lean * 7 + c)
+            if e != 0 then return e end
+        end
+    end
+    mr_feast_card <- 0
     return 0
 end
 
@@ -300,7 +313,7 @@ proc t_notes(i: u64) -> u64 in any
     end
     mr_note_tab <- MR_NO_SEEN
     n = mr_seen_count()
-    if n != MR_TALES + MR_EVENTS + MR_NIGHTS then return t_fail(1, 42) end
+    if n != MR_TALES + MR_EVENTS + MR_NIGHTS + MR_SIGNS + 4 then return t_fail(1, 42) end
     for k in 0 .. n do
         mr_it_seen <- k
         -- Every answer of the events, the third where there is one.
@@ -314,6 +327,34 @@ proc t_notes(i: u64) -> u64 in any
             if e != 0 then return e end
         end
     end
+    -- Every pattern at the place of the stones stands on the last page.
+    mr_it_seen <- n - 1
+    for k in 2 .. MR_PATTERNS do
+        mr_g[MR_G_STONES] <- k
+        e = t_look(at + 44)
+        if e != 0 then return e end
+    end
+    mr_g[MR_G_STONES] <- 2
+    -- After the story: the feast and each wish on the board, marked and fulfilled.
+    mr_g[MR_G_FINISHED] <- 1
+    for k in 0 .. MR_WISHES + 2 do
+        mr_g[MR_G_FEAST] <- mr_leastu(k, 1)
+        mr_g[MR_G_WISH] <- mr_leastu(k, MR_WISHES)
+        if k > MR_WISHES then mr_g[MR_G_WISH] <- 0 end
+        mr_g[MR_G_WISH_DAY] <- mr_day
+        mr_it_job <- MR_GOAL_TALE
+        mr_g[MR_G_GOAL] <- (k & 1) * MR_GOAL_OFF
+        mr_page_open(MR_PG_BOARD)
+        e = t_both(at + 45)
+        if e != 0 then return e end
+        mr_page_open(MR_PG_NOTES)
+        mr_note_tab <- MR_NO_JOBS
+        q = t_both(at + 46)
+        if q != 0 then return q end
+    end
+    mr_g[MR_G_FINISHED] <- 0
+    mr_g[MR_G_FEAST] <- 0
+    mr_g[MR_G_WISH] <- 0
     mr_g[MR_G_TALE] <- 0
     mr_g[MR_G_TALE_FROM] <- 0
     return 0
@@ -392,7 +433,7 @@ proc t_edges() -> u64 in any
         t_window(i)
         n = t_ws[i] * t_hs[i]
         for k in 0 .. n + 2 * T_GUARD do t_px[k] <- T_MARK end
-        for p in MR_PG_PLAY ..= MR_PG_NOTES do
+        for p in MR_PG_PLAY ..= MR_PG_FEAST do
             for t in 0 .. MR_NO_TABS do
                 mr_stay_on <- p == MR_PG_PLAY or p >= MR_PG_PAUSE
                 mr_touch_on <- t % 2 == 0
@@ -568,7 +609,7 @@ proc t_back() -> u64 in any
     for stay in 0 .. 2 do
         t_enter(4)
         t_window(10)
-        for p in MR_PG_LANG ..= MR_PG_NOTES do
+        for p in MR_PG_LANG ..= MR_PG_FEAST do
             if stay == 0 and p >= MR_PG_PAUSE then continue end
             if stay == 1 and p < MR_PG_PAUSE then continue end
             mr_stay_on <- stay == 1

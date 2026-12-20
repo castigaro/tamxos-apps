@@ -1,4 +1,4 @@
--- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, pages_test.tmxl the pages, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour, size and weather with a station of every kind of house, the finds and the things of the jobs, 11 the inner picture grown to the window, 12 a saved world back and forth and one of the first and one of the second format, 13 ten thousand damaged files refused, 14 the settings, 15 the places of the display on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
+-- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, pages_test.tmxl the pages, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour, size and weather with a station of every kind of house, the finds and the things of the jobs, 11 the inner picture grown to the window, 12 a saved world back and forth and one of each older format, 13 ten thousand damaged files refused, 14 the settings, 15 the places of the display on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds, the five pieces and how they give way to each other, 19 the land without holes.
 
 use "screens.tmxl"
 
@@ -488,6 +488,7 @@ proc t_scenes() -> u64 in any
     mr_world_make(w, 3)
     mr_world_fill(w)
     mr_houses_use(3)
+    mr_looks_paint(w)
     mr_words_init()
     mr_shapes_init()
     mr_stars_init()
@@ -496,7 +497,7 @@ proc t_scenes() -> u64 in any
     mr_stay_new(w, 0)
     for i in 0 .. MR_SKY_COLS * MR_SKY_ROWS * 3 do mr_sky[i] <- 0.0 end
     mr_prefs_default(&mr_prefs)
-    for n in 0 .. 72 do
+    for n in 0 .. 96 do
         k = n % 7
         mr_lang <- n % 2
         mr_hour <- (n % 48) as f64 * 0.5
@@ -506,6 +507,13 @@ proc t_scenes() -> u64 in any
         if n % 4 == 0 then
             mr_mode <- MR_M_FOOT
             mr_walker_place(w, w.cx[n / 4 % 6], mr_minf(w.cz[n / 4 % 6], 1900.0), 0.0)
+            -- Every fourth time one of the great sights in full view.
+            if n % 16 == 4 then
+                for i in 0 .. mr_sights do
+                    s = &mr_sight[i]
+                    if s.kind == MR_SI_GREAT and s.reg == MR_R_DELTA + n / 16 % 4 then mr_walker_place(w, s.x + 30.0, s.z - 24.0, 0.0) end
+                end
+            end
             -- Every other time before the base, with all its houses in sight.
             if n % 8 == 0 then mr_walker_place(w, w.base_x + mr_sin(n as f64) * 75.0, w.base_z + mr_cos(n as f64) * 75.0, 0.0) end
         end
@@ -517,6 +525,7 @@ proc t_scenes() -> u64 in any
         end
         mr_eye_place(w, n as f64)
         if n % 8 == 0 then mr_eye_place(w, mr_atan2(w.base_x - mr_me.x, w.base_z - mr_me.z)) end
+        if n % 16 == 4 then mr_eye_place(w, mr_atan2(-30.0, 24.0)) end
         mr_eye.want_pitch <- (n % 5) as f64 * 0.2 - 0.6
         if n % 8 == 0 then mr_eye.want_pitch <- -0.2 end
         for i in 0 .. 30 do
@@ -527,7 +536,7 @@ proc t_scenes() -> u64 in any
         end
         -- A find of each kind around the figure, a job of each kind beside it, and an event that waits.
         for i in 0 .. MR_KINDS do
-            f = &mr_find[i * 18]
+            f = &mr_find[i * 17]
             f.kind <- i
             f.x <- mr_me.x + mr_sin(i as f64) * (2.0 + i as f64)
             f.z <- mr_me.z + mr_cos(i as f64) * (2.0 + i as f64)
@@ -549,7 +558,7 @@ proc t_scenes() -> u64 in any
         mr_g[MR_G_CARGO_N] <- n % 17
         for i in 0 .. MR_CARGO_MOST do mr_g[MR_G_CARGO + i] <- (n + i * 5) % MR_KINDS end
         mr_g[MR_G_UPS] <- n % 64
-        if n % 3 == 0 then mr_scan_here() end
+        if n % 3 == 0 then mr_scan_here(w) end
         mr_scan_t <- mr_scan_t - (n % 5) as f64 * 0.5
         e = &mr_eye
         t_guard_fill(0)
@@ -657,6 +666,8 @@ proc t_keep() -> u64 in any
         end
         if n % 2 == 1 then
             t_table(n)
+            -- What it means to be below is tried in caves_test.tmxl.
+            mr_g[MR_G_CAVE] <- 0
             -- Modules around the base would push the figure of this test aside.
             for m in 0 .. MR_MODS do mr_g[MR_G_BUILT + m] <- 0 end
             for m in 0 .. MR_PARTS_N do mr_g[MR_G_PARTS + m] <- 0 end
@@ -693,22 +704,30 @@ proc t_keep() -> u64 in any
     mr_save_take(w, 3, 1, 20100, &t_s1)
     mr_g[MR_G_GOAL] <- 2
     mr_g[MR_G_MAP + 3] <- 0xF0F0
-    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 3 or t_g2[MR_G_DATE] != 20100 then return t_fail(12, 23) end
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 4 or t_g2[MR_G_DATE] != 20100 then return t_fail(12, 23) end
     if t_g2[MR_G_GOAL] != 2 or t_g2[MR_G_MAP + 3] != 0xF0F0 then return t_fail(12, 24) end
-    -- A file of the second format is the same without what the screens remember, which begins empty.
-    two = MR_SAVE_WORDS_2 * 8
-    mr_put64(&t_a[0], 8, 2)
-    mr_put64(&t_a[0], 16, two)
-    mr_put64(&t_a[0], 24, mr_save_sum(&t_a[0], 2, two))
-    if mr_save_read(&t_a[0], MR_SAVE_HEAD + two, &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 2 then return t_fail(12, 25) end
-    for k in 0 .. MR_G_WORDS do
-        var want = mr_g[k]
-        if k >= MR_G_WORDS_2 then want <- 0 end
-        if t_g2[k] != want then return t_fail(12, 26) end
+    mr_g[MR_G_WONDERS] <- 5
+    mr_g[MR_G_STONES] <- 4
+    mr_save_write(&t_s1, &mr_g[0], &t_a[0])
+    -- A file of the third and of the second format is the same without what was added later, which begins empty.
+    for old in 2 .. 4 do
+        back = 5 - old
+        var words = MR_G_WORDS_3
+        if back == 2 then words <- MR_G_WORDS_2 end
+        two = (MR_SAVE_FIELDS + words) * 8
+        mr_put64(&t_a[0], 8, back)
+        mr_put64(&t_a[0], 16, two)
+        mr_put64(&t_a[0], 24, mr_save_sum(&t_a[0], back, two))
+        if mr_save_read(&t_a[0], MR_SAVE_HEAD + two, &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != back then return t_fail(12, 25) end
+        for k in 0 .. MR_G_WORDS do
+            var want = mr_g[k]
+            if k >= words then want <- 0 end
+            if t_g2[k] != want then return t_fail(12, 26) end
+        end
+        if mr_save_read(&t_a[0], MR_SAVE_HEAD + two + 8, &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(12, 27) end
     end
-    if mr_save_read(&t_a[0], MR_SAVE_HEAD + two + 8, &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(12, 27) end
     mr_save_give(w, &t_s2, &t_g2[0])
-    if mr_g[MR_G_DATE] != 20100 or mr_g[MR_G_GOAL] != 0 then return t_fail(12, 28) end
+    if mr_g[MR_G_DATE] != 20100 or mr_g[MR_G_GOAL] != 0 or mr_g[MR_G_WONDERS] != 0 then return t_fail(12, 28) end
     return 0
 end
 
@@ -925,26 +944,50 @@ proc t_hears() -> u64 in any
     last = mr_fx_len[MR_FX_HUM] - 1
     if mr_absf(mr_fx_get(MR_FX_HUM, last) - mr_fx_get(MR_FX_HUM, 0)) > 0.05 then return t_fail(18, 80) end
     am_init(&mr_mix_rec, 12)
-    for night in 0 .. 2 do
+    for k in 0 .. MR_TUNES do
         mr_music_init()
         mr_tune_left <- 0
         var top: i32 = 0
         var frames: u64 = 0
         var begun = false
         loop
-            mr_sound_fill(2048, night == 1)
+            mr_sound_fill(2048, k)
             frames += 2048
+            -- The second time through has the melody over every chord.
+            if mr_tune_on and not begun then mr_tune_step <- 120 end
             if mr_tune_on then begun <- true end
             m = t_loudest(2048)
             if m > top then top <- m end
             if begun and not mr_tune_on then break end
             if frames > 48000 * 240 then return t_fail(18, 81) end
         end
-        if mr_tune != night or top < 1500 or top > 26000 then return t_fail(18, 82 + night) end
-        if frames < 48000 * 100 or mr_tune_left < 48000 * 40 then return t_fail(18, 84) end
-        for i in 0 .. 100 do mr_sound_fill(2048, night == 1) end
-        if t_loudest(2048) > 200 then return t_fail(18, 85 + night) end
+        if mr_tune != k or top < 1200 or top > 26000 then return t_fail(18, 90 + k) end
+        if frames < 48000 * 50 or mr_tune_left < 48000 * 40 then return t_fail(18, 84) end
+        for i in 0 .. 100 do mr_sound_fill(2048, k) end
+        if t_loudest(2048) > 200 then return t_fail(18, 95 + k) end
     end
+    -- At the mouth of a cave the day's piece ends with its chord, rests and gives way; in the lab the silence ends soon, but not a second time.
+    mr_music_init()
+    mr_tune_left <- 0
+    for i in 0 .. 200 do mr_sound_fill(2048, MR_T_DAY) end
+    if not mr_tune_on or mr_tune != MR_T_DAY then return t_fail(18, 100) end
+    var waited: u64 = 0
+    while mr_tune_on do
+        mr_sound_fill(2048, MR_T_CAVE)
+        waited += 2048
+        if waited > 48000 * 5 then return t_fail(18, 101) end
+    end
+    for i in 0 .. 48000 * 7 / 2048 do mr_sound_fill(2048, MR_T_CAVE) end
+    if not mr_tune_on or mr_tune != MR_T_CAVE then return t_fail(18, 102) end
+    mr_music_init()
+    mr_tune_left <- 48000 * 80
+    for i in 0 .. 48000 * 5 / 2048 do mr_sound_fill(2048, MR_T_LAB) end
+    if not mr_tune_on or mr_tune != MR_T_LAB then return t_fail(18, 103) end
+    mr_tune_step <- 240
+    while mr_tune_on do mr_sound_fill(2048, MR_T_LAB) end
+    mr_sound_fill(2048, MR_T_DAY)
+    for i in 0 .. 48000 * 8 / 2048 do mr_sound_fill(2048, MR_T_LAB) end
+    if mr_tune_on then return t_fail(18, 104) end
     return 0
 end
 
