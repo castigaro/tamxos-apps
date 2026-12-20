@@ -269,7 +269,8 @@ const MR_W_WISH: u64 = MR_W_CAVES + 62
 const MR_W_WISH_TEXT: u64 = MR_W_CAVES + 70
 const MR_W_WISH_DONE: u64 = MR_W_CAVES + 78
 const MR_W_WISH_LATER: u64 = MR_W_CAVES + 86
-const MR_WORDS: u64 = MR_W_CAVES + 87
+const MR_W_KEPT_IN: u64 = MR_W_CAVES + 87
+const MR_WORDS: u64 = MR_W_CAVES + 88
 
 const MR_LETTERS: u64 = 65536
 
@@ -1241,4 +1242,5 @@ proc mr_words_feast() in any
     mr_t(MR_F_NOTE, "Six, and each of them the best.", "Sechs, und jedes davon das beste.")
     mr_t(MR_F_NOTE, "Half a minute. It was longer than it sounds.", "Eine halbe Minute. Sie war länger, als sie klingt.")
     mr_t(MR_F_NOTE, "A new wish comes tomorrow. Today is yours.", "Morgen kommt ein neuer Wunsch. Heute gehört dir.")
+    mr_t(MR_F_LINE, "Kept in /", "Sie liegen in /")
 end

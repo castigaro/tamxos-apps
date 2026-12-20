@@ -138,6 +138,8 @@ proc t_menus(i: u64) -> u64 in any
     mr_stay_on <- false
     for p in MR_PG_LANG ..= MR_PG_KEYS do
         for v in 0 .. 5 do
+            mr_folder_n <- v * 15
+            for k in 0 .. mr_folder_n do mr_folder[k] <- 'm' end
             for k in 0 .. MR_SLOTS do
                 n = &mr_slot_at[k]
                 n.kept <- (v + k) % 4

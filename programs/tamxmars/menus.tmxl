@@ -8,6 +8,10 @@ static mr_key_does : [u64; 11] = [MR_W_D_GO, MR_W_D_LOOK, MR_W_D_RUN, MR_W_D_JUM
 static mr_tip_word : [u64; 7] = [MR_W_F_LEFT, MR_W_F_RIGHT, MR_W_K_USE, MR_W_K_SCAN, MR_W_K_CALL, MR_W_F_ARROW, MR_W_F_BOOK]
 static mr_tip_does : [u64; 7] = [MR_W_DF_LEFT, MR_W_DF_RIGHT, MR_W_D_USE, MR_W_D_SCAN, MR_W_D_CALL, MR_W_D_JUMP, MR_W_DF_BOOK]
 
+-- The folder the saves lie in, as the start gave it, without its first slash.
+static mr_folder : [u8; 60]
+static mr_folder_n : u64
+
 -- The slot that goes on: the one played last, else the first with a good world, MR_SLOTS for none.
 proc mr_slot_last() -> u64 in any
     k = mr_prefs.slot % MR_SLOTS
@@ -165,6 +169,13 @@ proc mr_page_slots() in any
     across = b.w * 10 > b.h * 16
     gap = 4 * u
     small = mr_row_h(u)
+    -- Where there is room, the last line names the folder, so that the saves are found for a copy.
+    letters = mr_line_set(MR_W_KEPT_IN, MR_NONE, 0) + mr_folder_n
+    if letters * 8 * u <= b.w and b.h > 100 * u then
+        for i in 0 .. mr_folder_n do mr_line_letter(mr_folder[i]) end
+        b.h -= 11 * u
+        mr_one(b.x, b.y + b.h + 3 * u, b.w, 8 * u, &mr_line[0], mr_line_n, u, MR_C_DIM, MR_MID)
+    end
     for k in 0 .. MR_SLOTS do
         n = &mr_slot_at[k]
         var r: MrRect

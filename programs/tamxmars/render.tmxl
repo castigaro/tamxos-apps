@@ -1194,7 +1194,7 @@ proc mr_lamps_set(w: @MrWorld) in any
     mr_lamp_add(w.base_x + 14.0, w.base_y + 2.2, w.base_z + 6.0, 10.0, 0.25 * n, 0.55 * n, 0.45 * n, 0.0, 0.0, false)
     if mr_g[MR_G_FINISHED] == 0 or (mr_g[MR_G_FEAST] != 0 and mr_g[MR_G_FEAST] != mr_day) then return end
     tone = mr_lantern_tone(mr_lean(), 0)
-    mr_lamp_add(w.base_x + MR_TABLE_X, w.base_y + 2.8, w.base_z + MR_TABLE_Z, 13.0, mr_red(tone) / 230.0 * n, mr_green(tone) / 250.0 * n, mr_blue(tone) / 270.0 * n, 0.0, 0.0, false)
+    mr_lamp_add(w.base_x + MR_TABLE_X, w.base_y + 2.8, w.base_z + MR_TABLE_Z, 13.0, mr_red(tone) / 330.0 * n, mr_green(tone) / 360.0 * n, mr_blue(tone) / 390.0 * n, 0.0, 0.0, false)
 end
 
 proc mr_lamp_add(x: f64, y: f64, z: f64, r: f64, cr: f64, cg: f64, cb: f64, dx: f64, dz: f64, beam: bool) in any

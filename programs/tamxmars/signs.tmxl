@@ -249,6 +249,8 @@ proc mr_draw_table(w: @MrWorld) in any
     z = w.base_z + MR_TABLE_Z
     if not mr_shows(w, x, z, 5.0, 170.0) then return end
     on = mr_lanterns()
+    -- By daylight the lights only glow, and their round grows with the dark.
+    soft = on * (0.35 + 0.65 * mr_night)
     lean = mr_lean()
     mr_at(x, w.base_y, z)
     mr_box(0.0, 0.80, 0.0, 1.75, 0.05, 0.52, 1.0, 1.0, 0xD8A468, 0.02)
@@ -277,7 +279,7 @@ proc mr_draw_table(w: @MrWorld) in any
         mr_box(px, 2.05, pz, 0.16, 0.20, 0.16, 0.7, 0.7, tone, 0.16 + 0.84 * on)
     end
     if on > 0.02 then
-        for i in 0 .. 4 do mr_spot_world(x + (((i & 1) * 2) as f64 - 1.0) * 2.7, w.base_y + 2.05, z + (((i >> 1) * 2) as f64 - 1.0) * 2.1, 1.5, mr_lantern_tone(lean, i), 120.0 * on, MR_P_LIGHT) end
+        for i in 0 .. 4 do mr_spot_world(x + (((i & 1) * 2) as f64 - 1.0) * 2.7, w.base_y + 2.05, z + (((i >> 1) * 2) as f64 - 1.0) * 2.1, 1.25, mr_lantern_tone(lean, i), 105.0 * soft, MR_P_LIGHT) end
     end
     if lean == MR_L_CARE or lean == 3 then
         for i in 0 .. 16 do
@@ -287,7 +289,7 @@ proc mr_draw_table(w: @MrWorld) in any
             mr_pebble(w, px, pz, 0.0, 0.18, 0.0, 0.10, MR_C_PEBBLE, i)
             mr_at(px, w.base_y, pz)
             mr_box(0.0, 0.07, 0.0, 0.05, 0.07, 0.05, 0.8, 0.8, 0xFFE8C0, 0.2 + 0.8 * on)
-            if on > 0.02 then mr_spot_world(px, w.base_y + 0.2, pz, 0.6, mr_lantern_tone(lean, i), 130.0 * on, MR_P_LIGHT) end
+            if on > 0.02 then mr_spot_world(px, w.base_y + 0.2, pz, 0.45, mr_lantern_tone(lean, i), 110.0 * soft, MR_P_LIGHT) end
         end
         mr_at(x - 2.3, w.base_y, z)
         mr_tube(0.0, 0.0, 0.0, 0.24, 0.24, 0.36, 0.30, 0.30, 7, 0xB86040, 0.0, 1)
@@ -349,14 +351,14 @@ proc mr_feast_eye(w: @MrWorld, turn: f64, high: bool) in any
     z = w.base_z + MR_TABLE_Z
     a = MR_PI + 0.75 * mr_sin(turn * 0.055 + 0.5)
     var d = 10.5
-    var look = 0.02
+    var look = -0.12
     if high then
         d <- 13.0
-        look <- -0.16
+        look <- -0.20
     end
     e.x <- x + mr_sin(a) * d
     e.z <- z + mr_cos(a) * d
-    e.y <- w.base_y + 3.1 + 0.4 * mr_sin(turn * 0.08)
+    e.y <- w.base_y + 3.3 + 0.4 * mr_sin(turn * 0.08)
     e.yaw <- mr_wrap(a + MR_PI)
     e.pitch <- look
 end

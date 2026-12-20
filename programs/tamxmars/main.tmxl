@@ -148,8 +148,18 @@ proc mr_slot_look(slot: u64) -> u64 in any
     return kept
 end
 
--- Looks at all three slots, a line in the log for each that holds something.
+-- Looks where the saves lie and at all three slots, a line in the log for the folder and for each slot that holds something.
 proc mr_slots_look() in any
+    n = sys_cwd(&mr_folder[0], 60)
+    mr_folder_n <- 0
+    if n <= 60 then mr_folder_n <- n end
+    sys_print("tamxmars: saves in /")
+    for i in 0 .. mr_folder_n do
+        -- The font holds no letters beyond these.
+        if mr_folder[i] < ' ' or mr_folder[i] > '~' then mr_folder[i] <- '?' end
+    end
+    sys.write(&mr_folder[0], mr_folder_n)
+    sys_print("\n")
     for k in 0 .. MR_SLOTS do
         kept = mr_slot_look(k)
         if kept == MR_SV_NONE then continue end
@@ -1014,17 +1024,19 @@ proc mr_tick() in any
     mr_pose_take(&mr_new_pose[0])
 end
 
--- The camera of the title: a slow circle around the base, a little above the ground.
+-- The camera of the title: a slow circle around the base, a little above the ground, and wider and higher once houses stand, so that it looks over their roofs.
 proc mr_title_eye() in any
     w = &mr_world
     e = &mr_eye
     a = 2.05 + mr_title_t * 0.014
-    e.x <- w.base_x + 4.0 + mr_sin(a) * 38.0
-    e.z <- w.base_z + 4.0 + mr_cos(a) * 38.0
-    e.y <- mr_ground(w, e.x, e.z) + 5.0 + mr_sin(mr_title_t * 0.11) * 1.2
+    houses = mr_minf(mr_parts_done() as f64 / 6.0, 1.0)
+    off = mr_lerpf(38.0, 54.0, houses)
+    e.x <- w.base_x + 4.0 + mr_sin(a) * off
+    e.z <- w.base_z + 4.0 + mr_cos(a) * off
+    e.y <- mr_maxf(mr_ground(w, e.x, e.z), w.base_y) + mr_lerpf(5.0, 9.5, houses) + mr_sin(mr_title_t * 0.11) * 1.2
     -- A little aside, so that the base stands beside the menu and not behind it.
     e.yaw <- mr_wrap(a + MR_PI - 0.22)
-    e.pitch <- 0.03
+    e.pitch <- 0.03 - 0.06 * houses
 end
 
 -- Judges the last frames' time: when they were too slow the inner resolution goes down by a quarter, at half of the window the land gets coarser too, and when they were quick both come back one after the other.
