@@ -2,6 +2,7 @@
 
 use "/lib/sys.tmxl"
 use "shapes.tmxl"
+use "goods.tmxl"
 
 -- The land's rings: cells from 4 m on, each ring twice as coarse, MR_RING cells from its middle to its edge.
 const MR_LEVELS: u64 = 5
@@ -946,6 +947,33 @@ proc mr_draw_whirls(w: @MrWorld) in any
     end
 end
 
+-- The finds near the camera as small coloured lumps, keepsakes with a faint glow, and a light over each the scanner saw; simple shapes until each kind has its own.
+proc mr_draw_finds(w: @MrWorld) in any
+    for i in 0 .. MR_FINDS do
+        f = &mr_find[i]
+        if mr_far(f.x, f.z, mr_cam_x, mr_cam_z, 100.0) or not mr_find_there(i, mr_day) then continue end
+        y = mr_ground(w, f.x, f.z)
+        if not mr_seen(f.x, y + 0.2, f.z, 0.6) then continue end
+        var color: u32 = 0xF0D890
+        var glow = 0.25
+        if f.kind < MR_GOODS then
+            color <- mr_good_color[f.kind]
+            glow <- 0.06
+        end
+        mr_at(f.x, y, f.z)
+        mr_turn_y(i as f64)
+        mr_box(0.0, 0.14, 0.0, 0.24, 0.16, 0.20, 0.6, 0.7, color, glow)
+        mr_box(0.26, 0.07, 0.12, 0.11, 0.09, 0.12, 0.6, 0.6, color, glow)
+    end
+    if mr_scan_t <= 0.0 then return end
+    a = mr_minf(mr_scan_t * 0.5, 1.0) * 130.0
+    for k in 0 .. mr_scan_n do
+        i = mr_scan_hit[k]
+        if not mr_find_there(i, mr_day) then continue end
+        mr_spot_world(mr_find[i].x, mr_ground(w, mr_find[i].x, mr_find[i].z) + 1.1, mr_find[i].z, 0.5, 0x5CC8E8, a, MR_P_LIGHT)
+    end
+end
+
 -- The lamps that burn at this hour: the rover's beam, the figure's helmet and the base's lights.
 proc mr_lamps_set(w: @MrWorld) in any
     mr_lamps <- 0
@@ -1026,6 +1054,7 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
     if not mr_coarse then mr_draw_pebbles(w) end
     if rover then mr_draw_rover(mr_suit_color[suit % MR_SUITS]) end
     if me then mr_draw_figure(suit) end
+    mr_draw_finds(w)
     mr_draw_whirls(w)
     mr_draw_dust()
     mr_draw_glows(w)
@@ -1098,11 +1127,6 @@ end
 
 proc mr_str(x: i64, y: i64, s: str, scale: u64, color: u32, a: u32) -> i64 in any
     return mr_text(x, y, &s.bytes[0], s.len, scale, color, a)
-end
-
--- A text centred on x.
-proc mr_str_mid(x: i64, y: i64, s: str, scale: u64, color: u32, a: u32) in any
-    mr_str(x - (s.len * 4 * scale) as i64, y, s, scale, color, a)
 end
 
 -- A filled round of the window's pixels with a soft edge.

@@ -1,4 +1,4 @@
--- Host test of TamX Mars: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 4 the plain and the dune sea open to the rover in 200 worlds, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour and size, 11 the inner picture grown to the window, 12 a saved world back and forth, 13 ten thousand damaged files refused, 14 the settings, 15 the places on phones' and PCs' windows, 16 the words, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
+-- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour and size, 11 the inner picture grown to the window, 12 a saved world back and forth and one of the first format, 13 ten thousand damaged files refused, 14 the settings, 15 the places on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds and the music, 19 the land without holes.
 
 use "screens.tmxl"
 use "sound.tmxl"
@@ -16,11 +16,14 @@ static t_in : MrInput
 static t_px : [u32; 1056768]
 static t_zb : [u32; 1056768]
 static t_out : [u32; 1056768]
-static t_seen : [u8; 262144]
-static t_queue : [u32; 262144]
-static t_block : [u8; 262144]
-static t_a : [u8; 256]
-static t_b : [u8; 256]
+-- A file a little longer than a saved world, and its damaged copy.
+const T_FILE: u64 = 8192
+static t_a : [u8; T_FILE]
+static t_b : [u8; T_FILE]
+static t_g : [u64; MR_G_WORDS]
+static t_g2 : [u64; MR_G_WORDS]
+-- A saved world as the first version wrote it, in words of 64 bits: seed 2, day 7, a quarter past one, on foot.
+static t_old : [u64; 17] = [727985902521768020, 1, 104, 8642563185176883085, 2, 7, 13250, 1020500, 900250, 3500000, 1027000, 905000, 4000000, 0, 3, 3141592, 4321]
 static t_s1 : MrSave
 static t_s2 : MrSave
 static t_f : MrPrefs
@@ -95,90 +98,6 @@ proc t_regions(w: @MrWorld) -> u64 in any
             if not mr_far(x, z, w.base_x, w.base_z, MR_FLAT) then return t_fail(3, 14) end
             if k.y as f64 > mr_ground(w, x, z) + 0.01 then return t_fail(3, 15) end
         end
-    end
-    return 0
-end
-
--- How much of the plain and the dune sea the rover reaches from the base and back, in thousandths, by a search over points step cells apart between which the ground rises less than it climbs; ground too steep to drive straight up counts as not reached.
-proc t_reach(w: @MrWorld, step: u64, rocks: bool) -> u64 in any
-    for k in 0 .. MR_NN do
-        t_seen[k] <- 0
-        t_block[k] <- 0
-    end
-    if rocks then
-        for i in 0 .. w.rocks do
-            k = &w.rock[i]
-            if k.size as f64 < MR_HARD then continue end
-            t_block[(k.z as f64 / MR_CELL + 0.5) as u64 * MR_N + (k.x as f64 / MR_CELL + 0.5) as u64] <- 1
-        end
-    end
-    most = MR_CLIMB * 0.98 * MR_CELL * step as f64
-    var head: u64 = 0
-    var tail: u64 = 0
-    start = (w.base_z / MR_CELL) as u64 / step * step * MR_N + (w.base_x / MR_CELL) as u64 / step * step
-    t_queue[0] <- start as u32
-    t_seen[start] <- 1
-    tail <- 1
-    lo = (MR_MARGIN / MR_CELL) as u64 + step
-    hi = MR_N - 1 - lo
-    while head < tail do
-        k = t_queue[head] as u64
-        head += 1
-        i = k % MR_N
-        j = k / MR_N
-        for d in 0 .. 4 do
-            var ni = i
-            var nj = j
-            if d == 0 then ni += step end
-            if d == 1 then ni -= step end
-            if d == 2 then nj += step end
-            if d == 3 then nj -= step end
-            if ni < lo or nj < lo or ni > hi or nj > hi then continue end
-            n = nj * MR_N + ni
-            if t_seen[n] != 0 or t_block[n] != 0 then continue end
-            if mr_absf((w.h[n] - w.h[k]) as f64) > most then continue end
-            t_seen[n] <- 1
-            t_queue[tail] <- n as u32
-            tail += 1
-        end
-    end
-    -- The rim's foot is a mountain, whatever region it belongs to, and does not count.
-    var all: u64 = 0
-    var got: u64 = 0
-    rim = 62
-    for j in rim / step * step .. MR_N - rim by 1 do
-        if j % step != 0 then continue end
-        for i in rim / step * step .. MR_N - rim by 1 do
-            if i % step != 0 then continue end
-            k = j * MR_N + i
-            if w.reg[k] as u64 > MR_R_DUNES or t_block[k] != 0 then continue end
-            all += 1
-            gx = (w.h[k + step] - w.h[k]) as f64 / (MR_CELL * step as f64)
-            gz = (w.h[k + step * MR_N] - w.h[k]) as f64 / (MR_CELL * step as f64)
-            if t_seen[k] != 0 and gx * gx + gz * gz < MR_CLIMB * MR_CLIMB then got += 1 end
-        end
-    end
-    return got * 1000 / all
-end
-
--- Eight worlds on the whole grid with their rocks, 192 more on every second point without.
-proc t_open() -> u64 in any
-    w = &mr_world
-    for s in 1 ..= 8 do
-        mr_world_make(w, s)
-        if t_reach(w, 1, true) < 985 then return t_fail(4, s) end
-    end
-    var o: MrSpot
-    for s in 9 ..= 200 do
-        mr_world_plan(w, s)
-        for j in 0 .. MR_N by 2 do
-            for i in 0 .. MR_N by 2 do
-                mr_land(w, i as f64 * MR_CELL, j as f64 * MR_CELL, &o)
-                w.h[j * MR_N + i] <- o.h as f32
-                w.reg[j * MR_N + i] <- o.reg as u8
-            end
-        end
-        if t_reach(w, 2, false) < 985 then return t_fail(4, s) end
     end
     return 0
 end
@@ -554,15 +473,19 @@ end
 proc t_scenes() -> u64 in any
     w = &mr_world
     mr_world_make(w, 3)
+    mr_world_fill(w)
+    mr_words_init()
     mr_shapes_init()
     mr_stars_init()
     mr_stream(&mr_dust_rng, 1, 1)
     mr_start(w)
+    mr_stay_new(w, 0)
     for i in 0 .. MR_SKY_COLS * MR_SKY_ROWS * 3 do mr_sky[i] <- 0.0 end
     mr_prefs_default(&mr_prefs)
     mr_kept <- MR_SV_GOOD
     for n in 0 .. 48 do
         k = n % 7
+        mr_lang <- n % 2
         mr_hour <- n as f64 * 0.5
         t_clear()
         if n % 4 == 0 then
@@ -583,6 +506,7 @@ proc t_scenes() -> u64 in any
             mr_step(w, &t_in)
             mr_dust_step(w)
         end
+        if n % 3 == 0 then mr_scan_here() end
         e = &mr_eye
         t_guard_fill(0)
         mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, t_ws[k], t_hs[k])
@@ -592,7 +516,11 @@ proc t_scenes() -> u64 in any
         if mr_bins_lost != 0 then return t_fail(10, 200 + n) end
         mr_write_on(&t_px[T_GUARD], t_ws[k], t_hs[k])
         mr_state <- n % 4
-        mr_say("A MESSAGE")
+        -- The longest kind of message, a find at the figure's feet for the hint, and little energy.
+        mr_say(MR_W_EVENT + n % MR_EVENTS)
+        mr_find[0].x <- mr_me.x
+        mr_find[0].z <- mr_me.z
+        mr_g[MR_G_ENERGY] <- n * 2 * MR_PERCENT
         mr_screens_step(w, 0.5)
         mr_draw_screens(w)
         if not t_guard_whole(t_ws[k] * t_hs[k]) then return t_fail(10, 300 + n) end
@@ -638,13 +566,37 @@ proc t_same() -> bool in any
     return a.look == b.look and a.played == b.played
 end
 
--- 12: what is saved comes back, as bytes and in the world: the same places, the same hour, riding or on foot.
+-- Fills the stay's table with what a long stay could hold, every word up to its bound.
+proc t_table(seed: u64) in any
+    mr_stream(&t_rng, seed, 77)
+    for k in 0 .. MR_G_WORDS do
+        most = mr_g_most(k)
+        if most == MR_NONE then mr_g[k] <- mr_next(&t_rng) else mr_g[k] <- mr_next(&t_rng) % (most + 1) end
+    end
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        j[MR_J_MANY] <- 3
+        j[MR_J_STEP] <- k
+    end
+end
+
+proc t_same_table() -> bool in any
+    for k in 0 .. MR_G_WORDS do
+        if t_g2[k] != t_g[k] then return false end
+    end
+    return true
+end
+
+-- 12: what is saved comes back, as bytes and in the world: the same places, the same hour, riding or on foot, and every word of the stay; a file of the first version goes on as a fresh stay on its day.
 proc t_keep() -> u64 in any
     w = &mr_world
     mr_world_make(w, 2)
+    mr_world_fill(w)
     mr_start(w)
+    mr_stay_new(w, 20000)
     mr_stream(&t_rng, 12, 12)
     t_clear()
+    if MR_SAVE_BYTES > MR_SAVE_MAX then return t_fail(12, 9) end
     for n in 0 .. 60 do
         t_in.ahead <- 1.0
         t_in.side <- (n % 3) as f64 - 1.0
@@ -655,39 +607,60 @@ proc t_keep() -> u64 in any
             t_in.use_it <- true
             t_run(w, 120)
         end
-        mr_save_take(w, n % MR_SUITS, n * 77, &t_s1)
-        len = mr_save_write(&t_s1, &t_a[0])
-        if mr_save_read(&t_a[0], len, &t_s2) != MR_SV_GOOD or not t_same() then return t_fail(12, 1) end
+        if n % 2 == 1 then
+            t_table(n)
+            -- Modules around the base would push the figure of this test aside.
+            for m in 0 .. MR_MODS do mr_g[MR_G_BUILT + m] <- 0 end
+        end
+        mr_save_take(w, n % MR_SUITS, n * 77, 20000 + n, &t_s1)
+        if mr_g[MR_G_DATE] != 20000 + n then return t_fail(12, 6) end
+        for k in 0 .. MR_G_WORDS do t_g[k] <- mr_g[k] end
+        len = mr_save_write(&t_s1, &mr_g[0], &t_a[0])
+        if len != MR_SAVE_BYTES then return t_fail(12, 7) end
+        if mr_save_read(&t_a[0], len, &t_s2, &t_g2[0]) != MR_SV_GOOD or not t_same() then return t_fail(12, 1) end
+        if not t_same_table() then return t_fail(12, 8) end
         ride = mr_mode == MR_M_RIDE
         x = mr_me.x
         z = mr_me.z
         rx = mr_rv.x
         hour = mr_hour
         yaw = mr_rv.yaw
-        mr_save_give(w, &t_s2)
+        mr_g[MR_G_KNOW] <- 1234
+        mr_save_give(w, &t_s2, &t_g2[0])
+        for k in 0 .. MR_G_WORDS do
+            if mr_g[k] != t_g[k] then return t_fail(12, 10) end
+        end
         if (mr_mode == MR_M_RIDE) != ride and mr_mode != MR_M_RIDE then return t_fail(12, 2) end
         if not t_near(mr_rv.x, rx, 0.01) or not t_near(mr_hour, hour, 0.002) or mr_absf(mr_wrap(mr_rv.yaw - yaw)) > 0.001 then return t_fail(12, 3) end
         if mr_mode == MR_M_FOOT and not ride and (mr_absf(mr_me.x - x) > 8.0 or mr_absf(mr_me.z - z) > 8.0) then return t_fail(12, 4) end
         if t_sound_place(w) != 0 then return t_fail(12, 5) end
     end
+    for i in 0 .. 17 do mr_put64(&t_a[0], i * 8, t_old[i]) end
+    if mr_save_read(&t_a[0], 136, &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 1 or t_s2.seed != 2 or t_s2.played != 4321 then return t_fail(12, 20) end
+    mr_save_give(w, &t_s2, &t_g2[0])
+    if mr_day != 7 or not t_near(mr_hour, 13.25, 0.001) or not t_near(mr_me.x, 1020.5, 2.0) or not t_near(mr_rv.x, 1027.0, 0.01) then return t_fail(12, 21) end
+    if mr_g[MR_G_ENERGY] != MR_FULL or mr_g[MR_G_MORNING] != 7 or mr_tale_now(7) != 0 or mr_g[MR_G_SET_1] == 0 or mr_g[MR_G_DATE] != 0 then return t_fail(12, 22) end
+    -- It is saved in the new format from then on.
+    mr_save_take(w, 3, 1, 20100, &t_s1)
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD or t_s2.format != 2 or t_g2[MR_G_DATE] != 20100 then return t_fail(12, 23) end
     return 0
 end
 
 -- 13: ten thousand files with bytes changed, cut off or added are refused and leave the answer alone; a newer format is told apart, and numbers no stay could hold are refused behind a right checksum.
 proc t_damage() -> u64 in any
-    mr_stream(&t_rng, 13, 13)
+    t_table(13)
     t_s1.seed <- 99
     t_s1.day <- 3
     t_s1.hour <- 12345
     t_s1.suit <- 2
     t_s1.riding <- 0
-    len = mr_save_write(&t_s1, &t_a[0])
+    len = mr_save_write(&t_s1, &mr_g[0], &t_a[0])
+    if mr_save_read(&t_a[0], len, &t_s2, &t_g2[0]) != MR_SV_GOOD then return t_fail(13, 9) end
+    mr_stream(&t_rng, 13, 13)
     t_s2.seed <- 7
     for n in 0 .. 10000 do
-        for i in 0 .. 256 do
-            t_b[i] <- 0
-            if i < len then t_b[i] <- t_a[i] end
-        end
+        for i in 0 .. len do t_b[i] <- t_a[i] end
+        for i in len .. T_FILE do t_b[i] <- 0 end
         var m = len
         kind = n % 4
         if kind == 0 then
@@ -706,20 +679,35 @@ proc t_damage() -> u64 in any
         elif kind == 2 then
             m <- mr_next(&t_rng) % len
         else
-            m <- len + 1 + mr_next(&t_rng) % (255 - len)
+            m <- len + 1 + mr_next(&t_rng) % (T_FILE - 1 - len)
         end
-        if mr_save_read(&t_b[0], m, &t_s2) == MR_SV_GOOD then return t_fail(13, 1) end
+        if mr_save_read(&t_b[0], m, &t_s2, &t_g2[0]) == MR_SV_GOOD then return t_fail(13, 1) end
         if t_s2.seed != 7 then return t_fail(13, 2) end
     end
     for i in 0 .. len do t_b[i] <- t_a[i] end
-    mr_put64(&t_b[0], 8, 2)
-    mr_put64(&t_b[0], 24, mr_save_sum(&t_b[0], 2, len - MR_SAVE_HEAD))
-    if mr_save_read(&t_b[0], len, &t_s2) != MR_SV_NEWER then return t_fail(13, 3) end
+    mr_put64(&t_b[0], 8, MR_SAVE_FORMAT + 1)
+    mr_put64(&t_b[0], 24, mr_save_sum(&t_b[0], MR_SAVE_FORMAT + 1, len - MR_SAVE_HEAD))
+    if mr_save_read(&t_b[0], len, &t_s2, &t_g2[0]) != MR_SV_NEWER then return t_fail(13, 3) end
     t_s1.hour <- 24000
-    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &t_a[0]), &t_s2) != MR_SV_DAMAGED then return t_fail(13, 4) end
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(13, 4) end
     t_s1.hour <- 1
     t_s1.me_x <- 99999999999
-    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &t_a[0]), &t_s2) != MR_SV_DAMAGED then return t_fail(13, 5) end
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(13, 5) end
+    t_s1.me_x <- 900000
+    -- Every word of the table one above its bound, and a trail that leads past its last place.
+    for k in 0 .. MR_G_WORDS do
+        if mr_g_most(k) == MR_NONE then continue end
+        had = mr_g[k]
+        mr_g[k] <- mr_g_most(k) + 1
+        if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(13, 6) end
+        mr_g[k] <- had
+    end
+    mr_task(1)[MR_J_KIND] <- MR_JK_TRACKS
+    mr_task(1)[MR_J_DONE] <- 0
+    mr_task(1)[MR_J_STEP] <- 3
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_DAMAGED then return t_fail(13, 7) end
+    mr_task(1)[MR_J_STEP] <- 2
+    if mr_save_read(&t_a[0], mr_save_write(&t_s1, &mr_g[0], &t_a[0]), &t_s2, &t_g2[0]) != MR_SV_GOOD then return t_fail(13, 8) end
     return 0
 end
 
@@ -729,11 +717,12 @@ proc t_prefs() -> u64 in any
     t_f.effects <- 10
     t_f.mouse <- 7
     t_f.suit <- 5
+    t_f.lang <- 1
     n = mr_prefs_write(&t_f, &t_a[0])
     if n > 64 then return t_fail(14, 1) end
     mr_prefs_default(&t_f)
     mr_prefs_read(&t_a[0], n, &t_f)
-    if t_f.music != 0 or t_f.effects != 10 or t_f.mouse != 7 or t_f.suit != 5 then return t_fail(14, 2) end
+    if t_f.music != 0 or t_f.effects != 10 or t_f.mouse != 7 or t_f.suit != 5 or t_f.lang != 1 then return t_fail(14, 2) end
     -- Garbage changes nothing beyond the bounds.
     mr_stream(&t_rng, 14, 14)
     for k in 0 .. 500 do
@@ -741,7 +730,7 @@ proc t_prefs() -> u64 in any
             if mr_next(&t_rng) % 4 == 0 then t_a[i] <- mr_next(&t_rng) as u8 end
         end
         mr_prefs_read(&t_a[0], 64, &t_f)
-        if t_f.music > 10 or t_f.effects > 10 or t_f.mouse > 10 or t_f.mouse == 0 or t_f.suit >= MR_SUITS then return t_fail(14, 3) end
+        if t_f.music > 10 or t_f.effects > 10 or t_f.mouse > 10 or t_f.mouse == 0 or t_f.suit >= MR_SUITS or t_f.lang > 1 then return t_fail(14, 3) end
     end
     return 0
 end
@@ -756,7 +745,7 @@ proc t_places() -> u64 in any
         w = t_ws[i]
         h = t_hs[i]
         u = mr_ui_of(w, h)
-        for items in 2 ..= 7 do
+        for items in 2 ..= 8 do
             top = mr_menu_top(w, h, u, items)
             row = mr_menu_row(h, u)
             if top + items * row > h then return t_fail(15, 10 + i) end
@@ -769,11 +758,17 @@ proc t_places() -> u64 in any
         end
         var a: MrRect
         var b: MrRect
+        var c1: MrRect
         mr_clock(w, h, u, &a)
         mr_compass(w, h, u, &b)
         if not t_inside(&a, w, h) or not t_inside(&b, w, h) or mr_overlap(&a, &b) then return t_fail(15, 50 + i) end
+        mr_gauge(w, h, u, &c1)
+        -- The compass has its marks for the base and the rover below it.
+        b.h += 7 * u
+        if not t_inside(&c1, w, h) or mr_overlap(&a, &c1) or mr_overlap(&b, &c1) then return t_fail(15, 100 + i) end
         for k in 0 .. MR_BUTTONS do
             mr_button(k, w, h, &a)
+            if mr_overlap(&a, &c1) then return t_fail(15, 110 + i) end
             if not t_inside(&a, w, h) or a.w < 26 then return t_fail(15, 60 + i) end
             if mr_overlap(&a, &b) then return t_fail(15, 70 + i) end
             var c: MrRect
@@ -784,30 +779,6 @@ proc t_places() -> u64 in any
         end
         if mr_hint_y(w, h, u) + 8 * u > h then return t_fail(15, 90 + i) end
     end
-    return 0
-end
-
--- Whether a text has letters and only those of the kernel's font, and fits the width it is written in on a phone.
-proc t_text(s: str, most: u64) -> bool in any
-    if s.len == 0 or s.len > most then return false end
-    for i in 0 .. s.len do
-        if s.bytes[i] < 32 or s.bytes[i] > 126 then return false end
-    end
-    return true
-end
-
-proc t_words() -> u64 in any
-    for k in 0 .. MR_REGIONS do
-        if not t_text(mr_region_name(k), 27) then return t_fail(16, k) end
-    end
-    for k in 0 .. MR_SUITS do
-        if not t_text(mr_suit_name(k), 8) then return t_fail(16, 10 + k) end
-    end
-    for k in 0 .. 12 do
-        if not t_text(mr_item_text(k), 22) then return t_fail(16, 20 + k) end
-    end
-    if not t_text(MR_W_KEYS_1, MR_HELP_LETTERS) or not t_text(MR_W_KEYS_2, MR_HELP_LETTERS) then return t_fail(16, 40) end
-    if not t_text(MR_W_DAMAGED, 34) or not t_text(MR_W_NEWER, 34) or not t_text(MR_W_UNTOUCHED, 34) or not t_text(MR_W_HINT_FREE, 34) or not t_text(MR_W_HINT_CALL, 34) then return t_fail(16, 41) end
     return 0
 end
 
@@ -929,7 +900,6 @@ end
 proc kmain(u: u64) -> u64 in boot
     var e = t_angles()
     if e == 0 then e <- t_worlds() end
-    if e == 0 then e <- t_open() end
     if e == 0 then e <- t_walks(1) end
     if e == 0 then e <- t_drives(1) end
     if e == 0 then e <- t_together() end
@@ -941,7 +911,6 @@ proc kmain(u: u64) -> u64 in boot
     if e == 0 then e <- t_damage() end
     if e == 0 then e <- t_prefs() end
     if e == 0 then e <- t_places() end
-    if e == 0 then e <- t_words() end
     if e == 0 then e <- t_hours() end
     if e == 0 then e <- t_hears() end
     if e == 0 then e <- t_whole() end

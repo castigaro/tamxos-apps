@@ -1,4 +1,4 @@
--- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E gets in and out and sleeps at the dome's door, R calls the rover, Esc opens the menu, F11 switches the full screen, M silences the music, and T held down lets the hours fly. The start words: bench measures the picture without a window into the log, seed <n> visits world n without touching the saved one.
+-- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes what is near, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, Esc opens the menu, F11 switches the full screen, M silences the music, and T held down lets the hours fly. The start words: bench measures the picture without a window into the log, seed <n> visits world n without touching the saved one.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -19,9 +19,8 @@ const MR_JUDGE: u64 = 60
 const MR_SLOW_MS: u64 = 33
 const MR_QUICK_MS: u64 = 14
 const MR_KEEP_EVERY_MS: u64 = 180000
--- The hour the title shows, and the one a sleeper wakes at.
+-- The hour the title shows.
 const MR_TITLE_HOUR: f64 = 18.50
-const MR_WAKE: f64 = 5.9
 -- A night's sleep in seconds: the light goes, the dark with the new day's name, the light comes.
 const MR_SLEEP_OUT: f64 = 1.0
 const MR_SLEEP_DARK: f64 = 1.8
@@ -37,6 +36,7 @@ const MR_K_ENTER: u64 = 0x1C
 const MR_K_A: u64 = 0x1E
 const MR_K_S: u64 = 0x1F
 const MR_K_D: u64 = 0x20
+const MR_K_F: u64 = 0x21
 const MR_K_SHIFT: u64 = 0x2A
 const MR_K_M: u64 = 0x32
 const MR_K_SHIFT_R: u64 = 0x36
@@ -70,6 +70,7 @@ static mr_mdx : i64
 static mr_mdy : i64
 static mr_use_key : bool
 static mr_call_key : bool
+static mr_scan_key : bool
 static mr_in : MrInput
 static mr_old_pose : [f64; 28]
 static mr_new_pose : [f64; 28]
@@ -77,12 +78,17 @@ static mr_mid_pose : [f64; 28]
 static mr_title_t : f64
 static mr_sleep_t : f64
 static mr_slept : bool
+-- Whether the dark is the way home without energy instead of a night.
+static mr_homeward : bool
 static mr_played : f64
 static mr_keep_at : u64
 static mr_built : bool
 static mr_file : FileReq
 static mr_file_buf : [u8; 65600]
 static mr_save_rec : MrSave
+-- The table of the saved world as it was read, so that looking at a file changes no stay.
+static mr_save_g : [u64; MR_G_WORDS]
+static mr_slot : u64
 static mr_args : [u8; 128]
 static mr_go_bench : bool
 static mr_go_seed : bool
@@ -124,10 +130,16 @@ proc mr_prefs_load() in any
     mr_prefs_use()
 end
 
--- Hands the settings to the sound.
+-- Hands the settings to the sound and the words.
 proc mr_prefs_use() in any
     mr_music_vol <- mr_prefs.music
     mr_fx_vol <- mr_prefs.effects
+    mr_lang <- mr_prefs.lang
+end
+
+-- Today's local date in days, 0 while the clock shows none.
+proc mr_today() -> u64 in any
+    return mr_date_of(sys_time(TIME_LOCAL))
 end
 
 proc mr_prefs_keep() in any
@@ -138,12 +150,12 @@ end
 
 -- Looks for the saved world: good, none, damaged or of a newer format; a file that cannot be read for another reason than being absent counts as damaged, so that nothing writes over it.
 proc mr_save_look() in any
-    n = mr_file_read(MR_SAVE_NAME)
+    n = mr_file_read(mr_save_name(mr_slot))
     if n == SYS_FAIL then
         mr_kept <- MR_SV_NONE
         if sys_errno() != SYS_E_NOT_FOUND then mr_kept <- MR_SV_DAMAGED end
     else
-        mr_kept <- mr_save_read(&mr_file_buf[0], n, &mr_save_rec)
+        mr_kept <- mr_save_read(&mr_file_buf[0], n, &mr_save_rec, &mr_save_g[0])
     end
     match mr_kept
     case MR_SV_GOOD then mr_log("tamxmars: found world ", mr_save_rec.seed)
@@ -158,9 +170,10 @@ end
 proc mr_keep() -> bool in any
     mr_keep_at <- sys_uptime_ms()
     if mr_visit then return false end
-    mr_save_take(&mr_world, mr_prefs.suit, mr_played as u64, &mr_save_rec)
-    n = mr_save_write(&mr_save_rec, &mr_file_buf[0])
-    ok = sys_save(&MR_SAVE_NAME.bytes[0], MR_SAVE_NAME.len, &mr_file_buf[0], n)
+    mr_save_take(&mr_world, mr_prefs.suit, mr_played as u64, mr_today(), &mr_save_rec)
+    n = mr_save_write(&mr_save_rec, &mr_g[0], &mr_file_buf[0])
+    name = mr_save_name(mr_slot)
+    ok = sys_save(&name.bytes[0], name.len, &mr_file_buf[0], n)
     if ok then
         mr_kept <- MR_SV_GOOD
         mr_log("tamxmars: saved day ", mr_day)
@@ -172,7 +185,7 @@ proc mr_keep() -> bool in any
     return ok
 end
 
--- The end of a log line: where the figure and the rover are, whether it rides, and the hour in minutes.
+-- The end of a log line: where the figure and the rover are, whether it rides, the hour in minutes, the energy and the cargo.
 proc mr_log_place() in any
     mr_log(" at ", mr_me.x as u64)
     mr_log(" ", mr_me.z as u64)
@@ -180,6 +193,8 @@ proc mr_log_place() in any
     mr_log(" ", mr_rv.z as u64)
     mr_log(" mode ", mr_mode)
     mr_log(" minute ", (mr_hour * 60.0) as u64)
+    mr_log(" energy ", mr_energy() as u64)
+    mr_log(" cargo ", mr_g[MR_G_CARGO_N])
     sys_print("\n")
 end
 
@@ -196,6 +211,7 @@ proc mr_keys_clear() in any
     for i in 0 .. 512 do mr_keys[i] <- false end
     mr_use_key <- false
     mr_call_key <- false
+    mr_scan_key <- false
 end
 
 proc mr_set_state(s: u64) in any
@@ -211,7 +227,7 @@ proc mr_build(seed: u64) in any
     for i in 0 .. mr_w * mr_h do mr_win[i] <- 0x1A1420 end
     mr_write_on(mr_win, mr_w, mr_h)
     u = mr_ui_of(mr_w, mr_h)
-    mr_str_mid((mr_w / 2) as i64, (mr_h / 2) as i64, MR_W_SHAPING, mr_fit(MR_W_SHAPING.len, u, mr_w, 90), MR_C_CHOSEN, 256)
+    mr_write_mid((mr_w / 2) as i64, (mr_h / 2) as i64, MR_W_SHAPING, mr_fit(mr_word_len(MR_W_SHAPING), u, mr_w, 90), MR_C_CHOSEN, 256)
     mr_flush_fed()
     t = sys_uptime_ms()
     -- The sound is fed between the parts, so that the music does not stop while a world grows.
@@ -221,6 +237,8 @@ proc mr_build(seed: u64) in any
         mr_feed()
     end
     mr_world_end(&mr_world)
+    mr_feed()
+    mr_world_fill(&mr_world)
     mr_feed()
     mr_built <- true
     mr_log("tamxmars: world ", seed)
@@ -275,17 +293,24 @@ proc mr_go_on() in any
         return
     end
     mr_build(mr_save_rec.seed)
-    mr_save_give(&mr_world, &mr_save_rec)
+    mr_save_give(&mr_world, &mr_save_rec, &mr_save_g[0])
     mr_visit <- false
     mr_played <- mr_save_rec.played as f64
     mr_prefs.suit <- mr_save_rec.suit % MR_SUITS
     mr_play_begin("tamxmars: go on")
+    k = mr_night_come(mr_world.seed, mr_today())
+    if k != MR_NONE then
+        mr_say(MR_W_NIGHT + k)
+        mr_log("tamxmars: in the night ", k)
+        sys_print("\n")
+    end
 end
 
 -- Begins the stay on a new world; beside a saved file that is damaged or newer it is only a visit.
 proc mr_go_new(seed: u64) in any
     mr_build(seed)
     mr_start(&mr_world)
+    mr_stay_new(&mr_world, mr_today())
     mr_visit <- mr_kept == MR_SV_DAMAGED or mr_kept == MR_SV_NEWER or mr_go_seed
     mr_played <- 0.0
     mr_play_begin("tamxmars: new world")
@@ -296,6 +321,8 @@ proc mr_step_value(d: u64, up: bool) in any
     f = &mr_prefs
     if d == MR_DO_SUIT then
         if up then f.suit <- (f.suit + 1) % MR_SUITS else f.suit <- (f.suit + MR_SUITS - 1) % MR_SUITS end
+    elif d == MR_DO_LANG then
+        f.lang <- 1 - f.lang
     else
         var v = f.music
         var least: u64 = 0
@@ -312,11 +339,6 @@ proc mr_step_value(d: u64, up: bool) in any
     end
     mr_prefs_keep()
     mr_fx_play(MR_FX_BLIP, 100, 130, 128)
-end
-
--- Whether a menu entry is a setting with a value.
-proc mr_is_value(d: u64) -> bool in any
-    return d == MR_DO_SUIT or d == MR_DO_MUSIC or d == MR_DO_EFFECTS or d == MR_DO_MOUSE
 end
 
 -- Acts on row k of the menu shown.
@@ -392,6 +414,7 @@ proc mr_on_key(code: u64, down: bool) in any
         if code == MR_K_ESC then mr_pause() end
         if code == MR_K_E then mr_use_key <- true end
         if code == MR_K_R then mr_call_key <- true end
+        if code == MR_K_F then mr_scan_key <- true end
         return
     end
     items = mr_items()
@@ -532,41 +555,59 @@ proc mr_draw() in any
     mr_ms_raster += t2 - t1
 end
 
--- The dark of a night slept through: only the new day's name.
+-- The dark of a night slept through: only the new day's name; on the way home only the message.
 proc mr_draw_night() in any
+    if mr_homeward then
+        mr_draw_say((mr_h * 45 / 100) as i64)
+        return
+    end
     u = mr_ui_of(mr_w, mr_h)
     s = 2 * u
     t = mr_sleep_t - MR_SLEEP_IN
     a = mr_ease(t, MR_SLEEP_DARK)
-    x = mr_str((mr_w / 2) as i64 - (22 * s) as i64, (mr_h * 45 / 100) as i64, MR_W_DAY, s, 0xFFE9CF, a)
+    x = mr_write((mr_w / 2) as i64 - (22 * s) as i64, (mr_h * 45 / 100) as i64, MR_W_DAY, s, 0xFFE9CF, a)
     mr_num(x, (mr_h * 45 / 100) as i64, mr_day, false, s, 0xFFE9CF, a)
 end
 
 -- Goes to sleep at the dome's door.
 proc mr_sleep() in any
+    mr_say_t <- 0.0
     mr_sleep_t <- MR_SLEEP_OUT + MR_SLEEP_DARK + MR_SLEEP_IN
     mr_slept <- false
+    mr_homeward <- false
     mr_fx_play(MR_FX_REST, 100, 150, 128)
-    sys_print("tamxmars: sleep\n")
 end
 
--- The night's part of a tick: the light goes, in the dark the morning comes and the stay is saved, the light returns.
+-- The energy is out: the same dark, and the rover takes the figure home in it.
+proc mr_go_home() in any
+    mr_sleep()
+    mr_homeward <- true
+    mr_say(MR_W_TIRED)
+    sys_print("tamxmars: out of energy, the rover drives home\n")
+end
+
+-- The night's part of a tick: the light goes, in the dark the morning comes and the stay is saved, or the rover is home, the light returns.
 proc mr_sleep_step() in any
     mr_sleep_t -= MR_DT
+    if mr_say_t > 0.0 then mr_say_t -= MR_DT end
     if mr_sleep_t > MR_SLEEP_IN + MR_SLEEP_DARK then
         mr_light <- mr_soft((mr_sleep_t - MR_SLEEP_IN - MR_SLEEP_DARK) / MR_SLEEP_OUT)
     elif mr_sleep_t > MR_SLEEP_IN then
         mr_light <- 0.0
         if not mr_slept then
             mr_slept <- true
-            if mr_hour >= MR_WAKE then mr_day += 1 end
-            mr_hour <- MR_WAKE
-            -- Before the door, with the rising sun ahead.
-            mr_walker_place(&mr_world, mr_world.base_x, mr_world.base_z - 0.8, 1.35)
-            mr_eye_place(&mr_world, 1.35)
             mr_marks <- 0
+            mr_ti_n <- 0
+            if mr_homeward then
+                mr_home_pass(&mr_world)
+            else
+                mr_sleep_pass(&mr_world)
+                -- Before the door, with the rising sun ahead.
+                mr_wake_place(&mr_world)
+            end
             mr_pose_fresh()
-            if mr_keep() then mr_say(MR_W_SAVED) end
+            mr_keep()
+            mr_tidings()
         end
     else
         mr_light <- mr_soft(1.0 - mr_sleep_t / MR_SLEEP_IN)
@@ -629,6 +670,52 @@ proc mr_answer() in any
     end
 end
 
+-- Shows what the rules told, with a sound and a line in the log.
+proc mr_tidings() in any
+    for i in 0 .. mr_ti_n do
+        v = mr_ti_v[i]
+        match mr_ti_kind[i]
+        case MR_TI_TAKEN then
+            mr_say_with(MR_W_FOUND, MR_W_KIND + v, 0)
+            mr_fx_play(MR_FX_BLIP, 150, 130, 128)
+            mr_log("tamxmars: took ", v)
+            sys_print("\n")
+        case MR_TI_FULL then mr_say(MR_W_FULL)
+        case MR_TI_DARK then mr_say(MR_W_DARK)
+        case MR_TI_STORED then
+            mr_say_with(MR_W_STORED, MR_NONE, v)
+            mr_fx_play(MR_FX_KEPT, 100, 130, 128)
+            mr_log("tamxmars: stored ", v)
+            sys_print("\n")
+        case MR_TI_KEEP then mr_say_with(MR_W_KEEP, MR_W_KIND + v, 0)
+        case MR_TI_STEP then mr_say(MR_W_STEP)
+        case MR_TI_JOB then
+            mr_say_with(MR_W_DONE, MR_W_JOB + mr_task(v)[MR_J_KIND], 0)
+            mr_fx_play(MR_FX_KEPT, 110, 130, 128)
+            mr_log("tamxmars: job done ", mr_task(v)[MR_J_KIND])
+            sys_print("\n")
+        case MR_TI_TALE then
+            mr_say(MR_W_TALE_DONE + v)
+            mr_log("tamxmars: story ", v)
+            sys_print("\n")
+        case MR_TI_STRAIN then mr_say(MR_W_STRAIN + v - MR_R_DELTA)
+        case MR_TI_SCAN then
+            if v == 0 then mr_say(MR_W_SCAN_NONE) else mr_say_with(MR_W_SCAN, MR_NONE, v) end
+            mr_fx_play(MR_FX_COME, 130, 110, 128)
+            mr_log("tamxmars: scan ", v)
+            sys_print("\n")
+        case MR_TI_PROBE then mr_say(MR_W_PROBE)
+        case MR_TI_LOW then mr_say(MR_W_LOW)
+        case MR_TI_MORNING then
+            mr_say(MR_W_WEATHER_NOTE + v)
+            mr_log("tamxmars: morning weather ", v)
+            sys_print("\n")
+        case MR_TI_STATION then mr_say(MR_W_FINISHED)
+        else
+        end
+    end
+end
+
 -- One tick of the game: the movement while one plays, the circling camera behind the title, and a still picture behind the menu.
 proc mr_tick() in any
     mr_sway += MR_DT
@@ -652,9 +739,23 @@ proc mr_tick() in any
         if mr_keys[MR_K_T] then pace <- 45.0 end
         mr_time_step(MR_DT, pace)
         mr_ev_n <- 0
+        mr_ti_n <- 0
+        if mr_scan_key then mr_scan_here() end
+        mr_scan_key <- false
+        if mr_in.use_it and mr_use(&mr_world) then mr_in.use_it <- false end
         mr_step(&mr_world, &mr_in)
+        mr_rules_step(&mr_world, MR_DT)
         mr_answer()
-        if mr_in.use_it and mr_at_door(&mr_world) and mr_mode == MR_M_FOOT then mr_sleep() end
+        mr_tidings()
+        if mr_tired() then
+            mr_go_home()
+            mr_pose_take(&mr_new_pose[0])
+            return
+        end
+        if mr_in.use_it and mr_at_door(&mr_world) and mr_mode == MR_M_FOOT then
+            mr_sleep()
+            sys_print("tamxmars: sleep\n")
+        end
         dx = mr_rv.x - mr_me.x
         dz = mr_rv.z - mr_me.z
         mr_fx_hum(mr_rv.v, mr_clampf(1.0 - float.sqrt(dx * dx + dz * dz) / 60.0, 0.0, 1.0))
@@ -907,6 +1008,7 @@ proc kmain(u: u64) -> u64 in boot
     mr_shapes_init()
     mr_stars_init()
     mr_stream(&mr_dust_rng, 0xD057, 3)
+    mr_words_init()
     if mr_go_bench then return mr_bench() end
     bad = mr_open()
     if bad != 0 then return bad end

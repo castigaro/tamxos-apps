@@ -104,6 +104,15 @@ proc mr_clock(w: u64, h: u64, u: u64, r: @MrRect) in any
     r.h <- 13 * u
 end
 
+-- The energy and the cargo: under the clock and below the marks that hang under the compass.
+proc mr_gauge(w: u64, h: u64, u: u64, r: @MrRect) in any
+    r.x <- 6 * u
+    r.y <- 28 * u
+    if mr_narrow(w) then r.y <- 44 end
+    r.w <- 27 * 8 * u
+    r.h <- 13 * u
+end
+
 -- A hint of what E does: at the bottom in the middle, above the fingers' buttons on a narrow window.
 proc mr_hint_y(w: u64, h: u64, u: u64) -> u64 in any
     if mr_narrow(w) then return h * 66 / 100 end
