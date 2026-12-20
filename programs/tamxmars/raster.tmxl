@@ -377,15 +377,36 @@ proc mr_beam_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
     xs = mr_ceil_c(s.x - s.wide - 0.5, j.w)
     xe = mr_ceil_c(s.x + s.wide - 0.5, j.w)
     if xs >= xe or s.wide < 0.1 then return end
+    -- One minus the square of the distance over half the width, in parts of 2 to the 32, goes along every row by the same steps.
+    k = 1.0 / (s.wide * s.wide)
+    dx = xs as f64 + 0.5 - s.x
+    q0 = ((1.0 - dx * dx * k) * 4294967296.0) as i64
+    d0 = (-(2.0 * dx + 1.0) * k * 4294967296.0) as i64
+    dd = (-2.0 * k * 4294967296.0) as i64
+    crb = (s.color & 0xFF00FF) as u64
+    cg = (s.color & 0xFF00) as u64
     for y in ys .. ye do
         up = (y as f64 - s.y + s.r) / (2.0 * s.r)
-        tall = up * (2.0 - up) * s.a as f64
+        tall = (up * (2.0 - up) * s.a as f64 * 64.0) as u64
+        px = &j.px[y * j.w]
         zb = &j.zb[y * j.w]
+        var q = q0
+        var d = d0
         for x in xs .. xe do
-            if s.z <= zb[x] as u64 then continue end
-            d = (x as f64 + 0.5 - s.x) / s.wide
-            a = tall * (1.0 - d * d)
-            if a >= 1.0 then mr_px_add(&j.px[y * j.w], x, s.color, a as u32) end
+            var m = q >> 20
+            q += d
+            d += dd
+            if m <= 0 or s.z <= zb[x] as u64 then continue end
+            a = m as u64 * tall >> 18
+            if a == 0 then continue end
+            -- Red and blue at once, then green; what runs over a colour's eight bits fills them.
+            p = px[x] as u64
+            var rb = (p & 0xFF00FF) + (crb * a >> 8 & 0xFF00FF)
+            var g = (p & 0xFF00) + (cg * a >> 8 & 0xFF00)
+            o = rb & 0x1000100
+            rb <- (rb | (o - (o >> 8))) & 0xFF00FF
+            if g > 0xFF00 then g <- 0xFF00 end
+            px[x] <- (rb | g) as u32
         end
     end
 end
@@ -400,6 +421,8 @@ proc mr_round_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
     if ye > y1 then ye <- y1 end
     k = 1.0 / (r * r)
     color = s.color
+    crb = (color & 0xFF00FF) as u64
+    cg = (color & 0xFF00) as u64
     disc = s.kind == MR_P_DISC
     light = s.kind == MR_P_LIGHT
     edge = r * 0.5
@@ -433,10 +456,15 @@ proc mr_round_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
             if s.z <= zb[x] as u64 then continue end
             a = (m * m) as u64 * s.a >> 16
             if a == 0 then continue end
+            p = px[x] as u64
             if light then
-                mr_px_add(px, x, color, a as u32)
+                var rb = (p & 0xFF00FF) + (crb * a >> 8 & 0xFF00FF)
+                var g = (p & 0xFF00) + (cg * a >> 8 & 0xFF00)
+                o = rb & 0x1000100
+                rb <- (rb | (o - (o >> 8))) & 0xFF00FF
+                if g > 0xFF00 then g <- 0xFF00 end
+                px[x] <- (rb | g) as u32
             else
-                p = px[x] as u64
                 b = 256 - a
                 rb = ((p & 0xFF00FF) * b + (color & 0xFF00FF) as u64 * a) >> 8
                 g = ((p & 0xFF00) * b + (color & 0xFF00) as u64 * a) >> 8

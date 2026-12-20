@@ -31,9 +31,14 @@ end
 
 -- Gives the farther regions their own colours over those the world was made with: the delta its layers and the salt in its dry beds, the ridges white crests over plum ground, the lava its black flows, the ice its blue steps.
 proc mr_looks_paint(w: @MrWorld) in any
+    mr_looks_rows(w, 0, MR_N)
+end
+
+-- The same for the rows of the grid from from to to, so that the sound is fed in between.
+proc mr_looks_rows(w: @MrWorld, from: u64, to: u64) in any
     l = &w.lat[0]
     var s: MrSpot
-    for j in 0 .. MR_N do
+    for j in from .. to do
         for i in 0 .. MR_N do
             k = j * MR_N + i
             reg = w.reg[k] as u64

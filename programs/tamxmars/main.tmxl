@@ -1,4 +1,4 @@
--- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes, opens, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, M shows the map, Tab the notebook, Esc the menu, F11 switches the full screen, and T held down lets the hours fly; on a phone the left half walks, the right half looks and buttons stand for the keys. The start words: bench measures the picture without a window into the log, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved ones.
+-- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes, opens, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, M shows the map, Tab the notebook, Esc the menu, F11 switches the full screen, and T held down lets the hours fly; on a phone the left half walks, the right half looks and buttons stand for the keys. The start words: bench measures the picture without a window into the log, with a number the farther regions and the caves, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved ones.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -133,6 +133,7 @@ proc mr_prefs_keep() in any
     mr_prefs_use()
     n = mr_prefs_write(&mr_prefs, &mr_file_buf[0])
     if not sys_save(&MR_PREFS_NAME.bytes[0], MR_PREFS_NAME.len, &mr_file_buf[0], n) then sys_print("tamxmars: settings not saved\n") end
+    mr_feed()
 end
 
 -- Looks at the file of a slot and notes what it holds: a good world, none, a damaged one or one of a newer format; a file that cannot be read for another reason than being absent counts as damaged, so that nothing writes over it.
@@ -182,7 +183,10 @@ proc mr_keep() -> bool in any
     mr_save_take(&mr_world, mr_prefs.suit, mr_played as u64, mr_today(), &mr_save_rec)
     n = mr_save_write(&mr_save_rec, &mr_g[0], &mr_file_buf[0])
     name = mr_save_name(mr_slot)
+    -- A slow disk must not silence the music, so the sound is fed right before and after.
+    mr_feed()
     ok = sys_save(&name.bytes[0], name.len, &mr_file_buf[0], n)
+    mr_feed()
     if ok then
         mr_slot_note(mr_slot, MR_SV_GOOD, &mr_save_rec, &mr_g[0])
         mr_log("tamxmars: saved day ", mr_day)
@@ -303,8 +307,10 @@ proc mr_build(seed: u64) in any
     mr_world_fill(&mr_world)
     mr_houses_use(seed)
     mr_feed()
-    mr_looks_paint(&mr_world)
-    mr_feed()
+    for k in 0 .. 4 do
+        mr_looks_rows(&mr_world, k * MR_N / 4, (k + 1) * MR_N / 4)
+        mr_feed()
+    end
     mr_built <- true
     mr_log("tamxmars: world ", seed)
     mr_log(" built in ms ", sys_uptime_ms() - t)
@@ -400,6 +406,7 @@ proc mr_go_on(slot: u64) in any
     end
     mr_build(mr_save_rec.seed)
     mr_save_give(&mr_world, &mr_save_rec, &mr_save_g[0])
+    mr_feed()
     mr_visit <- false
     mr_played <- mr_save_rec.played as f64
     mr_prefs.suit <- mr_save_rec.suit % MR_SUITS
@@ -425,6 +432,7 @@ proc mr_go_new(slot: u64, seed: u64) in any
     mr_build(seed)
     mr_start(&mr_world)
     mr_stay_new(&mr_world, mr_today())
+    mr_feed()
     mr_name_set(&mr_typed[0], mr_typed_n)
     mr_visit <- mr_go_seed or mr_slot_at[slot].kept != MR_SV_NONE
     mr_slot <- slot
@@ -1149,7 +1157,8 @@ proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, quart: u64) in any
     h = mr_inner(MR_START_H, quart)
     mr_hour <- hour
     mr_mode <- MR_M_FOOT
-    mr_walker_place(&mr_world, x, z, 0.0)
+    mr_push_out(&mr_world, x, z, mr_ground(&mr_world, x, z), MR_FOOT_R, MR_STEP_UP)
+    mr_walker_place(&mr_world, mr_out_x, mr_out_z, 0.0)
     var took: [u64; 3]
     var sum: [u64; 3]
     var tris: u64 = 0
@@ -1182,6 +1191,38 @@ proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, quart: u64) in any
     sys_print("\n")
 end
 
+-- The farther half of the bench: each region near its great landmark and each cave in its hall.
+proc mr_bench_far() in any
+    w = &mr_world
+    mr_world_fill(w)
+    mr_looks_paint(w)
+    mr_start(w)
+    mr_stay_new(w, 0)
+    mr_g[MR_G_UPS] <- 0x3F
+    mr_bench_view("base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 4)
+    var x = 0.0
+    var z = 0.0
+    for k in MR_R_DUNES .. MR_REGIONS do
+        x <- w.cx[k]
+        z <- w.cz[k]
+        mr_sight_place(k, MR_SI_GREAT, 14.0, &x, &z)
+        var name = "dunes"
+        match k
+        case MR_R_DELTA then name <- "delta"
+        case MR_R_RIDGES then name <- "ridges"
+        case MR_R_LAVA then name <- "lava"
+        case MR_R_ICE then name <- "ice"
+        else x <- w.cx[k]
+        end
+        mr_bench_view(name, 16.0, x, z, 4)
+    end
+    for k in 0 .. MR_PITS do
+        mr_cave_enter(w, k)
+        mr_bench_view("cave", 12.0, mr_wonder_x, mr_wonder_z, 4)
+        mr_cave_leave(w)
+    end
+end
+
 -- The word bench: builds a world and draws three places without a window, at half of the window's size with coarse and with fine land and then at larger ones, while fourteen seconds have not passed.
 proc mr_bench() -> u64 in any
     mr_win <- ui_take_pixels(&mr_win_grant, MR_START_W, MR_START_H)
@@ -1198,6 +1239,13 @@ proc mr_bench() -> u64 in any
     w = &mr_world
     mr_start(w)
     mr_crew_start()
+    if mr_go_number != 0 then
+        mr_bench_far()
+        mr_crew_end()
+        mr_log("tamxmars: bench done ms ", sys_uptime_ms() - t)
+        sys_print("\n")
+        return 0
+    end
     mr_coarse <- true
     mr_bench_view("coarse base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2)
     mr_bench_view("coarse night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2)

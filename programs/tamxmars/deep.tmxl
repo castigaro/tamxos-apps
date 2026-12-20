@@ -390,8 +390,12 @@ proc mr_draw_garden() in any
     -- By night the moons and the stars give a little of it.
     shaft = mr_pack(mr_minf(mr_day_r, 1.0) * 225.0 + 30.0, mr_minf(mr_day_g, 1.0) * 200.0 + 40.0, mr_minf(mr_day_b, 1.0) * 150.0 + 64.0)
     if mr_seen(x, y + 4.0, z, 8.0) then
-        mr_beam(x, y, z, roof - y + 2.0, 6.4, shaft, 58.0)
-        mr_beam(x + 0.5, y, z + 0.4, roof - y + 2.0, 3.4, shaft, 46.0)
+        -- Whoever stands in the shaft sees less of it.
+        dx = x - mr_cam_x
+        dz = z - mr_cam_z
+        off = mr_clampf((float.sqrt(dx * dx + dz * dz) - 5.5) / 5.0, 0.0, 1.0)
+        mr_beam(x, y, z, roof - y + 2.0, 6.4, shaft, 26.0 + 32.0 * off)
+        if off > 0.05 then mr_beam(x + 0.5, y, z + 0.4, roof - y + 2.0, 3.4, shaft, 46.0 * off) end
     end
     for i in 0 .. 22 do
         g = mr_stir(i * 3 + 400)
