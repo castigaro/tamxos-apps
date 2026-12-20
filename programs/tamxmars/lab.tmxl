@@ -228,7 +228,7 @@ proc mr_tab_oven() in any
         mr_fill(x + 2 * u, y + h - 4 * u, cw - 4 * u, 2 * u, mr_heat_color[k], 256)
         var c = MR_C_QUIET
         if k == mr_ov_heat then
-            c <- MR_C_CHOSEN
+            c <- MR_C_TEXT
             mr_rim(x, y, cw, h, u, u, MR_C_HERE, 256)
         end
         if mr_oven_tried(k) then c <- MR_C_DIM end
@@ -405,7 +405,9 @@ proc mr_tab_shelf() in any
     has = mr_bit(MR_G_SHELF, k)
     var y = mr_tell_picture(MR_GOODS + k, 0, not has)
     if not has then
-        mr_line_set(MR_W_STILL_OUT, MR_W_REGION + k / 4, 0)
+        var where = MR_W_REGION + k / 4
+        if k >= MR_KEEPS_LAND then where <- MR_W_CAVE + k - MR_KEEPS_LAND end
+        mr_line_set(MR_W_STILL_OUT, where, 0)
         mr_para(d.x, y, d.w, d.y + d.h - y, &mr_line[0], mr_line_n, u, MR_C_QUIET, MR_LEFT)
         return
     end
@@ -464,8 +466,10 @@ end
 proc mr_job_title(k: u64) -> u64 in any
     if k < MR_JOBS then return MR_W_JOB + mr_task(k)[MR_J_KIND] end
     t = mr_tale_now(mr_day)
-    if t == MR_NONE then return MR_W_STORY end
-    return MR_W_TALE + t
+    if t != MR_NONE then return MR_W_TALE + t end
+    if mr_feast_due() then return MR_W_FEAST_NAME end
+    if mr_wish_now() != MR_NONE then return MR_W_WISH + mr_wish_now() end
+    return MR_W_STORY
 end
 
 -- A row of the board: the goal's mark, the title, and how far it is.
@@ -518,14 +522,21 @@ proc mr_tab_jobs() in any
     var y = d.y
     if k == MR_GOAL_TALE then
         t = mr_tale_now(mr_day)
+        wish = mr_wish_now()
         var text = MR_W_LATER
         if t != MR_NONE then
             text <- MR_W_TALE_TEXT + t
+        elif mr_feast_due() then
+            text <- MR_W_FEAST_TEXT
+        elif wish != MR_NONE then
+            text <- MR_W_WISH_TEXT + wish
+        elif mr_g[MR_G_FEAST] != 0 then
+            text <- MR_W_WISH_LATER
         elif mr_g[MR_G_TALE] >= MR_TALES then
             text <- MR_W_TALE_DONE + MR_TALES - 1
         end
         y <- mr_word_para(d.x, y, d.w, foot - y - 2 * u, text, u, MR_C_TEXT, MR_LEFT) + 5 * u
-        if t == MR_NONE then return end
+        if t == MR_NONE and not mr_feast_due() and wish == MR_NONE then return end
     else
         j = mr_task(k)
         kind = j[MR_J_KIND]
@@ -552,7 +563,7 @@ proc mr_tab_jobs() in any
     mr_button_word(d.x, mr_leastu(y, foot), mr_leastu(d.w, 170 * u), h, MR_A_GOAL, k, true, word)
 end
 
--- The entry n of what was noticed: first the story's ends, then the events with their answers, then the nights; its kind, 0 when there is none, and its number in mr_seen_k.
+-- The entry n of what was noticed: first the story's ends, then the events with their answers, the nights, the signs of the others, the wonders of the caves and the place of the stones; its kind, 0 when there is none, and its number in mr_seen_k.
 proc mr_seen_at(n: u64) -> u64 in any
     tales = mr_leastu(mr_g[MR_G_TALE], MR_TALES)
     var left = n
@@ -577,11 +588,28 @@ proc mr_seen_at(n: u64) -> u64 in any
         end
         left -= 1
     end
+    for k in 0 .. MR_SIGNS + 3 do
+        var has = false
+        if k < MR_SIGNS then has <- mr_bit(MR_G_SIGNS_SEEN, k) else has <- mr_bit(MR_G_WONDERS, k - MR_SIGNS) end
+        if not has then continue end
+        if left == 0 then
+            mr_seen_k <- k
+            if k < MR_SIGNS then return 4 end
+            mr_seen_k <- k - MR_SIGNS
+            return 5
+        end
+        left -= 1
+    end
+    if mr_g[MR_G_STONES] > 1 and left == 0 then
+        mr_seen_k <- mr_g[MR_G_STONES] - 1
+        return 6
+    end
     return 0
 end
 
 proc mr_seen_count() -> u64 in any
-    var n: u64 = mr_leastu(mr_g[MR_G_TALE], MR_TALES) + mr_bits(mr_g[MR_G_NIGHT_SEEN])
+    var n: u64 = mr_leastu(mr_g[MR_G_TALE], MR_TALES) + mr_bits(mr_g[MR_G_NIGHT_SEEN]) + mr_bits(mr_g[MR_G_SIGNS_SEEN]) + mr_bits(mr_g[MR_G_WONDERS])
+    if mr_g[MR_G_STONES] > 1 then n += 1 end
     for k in 0 .. MR_EVENTS do
         if (mr_g[MR_G_ANSWERS] >> (k * 2)) & 3 != 0 then n += 1 end
     end
@@ -606,12 +634,18 @@ proc mr_tab_seen() in any
     var head = MR_W_AT_NIGHT
     if kind == 1 then head <- MR_W_TALE + k end
     if kind == 2 then head <- MR_W_ON_THE_WAY end
+    if kind == 4 or kind == 6 then head <- MR_W_ODD end
+    if kind == 5 then head <- MR_W_CAVE + k end
     mr_word_one(b.x, y, b.w, 8 * u, head, u, MR_C_CHOSEN, MR_LEFT)
     y += 14 * u
     if kind == 1 then
         y <- mr_word_para(b.x, y, b.w, foot - y, MR_W_TALE_DONE + k, u, MR_C_TEXT, MR_LEFT)
-    elif kind == 3 then
-        y <- mr_word_para(b.x, y, b.w, foot - y, MR_W_NIGHT + k, u, MR_C_TEXT, MR_LEFT)
+    elif kind != 2 then
+        var what = MR_W_NIGHT + k
+        if kind == 4 then what <- MR_W_SIGN + k end
+        if kind == 5 then what <- MR_W_WONDER + k end
+        if kind == 6 then what <- MR_W_STONES + k end
+        y <- mr_word_para(b.x, y, b.w, foot - y, what, u, MR_C_TEXT, MR_LEFT)
     else
         a = ((mr_g[MR_G_ANSWERS] >> (k * 2)) & 3) - 1
         third = (foot - y) / 5
@@ -877,7 +911,7 @@ proc mr_page_build() in any
         end
         var c = MR_C_QUIET
         if p == mr_bd_p then
-            c <- MR_C_CHOSEN
+            c <- MR_C_TEXT
             mr_rim(x, b.y, cw, ph, u, u, MR_C_HERE, 256)
         end
         mr_word_one(x + u, b.y + u, cw - 2 * u, room - u, MR_W_PART + p, u, c, MR_MID)

@@ -1,0 +1,290 @@
+-- TamX Mars' first traces of the others, none of them ever explained: some mornings a sign lies near the base or a little way out – small neat prints, pebbles in an order, a stack that should not stand –, at one place a stone laid down is answered over night, and now and then something far off answers the scanner or blinks at dusk. Nobody is seen. The nights' events, the story and the hidden values decide what comes when. It uses no services.
+
+use "feast.tmxl"
+
+const MR_S_TRACES: u64 = 20
+
+-- The signs near the base: prints once around it, a ring of seven pebbles, a swept panel, a stack with its smallest stone below, a row of pebbles that points outward, a green leaf on a crate.
+const MR_SG_PRINTS: u64 = 0
+const MR_SG_RING: u64 = 1
+const MR_SG_PANEL: u64 = 2
+const MR_SG_STACK: u64 = 3
+const MR_SG_ROW: u64 = 4
+const MR_SG_LEAF: u64 = 5
+-- Those a little way out: pebbles by size, a spiral, prints that end, a house as high as a hand.
+const MR_SG_SORTED: u64 = 6
+const MR_SG_SPIRAL: u64 = 7
+const MR_SG_END: u64 = 8
+const MR_SG_HOUSE: u64 = 9
+-- And what is far off and soon over: a light, a tone.
+const MR_SG_LIGHT: u64 = 10
+const MR_SG_TONE: u64 = 11
+const MR_SG_NEAR: u64 = 6
+const MR_SG_LAID: u64 = 10
+
+const MR_SIGN_CLOSE: f64 = 3.0
+-- The first days: nothing on the first, a tone from the second on, a sign on the third, and the place of the stones from the fourth.
+const MR_TONE_DAY: u64 = 2
+const MR_SIGN_FIRST: u64 = 3
+const MR_STONES_FIRST: u64 = 4
+-- The place of the stones, from the middle of the base.
+const MR_STONES_X: f64 = -8.5
+const MR_STONES_Z: f64 = -10.5
+
+-- Where today's sign lies and how it is turned; it is there only when mr_sign_now says so.
+static mr_sign_x : f64
+static mr_sign_z : f64
+static mr_sign_yaw : f64
+-- The far light: its place, its seconds so far, 0 for none, how long it was in sight, and the day of the last one.
+static mr_far_x : f64
+static mr_far_y : f64
+static mr_far_z : f64
+static mr_far_t : f64
+static mr_far_seen : f64
+static mr_light_day : u64
+-- The seconds until the far tone answers, whether it sounds now and from which side, 0 to 256, and the day of the last one.
+static mr_tone_in : f64
+static mr_tone_now : bool
+static mr_tone_pan : u64
+static mr_tone_day : u64
+
+-- The sign that lies there today, MR_NONE for none.
+proc mr_sign_now() -> u64 in any
+    if mr_g[MR_G_SIGN] == 0 or mr_g[MR_G_SIGN_DAY] != mr_day then return MR_NONE end
+    return mr_g[MR_G_SIGN] - 1
+end
+
+-- What the night left at the door today, as the number of its event, MR_NONE for nothing.
+proc mr_left_now() -> u64 in any
+    if mr_g[MR_G_LEFT] == 0 or mr_g[MR_G_LEFT_DAY] != mr_day then return MR_NONE end
+    return mr_g[MR_G_LEFT] - 1
+end
+
+-- Finds where today's sign lies; the same for a day however often it is asked.
+proc mr_sign_use(w: @MrWorld) in any
+    k = mr_sign_now()
+    if k == MR_NONE then return end
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_TRACES, mr_day * 2 + 1)
+    mr_sign_yaw <- mr_range(&r, 0.0, MR_TAU)
+    match k
+    case MR_SG_PRINTS then
+        mr_sign_x <- w.base_x - 2.5
+        mr_sign_z <- w.base_z - 2.9
+    case MR_SG_RING then
+        mr_sign_x <- w.base_x + 2.4
+        mr_sign_z <- w.base_z - 3.2
+    case MR_SG_PANEL then
+        mr_sign_x <- w.base_x + 25.0
+        mr_sign_z <- w.base_z - 8.6
+    case MR_SG_STACK then
+        mr_sign_x <- w.base_x - 8.2
+        mr_sign_z <- w.base_z + 3.4
+    case MR_SG_ROW then
+        mr_sign_x <- w.base_x - 4.5
+        mr_sign_z <- w.base_z - 17.5
+        mr_sign_yaw <- mr_atan2(mr_mod_x(w, MR_MO_GUEST) - mr_sign_x, mr_mod_z(w, MR_MO_GUEST) - mr_sign_z)
+    case MR_SG_LEAF then
+        mr_sign_x <- w.base_x + 10.2
+        mr_sign_z <- w.base_z + 4.0
+    else
+        -- A little way out, towards where the day's story leads when it leads anywhere.
+        var way = mr_range(&r, 0.0, MR_TAU)
+        t = mr_tale_now(mr_day)
+        if t != MR_NONE and mr_tale_kind[t] == MR_TK_PLACE then way <- mr_atan2(mr_tale_x[t] - w.base_x, mr_tale_z[t] - w.base_z) end
+        mr_sign_x <- w.base_x + 60.0
+        mr_sign_z <- w.base_z - 60.0
+        for i in 0 .. 300 do
+            a = way + mr_range(&r, -0.5, 0.5) * (1.0 + i as f64 * 0.03)
+            d = mr_range(&r, 70.0, 180.0)
+            x = w.base_x + mr_sin(a) * d
+            z = w.base_z + mr_cos(a) * d
+            if not mr_way_fits(w, x, z, 1, 2.2) or not mr_region_open(mr_region_at(w, x, z)) then continue end
+            mr_sign_x <- x
+            mr_sign_z <- z
+            break
+        end
+    end
+end
+
+-- Draws the day's sign by chance: those not seen yet first, near ones rather for who is careful, far ones for who is curious.
+proc mr_sign_draw(r: @MrRng) -> u64 in any
+    lean = mr_lean()
+    seen = mr_g[MR_G_SIGNS_SEEN]
+    var v: [u64; 10]
+    for pass in 0 .. 2 do
+        var all: u64 = 0
+        for k in 0 .. MR_SG_LAID do
+            v[k] <- 2
+            if pass == 0 and (seen >> k) & 1 != 0 then v[k] <- 0 end
+            if lean == MR_L_CARE and k < MR_SG_NEAR then v[k] <- v[k] * 2 end
+            if lean == MR_L_CURIOUS and k >= MR_SG_NEAR then v[k] <- v[k] * 2 end
+            all += v[k]
+        end
+        if all == 0 then continue end
+        var at = mr_next(r) % all
+        for k in 0 .. MR_SG_LAID do
+            if at < v[k] then return k end
+            at -= v[k]
+        end
+    end
+    return MR_SG_PRINTS
+end
+
+-- The others' part of a morning: perhaps a sign, and an answer where a stone was laid.
+proc mr_trace_morning(w: @MrWorld, day: u64) in any
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_TRACES, day * 2)
+    mr_g[MR_G_SIGN] <- 0
+    chance = mr_next(&r) % 100
+    if day == MR_SIGN_FIRST then
+        mr_g[MR_G_SIGN] <- MR_SG_PRINTS + 1
+    elif day > MR_SIGN_FIRST and chance < 46 and mr_weather != MR_WE_STORM then
+        mr_g[MR_G_SIGN] <- mr_sign_draw(&r) + 1
+    end
+    mr_g[MR_G_SIGN_DAY] <- day
+    if day >= MR_STONES_FIRST and mr_g[MR_G_STONES] == 0 then mr_g[MR_G_STONES] <- 1 end
+    if mr_g[MR_G_STONES_DAY] != 0 and mr_g[MR_G_STONES_DAY] < day then
+        mr_g[MR_G_STONES_DAY] <- 0
+        mr_g[MR_G_STONES] <- mr_leastu(mr_g[MR_G_STONES] + 1, MR_PATTERNS - 1)
+    end
+    mr_sign_use(w)
+end
+
+-- The player comes back after a night on another date: what that night's event speaks of is there to see.
+proc mr_trace_night(w: @MrWorld, k: u64) in any
+    mr_g[MR_G_LEFT] <- k + 1
+    mr_g[MR_G_LEFT_DAY] <- mr_day
+    if k != 2 and k != 12 then return end
+    mr_g[MR_G_SIGN_DAY] <- mr_day
+    if k == 2 then mr_g[MR_G_SIGN] <- MR_SG_PRINTS + 1 else mr_g[MR_G_SIGN] <- MR_SG_RING + 1 end
+    mr_sign_use(w)
+end
+
+-- Whether the figure stands at today's sign.
+proc mr_sign_here() -> bool in any
+    if mr_sign_now() == MR_NONE or mr_cave_now != 0 or mr_mode != MR_M_FOOT then return false end
+    return not mr_far(mr_me.x, mr_me.z, mr_sign_x, mr_sign_z, MR_SIGN_CLOSE)
+end
+
+-- Notes a sign; true when it is the first of its kind, which teaches a little.
+proc mr_sign_note(k: u64) -> bool in any
+    if mr_bit(MR_G_SIGNS_SEEN, k) then return false end
+    mr_bit_set(MR_G_SIGNS_SEEN, k)
+    mr_know_add(1)
+    mr_lean_add(MR_L_CURIOUS, 1)
+    return true
+end
+
+-- Whether the figure stands at the place of the stones, once something lies there.
+proc mr_stones_here(w: @MrWorld) -> bool in any
+    if mr_g[MR_G_STONES] == 0 or mr_cave_now != 0 or mr_mode != MR_M_FOOT then return false end
+    return not mr_far(mr_me.x, mr_me.z, w.base_x + MR_STONES_X, w.base_z + MR_STONES_Z, MR_SIGN_CLOSE - 0.4)
+end
+
+-- Whether a stone can be laid there today: one a day, as long as the pattern can still grow.
+proc mr_stones_open() -> bool in any
+    return mr_g[MR_G_STONES] != 0 and mr_g[MR_G_STONES_DAY] == 0 and mr_g[MR_G_STONES] + 1 < MR_PATTERNS
+end
+
+-- Lays a stone beside the others; over night somebody does something with it.
+proc mr_stones_lay() in any
+    if not mr_stones_open() then return end
+    mr_g[MR_G_STONES_DAY] <- mr_day
+    mr_lean_add(MR_L_CARE, 1)
+end
+
+-- The scanner's pulse went out: on some days, once, something far off answers it some seconds later.
+proc mr_trace_scanned(w: @MrWorld) in any
+    if mr_day < MR_TONE_DAY or mr_tone_day == mr_day or mr_tone_in > 0.0 or mr_cave_now != 0 then return end
+    if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 60.0) then return end
+    var chance: u64 = 34
+    if mr_hour > 17.0 then chance <- 70 end
+    if not mr_bit(MR_G_SIGNS_SEEN, MR_SG_TONE) then chance += 25 end
+    g = mr_stir(w.seed + mr_day * 977 + mr_g[MR_G_DID + MR_DID_SCAN] * 31)
+    if g % 100 >= chance then return end
+    mr_tone_day <- mr_day
+    mr_tone_in <- 3.4 + ((g >> 8) & 7) as f64 * 0.2
+    mr_tone_pan <- 30 + ((g >> 16) & 1) * 196
+end
+
+-- Looks for a hill for the far light: high ground some hundred metres off, before the figure rather than behind it.
+proc mr_light_seek(w: @MrWorld) in any
+    var best = -1.0e9
+    for i in 0 .. 40 do
+        g = mr_stir(w.seed + mr_day * 131 + i * 7)
+        a = mr_me.yaw + ((g & 255) as f64 - 127.5) * 0.009
+        d = 250.0 + ((g >> 8) & 255) as f64 * 0.7
+        x = mr_me.x + mr_sin(a) * d
+        z = mr_me.z + mr_cos(a) * d
+        if x < 160.0 or z < 160.0 or x > MR_SPAN - 160.0 or z > MR_SPAN - 160.0 then continue end
+        y = mr_ground(w, x, z)
+        -- The line of sight stays over the ground between.
+        var free = true
+        for q in 1 .. 12 do
+            t = q as f64 / 12.0
+            if mr_ground(w, mr_lerpf(mr_me.x, x, t), mr_lerpf(mr_me.z, z, t)) > mr_lerpf(mr_me.y + 2.0, y + 2.4, t) then free <- false end
+        end
+        if not free or y < best then continue end
+        best <- y
+        mr_far_x <- x
+        mr_far_y <- y + 2.4
+        mr_far_z <- z
+    end
+    if best < -1.0e8 then return end
+    mr_far_t <- 0.01
+    mr_far_seen <- 0.0
+    mr_light_day <- mr_day
+end
+
+-- How bright the far light is now: three times short, then a long pause, and after half a minute nothing more.
+proc mr_light_now() -> f64 in any
+    if mr_far_t <= 0.0 then return 0.0 end
+    t = mr_far_t / 5.2
+    f = (t - mr_floorf(t)) * 5.2
+    if f > 2.4 then return 0.0 end
+    b = f / 0.8
+    c = b - mr_floorf(b)
+    return mr_soft(c * 5.0) * mr_soft((0.62 - c) * 6.0)
+end
+
+-- Passes secs seconds of what is far off; the sign first noticed by it, MR_NONE for none.
+proc mr_trace_step(w: @MrWorld, secs: f64) -> u64 in any
+    mr_tone_now <- false
+    if mr_tone_in > 0.0 then
+        mr_tone_in -= secs
+        if mr_tone_in <= 0.0 then
+            mr_tone_now <- true
+            mr_g[MR_G_HEARD] <- mr_leastu(mr_g[MR_G_HEARD] + 1, 0xFFFFFF)
+            if mr_sign_note(MR_SG_TONE) then return MR_SG_TONE end
+        end
+    end
+    if mr_far_t <= 0.0 then
+        if mr_cave_now != 0 or mr_day < MR_SIGN_FIRST or mr_light_day == mr_day or mr_hour < 19.4 or mr_hour > 22.0 or mr_weather == MR_WE_STORM then return MR_NONE end
+        -- Two evenings in five, and only to somebody who is out there.
+        if mr_stir(w.seed + mr_day * 53) % 5 > 1 or not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 24.0) then return MR_NONE end
+        mr_light_seek(w)
+        return MR_NONE
+    end
+    mr_far_t += secs
+    if mr_far_t > 34.0 or mr_cave_now != 0 or not mr_far(mr_me.x, mr_me.z, mr_far_x, mr_far_z, 120.0) then
+        mr_far_t <- 0.0
+        return MR_NONE
+    end
+    if mr_light_now() > 0.3 and mr_absf(mr_wrap(mr_atan2(mr_far_x - mr_me.x, mr_far_z - mr_me.z) - mr_eye.want_yaw)) < 0.6 then mr_far_seen += secs end
+    if mr_far_seen > 1.2 then
+        mr_far_seen <- -1.0e6
+        mr_g[MR_G_HEARD] <- mr_leastu(mr_g[MR_G_HEARD] + 1, 0xFFFFFF)
+        if mr_sign_note(MR_SG_LIGHT) then return MR_SG_LIGHT end
+    end
+    return MR_NONE
+end
+
+-- Forgets what is far off, as when a stay begins or goes on.
+proc mr_trace_fresh() in any
+    mr_far_t <- 0.0
+    mr_tone_in <- 0.0
+    mr_tone_now <- false
+    mr_tone_day <- 0
+    mr_light_day <- 0
+end

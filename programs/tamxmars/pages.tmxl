@@ -35,6 +35,7 @@ const MR_A_BUILD: u64 = 29
 const MR_A_ANSWER: u64 = 30
 const MR_A_GO_ON: u64 = 31
 const MR_A_FLIP: u64 = 32
+const MR_A_CARD: u64 = 33
 
 -- The settings' rows.
 const MR_SE_VOLUME: u64 = 0
@@ -304,10 +305,52 @@ proc mr_do_use(w: @MrWorld) -> bool in any
         mr_page_open(MR_PG_BOARD)
     case MR_H_BUILD then mr_build_open(mr_here_at)
     case MR_H_DOOR then mr_wish_for(MR_WI_SLEEP, 0)
+    case MR_H_MOUTH then
+        mr_cave_enter(w, mr_here_at)
+        mr_light <- 0.0
+        mr_fx_play(MR_FX_REST, 118, 90, 128)
+        return true
+    case MR_H_OUT then
+        mr_cave_leave(w)
+        mr_light <- 0.0
+        mr_fx_play(MR_FX_GUST, 110, 90, 128)
+        return true
+    case MR_H_WONDER then
+        mr_wonder_use(w)
+        mr_say_big_one(MR_W_CAVE + mr_room_kind, MR_W_WONDER + mr_room_kind)
+        return true
+    case MR_H_SIGN then
+        k = mr_sign_now()
+        mr_say_big_one(MR_NONE, MR_W_SIGN + k)
+        if mr_sign_note(k) then mr_fx_play(MR_FX_SPARK, 92, 110, 128) end
+        return true
+    case MR_H_STONES then
+        mr_say_big_one(MR_NONE, MR_W_STONES + mr_g[MR_G_STONES] - 1)
+        if mr_stones_open() then
+            mr_stones_lay()
+            mr_say(MR_W_STONE_LAID)
+            mr_fx_play(MR_FX_TAKE, 80, 130, 128)
+        end
+        return true
+    case MR_H_TABLE then
+        if not mr_feast_hour() then
+            mr_say(MR_W_FEAST_SOON)
+            return true
+        end
+        mr_feast_begin()
+        mr_page_open(MR_PG_FEAST)
     else return false
     end
     mr_page_sound()
     return true
+end
+
+-- The rover pulls the figure out of its cave by the rope.
+proc mr_rope(w: @MrWorld) in any
+    mr_cave_leave(w)
+    mr_light <- 0.0
+    mr_say(MR_W_ROPE)
+    mr_fx_play(MR_FX_COME, 100, 130, 128)
 end
 
 -- Draws a kind's picture s pixels wide; dark says that it was never seen.
@@ -431,6 +474,27 @@ proc mr_sheet_lay() in any
     mr_set_rect(&mr_bod, r.x + g, r.y + g, r.w - 2 * g, r.h - 2 * g)
 end
 
+-- A tab: the open one is filled with gold and its sign dark, so that nothing else looks like it; the cursor on any of them is a pale frame.
+proc mr_tab_put(x: u64, y: u64, w: u64, h: u64, i: u64, sign: u64, open: bool) in any
+    u = mr_u_now()
+    picked = mr_field(x, y, w, h, MR_A_TAB, i, true)
+    var ground = MR_C_CELL
+    var color = MR_C_QUIET
+    if picked then
+        ground <- MR_C_CELL_UP
+        color <- MR_C_TEXT
+    end
+    if open then
+        ground <- MR_C_CHOSEN
+        color <- MR_C_SHEET
+    end
+    mr_plate(x, y, w, h, u, ground, 256)
+    if picked then mr_rim(x, y, w, h, u, u, 0xFFFFFF, 256) end
+    var s: u64 = 1
+    while (s + 1) * 16 + 2 <= h and (s + 1) * 16 + 2 <= w do s += 1 end
+    mr_sign(x + (w - 16 * s) / 2, y + (h - 16 * s) / 2, sign, s, color, 256)
+end
+
 -- The head of a page with tabs, n of them with signs, and the button that closes; the name of the open tab stands beside them, or above the page's body where the head has no room for it.
 proc mr_head(signs: @u64, words: @u64, n: u64, open: u64) in any
     u = mr_u_now()
@@ -440,9 +504,7 @@ proc mr_head(signs: @u64, words: @u64, n: u64, open: u64) in any
     var tw = h + 8 * (u - 1)
     if (tw + gap) * n + h > b.w then tw <- (b.w - h) / n - gap end
     for i in 0 .. n do
-        x = b.x + i * (tw + gap)
-        mr_button_sign(x, b.y, tw, h, MR_A_TAB, i, true, signs[i], i == open)
-        if i == open then mr_fill(x + u, b.y + h - 2 * u, tw - 2 * u, u, MR_C_CHOSEN, 256) end
+        mr_tab_put(b.x + i * (tw + gap), b.y, tw, h, i, signs[i], i == open)
     end
     mr_button_sign(b.x + b.w - h, b.y, h, h, MR_A_CLOSE, 0, true, MR_IC_CLOSE, false)
     used = n * (tw + gap) + 4 * u

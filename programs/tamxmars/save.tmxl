@@ -5,12 +5,13 @@ use "play.tmxl"
 const MR_SLOTS: u64 = 3
 const MR_PREFS_NAME: str = "tamxmars.cfg"
 const MR_SAVE_MARK: str = "TXMARS\x1a\n"
--- The second format adds the stay's table behind the first one's words, the third what the screens remember; new words come only at its end.
-const MR_SAVE_FORMAT: u64 = 3
+-- The second format adds the stay's table behind the first one's words, the third what the screens remember, the fourth the caves, the signs and the feast; new words come only at its end.
+const MR_SAVE_FORMAT: u64 = 4
 const MR_SAVE_HEAD: u64 = 32
 const MR_SAVE_FIELDS: u64 = 13
 const MR_SAVE_WORDS: u64 = MR_SAVE_FIELDS + MR_G_WORDS
 const MR_SAVE_WORDS_2: u64 = MR_SAVE_FIELDS + MR_G_WORDS_2
+const MR_SAVE_WORDS_3: u64 = MR_SAVE_FIELDS + MR_G_WORDS_3
 const MR_SAVE_BYTES: u64 = MR_SAVE_HEAD + MR_SAVE_WORDS * 8
 -- No saved world is longer, in any format.
 const MR_SAVE_MAX: u64 = 65536
@@ -119,11 +120,14 @@ proc mr_save_give(w: @MrWorld, s: @MrSave, g: @u64) in any
     end
     mr_rover_place(w, s.rv_x as f64 / 1000.0, s.rv_z as f64 / 1000.0, mr_angle_in(s.rv_yaw))
     if s.riding != 0 then
+        mr_g[MR_G_CAVE] <- 0
         mr_mode <- MR_M_RIDE
         mr_sit()
     else
         x = s.me_x as f64 / 1000.0
         z = s.me_z as f64 / 1000.0
+        -- Who saved in a cave goes on there; the rover stands outside already.
+        if mr_g[MR_G_CAVE] != 0 then mr_cave_open(w, mr_g[MR_G_CAVE] - 1) end
         mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, MR_STEP_UP)
         mr_walker_place(w, mr_out_x, mr_out_z, mr_angle_in(s.me_yaw))
     end
@@ -161,7 +165,8 @@ proc mr_save_len(format: u64) -> u64 in any
     match format
     case 1 then return MR_SAVE_FIELDS
     case 2 then return MR_SAVE_WORDS_2
-    case 3 then return MR_SAVE_WORDS
+    case 3 then return MR_SAVE_WORDS_3
+    case 4 then return MR_SAVE_WORDS
     else return 0
     end
     return 0

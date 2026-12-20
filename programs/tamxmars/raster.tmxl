@@ -23,7 +23,7 @@ const MR_K_VEIL: u32 = 2
 const MR_SKY_STEP: u64 = 32
 const MR_SKY_COLS: u64 = 130
 const MR_SKY_ROWS: u64 = 72
-const MR_SPOTS: u64 = 512
+const MR_SPOTS: u64 = 768
 const MR_STARS: u64 = 1200
 -- A round spot: a light added softly, dust mixed in softly, the sun's disc on the sky alone, or a standing light, whose radius is half its height.
 const MR_P_LIGHT: u32 = 0
@@ -110,7 +110,7 @@ static mr_tris : u64
 static mr_bin_from : [u32; 129]
 static mr_bin : [u32; 65536]
 static mr_bins_lost : u64
-static mr_spot : [MrRound; 512]
+static mr_spot : [MrRound; 768]
 static mr_spots : u64
 static mr_star_at : [u64; 1200]
 static mr_star_n : u64

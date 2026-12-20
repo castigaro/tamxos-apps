@@ -5,14 +5,18 @@ use "walk.tmxl"
 const MR_NONE: u64 = 0xFFFFFFFFFFFFFFFF
 -- The raw materials, the keepsakes behind them, the building materials, the modules of the station with three parts each, the rover's upgrades, and the places where finds lie: first those of the raw materials, then one for each keepsake.
 const MR_GOODS: u64 = 12
-const MR_KEEPS: u64 = 24
+-- The keepsakes that lie in the land, four to a region, and behind them one for each cave.
+const MR_KEEPS_LAND: u64 = 24
+const MR_KEEPS: u64 = 27
 const MR_KINDS: u64 = MR_GOODS + MR_KEEPS
 const MR_MATS: u64 = 12
 const MR_MODS: u64 = 10
 const MR_PARTS_N: u64 = MR_MODS * 3
 const MR_UPS: u64 = 6
 const MR_SPOTS_GOOD: u64 = 640
-const MR_FINDS: u64 = MR_SPOTS_GOOD + MR_KEEPS
+const MR_FINDS: u64 = MR_SPOTS_GOOD + MR_KEEPS_LAND
+-- What lies in each of the three caves.
+const MR_DEEP_FINDS: u64 = 8
 const MR_CARGO_MOST: u64 = 16
 const MR_JOBS: u64 = 3
 const MR_JOB_WORDS: u64 = 14
@@ -20,6 +24,10 @@ const MR_JOB_KINDS: u64 = 12
 const MR_TALES: u64 = 12
 const MR_EVENTS: u64 = 16
 const MR_NIGHTS: u64 = 20
+-- The signs of the others, the patterns at the place of the stones, and the wishes after the feast.
+const MR_SIGNS: u64 = 12
+const MR_PATTERNS: u64 = 9
+const MR_WISHES: u64 = 8
 const MR_NAME_MOST: u64 = 12
 
 const MR_GD_DUST: u64 = 0
@@ -90,7 +98,25 @@ const MR_G_TAUGHT: u64 = MR_G_GOAL + 1
 const MR_G_ANSWERS: u64 = MR_G_GOAL + 2
 const MR_G_MAP: u64 = MR_G_GOAL + 3
 const MR_MAP_SIDE: u64 = 32
-const MR_G_WORDS: u64 = MR_G_MAP + MR_MAP_SIDE * MR_MAP_SIDE / 64
+-- What the third format held; behind it stands the fourth's: the cave the figure is in and 1, the wonders seen as bits, the first day each thing of the caves lies there again, the sign of the others that a day shows and 1 with its day, the signs noticed as bits, the pattern at the place of the stones and the day a stone was laid there last, the day of the feast, the wish of a day after it with how far it is and its day, the wishes done, how often something far off was noticed, and what a night left at the door, its event and 1, with its day.
+const MR_G_WORDS_3: u64 = MR_G_MAP + MR_MAP_SIDE * MR_MAP_SIDE / 64
+const MR_G_CAVE: u64 = MR_G_WORDS_3
+const MR_G_WONDERS: u64 = MR_G_CAVE + 1
+const MR_G_DEEP: u64 = MR_G_CAVE + 2
+const MR_G_SIGN: u64 = MR_G_DEEP + 3 * MR_DEEP_FINDS
+const MR_G_SIGN_DAY: u64 = MR_G_SIGN + 1
+const MR_G_SIGNS_SEEN: u64 = MR_G_SIGN + 2
+const MR_G_STONES: u64 = MR_G_SIGN + 3
+const MR_G_STONES_DAY: u64 = MR_G_SIGN + 4
+const MR_G_FEAST: u64 = MR_G_SIGN + 5
+const MR_G_WISH: u64 = MR_G_SIGN + 6
+const MR_G_WISH_AT: u64 = MR_G_SIGN + 7
+const MR_G_WISH_DAY: u64 = MR_G_SIGN + 8
+const MR_G_WISHES: u64 = MR_G_SIGN + 9
+const MR_G_HEARD: u64 = MR_G_SIGN + 10
+const MR_G_LEFT: u64 = MR_G_SIGN + 11
+const MR_G_LEFT_DAY: u64 = MR_G_SIGN + 12
+const MR_G_WORDS: u64 = MR_G_SIGN + 13
 
 const MR_DID_DRIVE: u64 = 0
 const MR_DID_WALK: u64 = 1
@@ -156,6 +182,11 @@ end
 
 proc mr_leastu(a: u64, b: u64) -> u64 in any
     if a < b then return a end
+    return b
+end
+
+proc mr_mostu(a: u64, b: u64) -> u64 in any
+    if a > b then return a end
     return b
 end
 
@@ -231,9 +262,9 @@ proc mr_g_most(k: u64) -> u64 in any
     case MR_G_MORNING, MR_G_TALE_FROM, MR_G_EV_DAY, MR_G_FINISHED then return MR_NEVER
     case MR_G_NIGHT_SEEN then return 0xFFFFF
     case MR_G_ENERGY then return 2 * MR_FULL
-    case MR_G_SEEN then return 0xFFFFFFFFF
+    case MR_G_SEEN then return 0x7FFFFFFFFF
     case MR_G_KNOWN, MR_G_MATS, MR_G_USED, MR_G_HINTS, MR_G_SET_1, MR_G_SET_2 then return 0xFFF
-    case MR_G_SHELF then return 0xFFFFFF
+    case MR_G_SHELF then return 0x7FFFFFF
     case MR_G_UPS then return 0x3F
     case MR_G_TALE then return MR_TALES
     case MR_G_EV_HOUR then return 24000
@@ -249,7 +280,17 @@ proc mr_g_most(k: u64) -> u64 in any
     case MR_G_JOBS .. MR_G_TAKEN then return mr_job_most((k - MR_G_JOBS) % MR_JOB_WORDS)
     case MR_G_TAKEN .. MR_G_WORDS_2 then return MR_NEVER
     case MR_G_GOAL then return 4
-    case MR_G_MAP .. MR_G_WORDS then return MR_NONE
+    case MR_G_MAP .. MR_G_WORDS_3 then return MR_NONE
+    case MR_G_CAVE then return 3
+    case MR_G_WONDERS then return 7
+    case MR_G_DEEP .. MR_G_SIGN then return MR_NEVER
+    case MR_G_SIGN then return MR_SIGNS
+    case MR_G_SIGN_DAY, MR_G_STONES_DAY, MR_G_FEAST, MR_G_WISH_DAY, MR_G_LEFT_DAY then return MR_NEVER
+    case MR_G_SIGNS_SEEN then return 0xFFF
+    case MR_G_STONES then return MR_PATTERNS - 1
+    case MR_G_WISH then return MR_WISHES
+    case MR_G_WISH_AT then return 99999
+    case MR_G_LEFT then return MR_NIGHTS
     else return 0xFFFFFFFF
     end
     return 0

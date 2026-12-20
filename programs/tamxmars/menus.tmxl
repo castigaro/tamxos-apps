@@ -396,3 +396,44 @@ proc mr_page_event() in any
     bw = mr_leastu(b.w, 130 * u)
     mr_button_word(b.x + (b.w - bw) / 2, b.y + b.h - h, bw, h, MR_A_GO_ON, 0, true, MR_W_GO_ON)
 end
+
+-- The text of card c of the feast: by what the player leaned to, and between them what holds for everyone.
+proc mr_feast_word(c: u64) -> u64 in any
+    own = MR_W_FEAST + mr_feast_lean % 4 * 4
+    match c
+    case 0 then return own
+    case 1 then return MR_W_FEAST_ALL
+    case 2 then return own + 1
+    case 3 then return own + 2
+    case 4 then return MR_W_FEAST_ALL + 1
+    case 5 then return own + 3
+    else return MR_W_CREDIT
+    end
+    return own
+end
+
+-- The feast: the evening itself, and at its foot one card after the other.
+proc mr_page_feast() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    k = mr_feast_word(mr_feast_card)
+    var r: MrRect
+    mr_sheet(mr_ow, mr_oh, u, 330, 400, &r)
+    cols = (r.w - 2 * (4 * u + 2)) / (8 * u)
+    var lines: u64 = 0
+    for c in 0 .. MR_FEAST_CARDS do lines <- mr_mostu(lines, mr_line_count(mr_word(mr_feast_word(c)), mr_word_len(mr_feast_word(c)), cols)) end
+    mr_sheet(mr_ow, mr_oh, u, 330, 400, &mr_sht)
+    s = &mr_sht
+    s.h <- mr_leastu(lines * 11 * u + h + 22 * u, mr_oh - 8)
+    s.y <- mr_oh - s.h - (mr_oh - s.h) / 20 - 4
+    mr_plate(s.x, s.y, s.w, s.h, 2 * u, MR_C_SHEET, 214)
+    mr_rim(s.x, s.y, s.w, s.h, 2 * u, 1, MR_C_EDGE, 200)
+    e = 4 * u + 2
+    mr_set_rect(&mr_bod, s.x + e, s.y + e, s.w - 2 * e, s.h - 2 * e)
+    b = &mr_bod
+    var color = MR_C_TEXT
+    if mr_feast_card + 1 == MR_FEAST_CARDS then color <- MR_C_CHOSEN end
+    mr_word_para(b.x, b.y + 3 * u, b.w, b.h - h - 8 * u, k, u, color, MR_MID)
+    bw = mr_leastu(b.w, 130 * u)
+    mr_button_word(b.x + (b.w - bw) / 2, b.y + b.h - h, bw, h, MR_A_CARD, 0, true, MR_W_GO_ON)
+end

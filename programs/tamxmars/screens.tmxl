@@ -20,6 +20,7 @@ const MR_PG_LAB: u64 = 11
 const MR_PG_BUILD: u64 = 12
 const MR_PG_EVENT: u64 = 13
 const MR_PG_NOTES: u64 = 14
+const MR_PG_FEAST: u64 = 15
 
 -- What E means here: nothing, what the rules do by themselves, the glimmer that waits, the lab, the board, a place to build, the dome's door, the rover.
 const MR_H_NONE: u64 = 0
@@ -30,6 +31,13 @@ const MR_H_BOARD: u64 = 4
 const MR_H_BUILD: u64 = 5
 const MR_H_DOOR: u64 = 6
 const MR_H_ROVER: u64 = 7
+-- And the mouth of a cave (mr_here_at is the cave), the way out of it, its wonder, a sign of the others, the place of the stones, the laid table.
+const MR_H_MOUTH: u64 = 8
+const MR_H_OUT: u64 = 9
+const MR_H_WONDER: u64 = 10
+const MR_H_SIGN: u64 = 11
+const MR_H_STONES: u64 = 12
+const MR_H_TABLE: u64 = 13
 const MR_SPARK_NEAR: f64 = 4.2
 
 -- The short hints, as bits of MR_G_TAUGHT.
@@ -43,6 +51,8 @@ const MR_TE_BUILD: u64 = 6
 const MR_TE_ENERGY: u64 = 7
 const MR_TE_EVENT: u64 = 8
 const MR_TE_BOARD: u64 = 9
+const MR_TE_DEEP: u64 = 10
+const MR_TE_DEEP_DARK: u64 = 11
 
 const MR_SAY_MOST: u64 = 240
 -- The seconds without a message before a hint.
@@ -187,7 +197,17 @@ proc mr_here(w: @MrWorld) -> u64 in any
         mr_here_at <- k
         return MR_H_RULE
     end
+    if mr_cave_now != 0 then
+        if mr_wonder_here() then return MR_H_WONDER end
+        if mr_cave_way_out() then return MR_H_OUT end
+        return MR_H_NONE
+    end
     if mr_spark_k != MR_NONE and not mr_far(mr_me.x, mr_me.z, mr_spark_x, mr_spark_z, MR_SPARK_NEAR) then return MR_H_SPARK end
+    p = mr_cave_near()
+    if p != 0 then
+        mr_here_at <- p - 1
+        return MR_H_MOUTH
+    end
     var best = 9.0
     var what = MR_H_NONE
     var x = 0.0
@@ -213,6 +233,15 @@ proc mr_here(w: @MrWorld) -> u64 in any
         best <- mr_here_turn(mr_rv.x, mr_rv.z)
         what <- MR_H_ROVER
     end
+    if mr_sign_here() and mr_here_turn(mr_sign_x, mr_sign_z) < best then
+        best <- mr_here_turn(mr_sign_x, mr_sign_z)
+        what <- MR_H_SIGN
+    end
+    if mr_stones_here(w) and mr_here_turn(w.base_x + MR_STONES_X, w.base_z + MR_STONES_Z) < best then
+        best <- mr_here_turn(w.base_x + MR_STONES_X, w.base_z + MR_STONES_Z)
+        what <- MR_H_STONES
+    end
+    if mr_feast_by(w) and mr_here_turn(w.base_x + MR_TABLE_X, w.base_z + MR_TABLE_Z) < best then what <- MR_H_TABLE end
     if what != MR_H_NONE then return what end
     for m in 0 .. MR_MODS do
         if not mr_far(mr_me.x, mr_me.z, mr_mod_x(w, m), mr_mod_z(w, m), MR_BUILD_NEAR) then
@@ -258,6 +287,16 @@ proc mr_hint(w: @MrWorld) -> u64 in any
         return MR_W_HINT_BUILD
     case MR_H_DOOR then return MR_W_HINT_SLEEP
     case MR_H_ROVER then return MR_W_HINT_IN
+    case MR_H_MOUTH then return MR_W_HINT_DOWN
+    case MR_H_OUT then return MR_W_HINT_UP
+    case MR_H_WONDER then return MR_W_HINT_JUST
+    case MR_H_SIGN then return MR_W_HINT_LOOK
+    case MR_H_STONES then
+        if mr_stones_open() then return MR_W_HINT_STONE end
+        return MR_W_HINT_LOOK
+    case MR_H_TABLE then
+        if mr_feast_hour() then return MR_W_HINT_SIT end
+        return MR_W_HINT_TONIGHT
     else
     end
     if mr_rv.coming then return MR_W_HINT_CALL end
@@ -283,6 +322,10 @@ proc mr_teach_step(w: @MrWorld, secs: f64) in any
         if mr_touch_on then mr_teach(MR_TE_GO, MR_W_T_GO_FINGER) else mr_teach(MR_TE_GO, MR_W_T_GO) end
         return
     end
+    if mr_cave_now != 0 then
+        if mr_up_has(MR_UP_LIGHTS) then mr_teach(MR_TE_DEEP, MR_W_T_DEEP) else mr_teach(MR_TE_DEEP_DARK, MR_W_T_DEEP_DARK) end
+        return
+    end
     if mr_spark_k != MR_NONE then mr_teach(MR_TE_EVENT, MR_W_T_EVENT) end
     if mr_g[MR_G_TALE] == 0 and mr_g[MR_G_BROUGHT] + mr_g[MR_G_CARGO_N] >= mr_tale_what[0] then mr_teach(MR_TE_LAB, MR_W_T_LAB) end
     if walked > 14 and mr_g[MR_G_DID + MR_DID_SCAN] == 0 then mr_teach(MR_TE_SCAN, MR_W_T_SCAN) end
@@ -303,7 +346,7 @@ proc mr_spark_step(w: @MrWorld) in any
         return
     end
     if mr_spark_k != MR_NONE and not mr_far(mr_me.x, mr_me.z, mr_spark_x, mr_spark_z, 70.0) then return end
-    if mr_mode != MR_M_FOOT or not mr_me.ground then return end
+    if mr_cave_now != 0 or mr_mode != MR_M_FOOT or not mr_me.ground then return end
     for t in 0 .. 24 do
         a = mr_me.yaw + (((t & 1) * 2) as f64 - 1.0) * t as f64 * 0.22
         d = 6.0 + (t % 5) as f64 * 1.1
@@ -325,6 +368,17 @@ proc mr_goal_look(w: @MrWorld) in any
     mr_goal_on <- mr_goal_place(w, k, &mr_goal_x, &mr_goal_z)
 end
 
+-- The number of the land the figure is in: a region, or behind them and one that stands for none, a cave by its kind.
+proc mr_land_now(w: @MrWorld) -> u64 in any
+    if mr_cave_now != 0 then return MR_REGIONS + 1 + mr_room_kind end
+    return mr_region_at(w, mr_me.x, mr_me.z)
+end
+
+proc mr_land_name(reg: u64) -> u64 in any
+    if reg > MR_REGIONS then return MR_W_CAVE + reg - MR_REGIONS - 1 end
+    return MR_W_REGION + reg
+end
+
 -- Passes secs seconds of everything the display keeps; a region is named once the figure stayed in it for a moment.
 proc mr_screens_step(w: @MrWorld, secs: f64) in any
     mr_say_step(secs)
@@ -334,7 +388,7 @@ proc mr_screens_step(w: @MrWorld, secs: f64) in any
     if mr_photo_t > 0.0 then mr_photo_t -= secs end
     if mr_flash_t > 0.0 then mr_flash_t -= secs end
     if mr_region_t > 0.0 then mr_region_t -= secs end
-    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    reg = mr_land_now(w)
     if reg == mr_region then
         mr_region_new <- 0.0
         return
@@ -669,7 +723,7 @@ end
 
 -- Whether E does something here that its button should shine for.
 proc mr_use_shines(h: u64) -> bool in any
-    return h != MR_NONE and h != MR_W_HINT_CALL and h != MR_W_HINT_FREE and h != MR_W_HINT_CLICK
+    return h != MR_NONE and h != MR_W_HINT_TONIGHT and h != MR_W_HINT_CALL and h != MR_W_HINT_FREE and h != MR_W_HINT_CLICK
 end
 
 -- The fingers' buttons: soft rounds with the letters of the keys they stand for, the arrow of the jump, the book and the menu.
@@ -712,8 +766,8 @@ proc mr_draw_hud(w: @MrWorld) in any
     mr_draw_photo()
     y = mr_say_y(mr_ow, mr_oh, u) as i64
     var below = y
-    if mr_region_t > 0.0 and mr_region < MR_REGIONS and mr_photo_t <= 0.0 then
-        name = MR_W_REGION + mr_region
+    if mr_region_t > 0.0 and mr_region != MR_REGIONS and mr_photo_t <= 0.0 then
+        name = mr_land_name(mr_region)
         s = mr_fit(mr_word_len(name), 2 * u, mr_ow, 80)
         mr_write_mid((mr_ow / 2) as i64, y, name, s, MR_C_TITLE, mr_ease(mr_region_t, 5.0))
         below <- y + (12 * s) as i64 + (mr_soft(mr_region_t / 0.8) * (4 * u) as f64) as i64

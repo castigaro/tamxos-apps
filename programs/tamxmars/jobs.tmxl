@@ -46,6 +46,9 @@ static mr_tale_kind : [u64; 12] = [0, 1, 2, 3, 4, 4, 3, 4, 4, 3, 4, 5]
 static mr_tale_what : [u64; 12] = [3, 3, 1, 0, 1, 2, 1, 3, 4, 7, 5, 0]
 static mr_tale_x : [f64; 12]
 static mr_tale_z : [f64; 12]
+-- The story's job that leads below, and the cave it leads into.
+const MR_TALE_DEEP: u64 = 8
+static mr_tale_pit : u64
 -- The hidden value a template moves.
 static mr_job_lean : [u64; 12] = [2, 0, 1, 0, 0, 1, 1, 2, 1, 1, 0, 2]
 
@@ -123,7 +126,10 @@ end
 proc mr_job_motif(w: @MrWorld, r: @MrRng, j: @u64) -> bool in any
     if w.bigs == 0 then return false end
     for t in 0 .. 400 do
-        k = &w.rock[w.big[mr_next(r) % w.bigs]]
+        i = w.big[mr_next(r) % w.bigs] as u64
+        k = &w.rock[i]
+        -- The motifs are stones; what wears its region's form looks like something else.
+        if mr_rock_form(w, i) != MR_REGIONS then continue end
         x = k.x as f64
         z = k.z as f64
         reg = mr_region_at(w, x, z)
@@ -317,13 +323,42 @@ end
 proc mr_photo_ready(j: @u64) -> bool in any
     x = mr_job_x(j, 0)
     z = mr_job_z(j, 0)
-    if mr_mode != MR_M_FOOT or mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_FAR) or not mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_NEAR) then return false end
+    if mr_cave_now != 0 or mr_mode != MR_M_FOOT or mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_FAR) or not mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_NEAR) then return false end
     return mr_absf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.want_yaw)) < 0.35
+end
+
+-- Whether the figure stands at the measuring spot of cave p.
+proc mr_spot_here(p: u64) -> bool in any
+    return mr_cave_now == p + 1 and not mr_far(mr_me.x, mr_me.z, mr_spot_x, mr_spot_z, MR_JOB_NEAR)
+end
+
+-- The way to the measuring spot of cave p, into x and z: its mouth, the spot itself once one is inside, and out of another cave first.
+proc mr_spot_way(p: u64, x: @f64, z: @f64) in any
+    if mr_cave_now == p + 1 then
+        x^ <- mr_spot_x
+        z^ <- mr_spot_z
+    else
+        x^ <- mr_mouth_x[p]
+        z^ <- mr_mouth_z[p]
+        mr_way_outside(x, z)
+    end
+end
+
+-- Whether (x, z) is a place inside the cave one is in rather than beyond its mouth.
+proc mr_place_below(x: f64, z: f64) -> bool in any
+    return (x == mr_spot_x and z == mr_spot_z) or (x == mr_wonder_x and z == mr_wonder_z)
+end
+
+-- A place outside seen from a cave is first of all the daylight at its mouth.
+proc mr_way_outside(x: @f64, z: @f64) in any
+    if mr_cave_now == 0 then return end
+    x^ <- mr_rp_x[MR_ROOM_OUT]
+    z^ <- mr_rp_z[MR_ROOM_OUT]
 end
 
 -- Whether the figure stands within d metres of place i of a job.
 proc mr_job_by(j: @u64, i: u64, d: f64) -> bool in any
-    return mr_mode == MR_M_FOOT and not mr_far(mr_me.x, mr_me.z, mr_job_x(j, i), mr_job_z(j, i), d)
+    return mr_cave_now == 0 and mr_mode == MR_M_FOOT and not mr_far(mr_me.x, mr_me.z, mr_job_x(j, i), mr_job_z(j, i), d)
 end
 
 -- The job whose work E would do here, MR_NONE for none.
@@ -334,8 +369,10 @@ proc mr_job_here() -> u64 in any
         match j[MR_J_KIND]
         case MR_JK_PHOTO then
             if mr_photo_ready(j) then return k end
-        case MR_JK_SENSOR, MR_JK_CAVE, MR_JK_HOME then
+        case MR_JK_SENSOR, MR_JK_HOME then
             if mr_job_by(j, 0, MR_JOB_NEAR) then return k end
+        case MR_JK_CAVE then
+            if mr_spot_here(j[MR_J_WHAT]) and mr_up_has(MR_UP_LIGHTS) then return k end
         case MR_JK_PLANT then
             if j[MR_J_STEP] == 0 and mr_job_by(j, 0, MR_JOB_NEAR) then return k end
         case MR_JK_PROBE then
@@ -427,6 +464,9 @@ proc mr_job_goal(w: @MrWorld, k: u64, x: @f64, z: @f64) -> bool in any
     var i: u64 = 0
     match j[MR_J_KIND]
     case MR_JK_BRING, MR_JK_SHELTER, MR_JK_SORT then return false
+    case MR_JK_CAVE then
+        mr_spot_way(j[MR_J_WHAT], x, z)
+        return true
     case MR_JK_PROBE then
         if j[MR_J_STEP] == 0 then i <- 1 end
     case MR_JK_TRACKS, MR_JK_PANELS, MR_JK_GATES then i <- mr_leastu(j[MR_J_STEP], 3)
@@ -465,6 +505,7 @@ proc mr_tales_make(w: @MrWorld) in any
                 if mr_way_at(w.pit_x[q], w.pit_z[q]) == 0 then continue end
                 mr_tale_x[i] <- w.pit_x[q]
                 mr_tale_z[i] <- w.pit_z[q]
+                mr_tale_pit <- q
                 break
             end
         elif mr_place_in(w, &r, reg, mr_reg_level[reg], 120.0, &x, &z) then
@@ -509,10 +550,12 @@ proc mr_tale_look(day: u64) -> u64 in any
     return t
 end
 
--- Whether the figure stands at the place of the day's story job; the hollow's is dark without lights.
+-- Whether the figure stands at the place of the day's story job; the one in the lava lies inside a cave.
 proc mr_tale_here(day: u64) -> bool in any
     t = mr_tale_now(day)
     if t == MR_NONE or mr_tale_kind[t] != MR_TK_PLACE or mr_mode != MR_M_FOOT then return false end
+    if mr_tale_what[t] == MR_R_LAVA then return mr_spot_here(mr_tale_pit) end
+    if mr_cave_now != 0 then return false end
     return not mr_far(mr_me.x, mr_me.z, mr_tale_x[t], mr_tale_z[t], MR_JOB_NEAR + 1.0)
 end
 
@@ -573,7 +616,7 @@ end
 proc mr_ev_look(w: @MrWorld, day: u64) -> bool in any
     if mr_ev_now != MR_NONE then return true end
     if mr_g[MR_G_EV_DAY] == day or mr_hour * 1000.0 < mr_g[MR_G_EV_HOUR] as f64 or mr_hour > 21.5 or mr_weather == MR_WE_STORM then return false end
-    if mr_mode != MR_M_FOOT or not mr_me.ground or not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 80.0) then return false end
+    if mr_cave_now != 0 or mr_mode != MR_M_FOOT or not mr_me.ground or not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 80.0) then return false end
     mr_ev_now <- mr_ev_pick(w.seed, mr_region_at(w, mr_me.x, mr_me.z), mr_hour)
     return true
 end

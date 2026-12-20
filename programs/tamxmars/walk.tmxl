@@ -47,6 +47,8 @@ const MR_EV_LOST: u64 = 11
 const MR_EVS: u64 = 16
 
 const MR_SOLIDS: u64 = 32
+-- The bodies that stand in the land for good: the sights and the mouths of the caves.
+const MR_TALLS: u64 = 80
 const MR_MARKS: u64 = 640
 const MR_SAFE: u64 = 8
 const MR_POCKET: f64 = 2.5
@@ -173,6 +175,8 @@ static mr_hop_y : f64
 static mr_hop_z : f64
 static mr_solid : [MrSolid; 32]
 static mr_solids : u64
+static mr_tall : [MrSolid; MR_TALLS]
+static mr_talls : u64
 static mr_mark : [MrMark; 640]
 static mr_marks : u64
 static mr_mark_x : f64
@@ -257,6 +261,7 @@ end
 
 -- The height that carries a foot at (x, z): the ground, or the top of a rock, a thing of the base or the rover that a foot at height y stands above.
 proc mr_support(w: @MrWorld, x: f64, z: f64, y: f64) -> f64 in any
+    if mr_cave_now != 0 then return mr_room_support(x, z, y) end
     var g = mr_ground(w, x, z)
     for tz in mr_tile_of(z - 7.0) ..= mr_tile_of(z + 7.0) do
         for tx in mr_tile_of(x - 7.0) ..= mr_tile_of(x + 7.0) do
@@ -281,6 +286,12 @@ proc mr_support(w: @MrWorld, x: f64, z: f64, y: f64) -> f64 in any
         d2 = dx * dx + dz * dz
         if d2 >= s.r * s.r then continue end
         top = mr_solid_top(s, float.sqrt(d2))
+        if top > g and y >= top - MR_STEP_UP then g <- top end
+    end
+    for i in 0 .. mr_talls do
+        s = &mr_tall[i]
+        if mr_far(x, z, s.x, s.z, s.r) then continue end
+        top = s.y + s.h
         if top > g and y >= top - MR_STEP_UP then g <- top end
     end
     top = mr_rv.y + MR_DECK
@@ -310,6 +321,7 @@ end
 proc mr_push_out(w: @MrWorld, x: f64, z: f64, y: f64, r: f64, over: f64) -> bool in any
     mr_out_x <- x
     mr_out_z <- z
+    if mr_cave_now != 0 then return mr_room_push(y, r, over) end
     var pushed = false
     for tries in 0 .. 3 do
         var moved = false
@@ -335,6 +347,10 @@ proc mr_push_out(w: @MrWorld, x: f64, z: f64, y: f64, r: f64, over: f64) -> bool
             dz = mr_out_z - s.z
             if y + over >= mr_solid_top(s, float.sqrt(dx * dx + dz * dz)) then continue end
             if mr_push_round(s.x, s.z, s.r + r) then moved <- true end
+        end
+        for i in 0 .. mr_talls do
+            s = &mr_tall[i]
+            if y + over < s.y + s.h and mr_push_round(s.x, s.z, s.r + r) then moved <- true end
         end
         if not moved then break end
         pushed <- true
@@ -428,6 +444,7 @@ end
 
 -- Begins a stay on a world: the figure before the base, the rover beside it, in the morning.
 proc mr_start(w: @MrWorld) in any
+    mr_cave_now <- 0
     mr_base_make(w)
     mr_marks <- 0
     mr_ev_n <- 0
@@ -525,7 +542,7 @@ proc mr_walk_step(w: @MrWorld, in_: @MrInput) in any
             p.vz -= mr_out_nz * along
         end
     end
-    if p.y + MR_STEP_UP < mr_rv.y + MR_DECK and mr_push_round(mr_rv.x, mr_rv.z, 1.45 + MR_FOOT_R) then mr_push_out(w, mr_out_x, mr_out_z, p.y, MR_FOOT_R, MR_STEP_UP) end
+    if mr_cave_now == 0 and p.y + MR_STEP_UP < mr_rv.y + MR_DECK and mr_push_round(mr_rv.x, mr_rv.z, 1.45 + MR_FOOT_R) then mr_push_out(w, mr_out_x, mr_out_z, p.y, MR_FOOT_R, MR_STEP_UP) end
     p.x <- mr_out_x
     p.z <- mr_out_z
     g = mr_support(w, p.x, p.z, p.y)
@@ -539,6 +556,14 @@ proc mr_walk_step(w: @MrWorld, in_: @MrInput) in any
     else
         p.vy -= MR_GRAVITY * MR_DT
         p.y += p.vy * MR_DT
+        if mr_cave_now != 0 then
+            -- The helmet keeps off the roof.
+            most = mr_room_roof(p.x, p.z) - 2.0
+            if p.y > most then
+                p.y <- mr_maxf(most, g)
+                p.vy <- mr_minf(p.vy, 0.0)
+            end
+        end
         if p.y <= g then
             p.y <- g
             p.ground <- true
@@ -855,7 +880,7 @@ end
 -- Whether the rover is near enough to get in.
 proc mr_at_rover() -> bool in any
     r = &mr_rv
-    return mr_mode == MR_M_FOOT and r.free_t <= 0.0 and mr_absf(r.v) < 3.0 and mr_absf(mr_me.y - r.y) < 3.0 and not mr_far(mr_me.x, mr_me.z, r.x, r.z, MR_REACH)
+    return mr_cave_now == 0 and mr_mode == MR_M_FOOT and r.free_t <= 0.0 and mr_absf(r.v) < 3.0 and mr_absf(mr_me.y - r.y) < 3.0 and not mr_far(mr_me.x, mr_me.z, r.x, r.z, MR_REACH)
 end
 
 -- Whether the figure stands at the door of the dwelling dome.
@@ -910,6 +935,7 @@ end
 
 -- Whether the point (x, y, z) lies inside a large thing of the base or a rock as tall as a man, where the camera may not be.
 proc mr_eye_blocked(w: @MrWorld, x: f64, y: f64, z: f64) -> bool in any
+    if mr_cave_now != 0 then return mr_room_shuts(x, y, z) end
     for i in 0 .. mr_solids do
         s = &mr_solid[i]
         if s.r < 1.2 then continue end
@@ -917,6 +943,10 @@ proc mr_eye_blocked(w: @MrWorld, x: f64, y: f64, z: f64) -> bool in any
         dz = z - s.z
         d2 = dx * dx + dz * dz
         if d2 < (s.r + 0.3) * (s.r + 0.3) and y < mr_solid_top(s, float.sqrt(d2)) + 0.3 then return true end
+    end
+    for i in 0 .. mr_talls do
+        s = &mr_tall[i]
+        if y < s.y + s.h + 0.3 and not mr_far(x, z, s.x, s.z, s.r + 0.3) then return true end
     end
     t = mr_tile_of(z) * MR_TILES + mr_tile_of(x)
     for i in w.tile[t] as u64 .. w.tile[t + 1] as u64 do
@@ -945,6 +975,7 @@ proc mr_eye_step(w: @MrWorld) in any
     end
     var want = 6.0
     if mr_mode == MR_M_RIDE or mr_mode == MR_M_IN then want <- 11.0 end
+    if mr_cave_now != 0 then want <- 5.2 end
     -- Looking up, the camera comes closer, so that the sky is free.
     if e.want_pitch > 0.0 then want <- want * (1.0 - e.want_pitch * 0.8) end
     sy = mr_sin(e.want_yaw)
@@ -963,6 +994,12 @@ proc mr_eye_step(w: @MrWorld) in any
     if room < e.dist then e.dist += (room - e.dist) * 0.35 else e.dist <- mr_toward(e.dist, room, 7.0 * MR_DT) end
     e.x <- mr_clampf(e.at_x - sy * cp * e.dist, 8.0, MR_SPAN - 8.0)
     e.z <- mr_clampf(e.at_z - cy * cp * e.dist, 8.0, MR_SPAN - 8.0)
+    if mr_cave_now != 0 then
+        -- With the back to a wall it stands beside the figure rather than in the rock.
+        mr_room_hold(e.x, e.z, 0.4)
+        e.x <- mr_out_x
+        e.z <- mr_out_z
+    end
     y = e.at_y + 0.3 - sp * e.dist
     -- The lift that keeps the line of sight over the ground between.
     var lift = mr_maxf(mr_ground(w, e.x, e.z) + 1.0 - y, 0.0)
@@ -972,10 +1009,26 @@ proc mr_eye_step(w: @MrWorld) in any
         lift <- mr_maxf(lift, g / t)
     end
     e.y <- y + lift
+    if mr_cave_now != 0 then e.y <- mr_minf(e.y, mr_room_roof(e.x, e.z) - 0.3) end
     e.yaw <- e.want_yaw
     -- Looking down it aims at the figure, looking up where the hand points; both a little higher than the middle.
     aim = mr_atan2(e.at_y - e.y, mr_maxf(cp * e.dist, 0.4))
     e.pitch <- mr_lerpf(aim, e.want_pitch, mr_soft(e.want_pitch / 0.22 + 0.2)) + 0.12
+end
+
+-- The room in a cave around the point before the figure, aside of where the hand looks by an angle: metres to the next wall, or less than none where something stands.
+proc mr_feel(aside: f64) -> f64 in any
+    a = mr_eye.want_yaw + aside
+    var x = mr_me.x + mr_sin(a) * 2.4
+    var z = mr_me.z + mr_cos(a) * 2.4
+    mr_out_x <- x
+    mr_out_z <- z
+    if mr_room_push(mr_me.y, MR_FOOT_R, MR_STEP_UP) then
+        x -= mr_out_x
+        z -= mr_out_z
+        return -float.sqrt(x * x + z * z)
+    end
+    return mr_room_clear(x, z)
 end
 
 -- The hand's part of the camera, and its swing behind the figure or the rover when the hand rests.
@@ -991,6 +1044,18 @@ proc mr_eye_turn(in_: @MrInput) in any
             pace = mr_minf(v / 5.0, 1.0) * mr_minf((e.idle - 0.9) * 2.0, 1.0)
             if mr_rv.v > 0.0 then e.want_yaw <- mr_wrap(e.want_yaw + mr_wrap(mr_rv.yaw - e.want_yaw) * 2.6 * pace * MR_DT) end
             e.want_pitch += (-0.20 - e.want_pitch) * 1.2 * pace * MR_DT
+        end
+    elif mr_mode == MR_M_FOOT and mr_cave_now != 0 and in_.ahead > 0.3 then
+        -- In a cave it turns to the side with more room before the figure walks against a wall, so that walking ahead follows the passage.
+        if e.idle > 0.4 then
+            room = mr_feel(0.0)
+            left = mr_feel(-0.75)
+            right = mr_feel(0.75)
+            if room < 1.0 then
+                var to = 1.0
+                if left > right then to <- -1.0 end
+                e.want_yaw <- mr_wrap(e.want_yaw + to * (1.0 - mr_maxf(room, 0.0)) * 1.9 * mr_minf((e.idle - 0.4) * 2.0, 1.0) * MR_DT)
+            end
         end
     elif mr_mode == MR_M_FOOT and e.idle > 1.4 and mr_me.gait > 0.3 then
         err = mr_wrap(mr_me.yaw - e.want_yaw)
@@ -1034,6 +1099,11 @@ proc mr_step(w: @MrWorld, in_: @MrInput) in any
     match mr_mode
     case MR_M_FOOT then
         mr_walk_step(w, in_)
+        -- The rover waits outside a cave as it stands.
+        if mr_cave_now != 0 then
+            mr_eye_step(w)
+            return
+        end
         if mr_rv.coming and mr_rv.free_t <= 0.0 then mr_come_step(w) else mr_rover_step(w, 0.0, 0.0, true) end
         if in_.call and mr_rv.free_t <= 0.0 then mr_call() end
         if mr_want_in > 0.0 then mr_want_in -= MR_DT end

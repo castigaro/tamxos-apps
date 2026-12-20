@@ -1,4 +1,4 @@
--- TamX Mars' sound: soft steps, jumps and landings, the rover's hum that follows its speed and ends with it, its gliding voice, single gusts of wind, and two calm pieces for the FM synthesizer, one for the day and one for the night, with long silence between. No drums, no noise that lasts. Music and effects each have their volume.
+-- TamX Mars' sound: soft steps, jumps and landings, the rover's hum that follows its speed and ends with it, its gliding voice, single gusts of wind, and five calm pieces for the FM synthesizer, for the day, the dusk, the lab, the caves and the night, with long silence between. No drums, no noise that lasts. Music and effects each have their volume.
 
 use "/lib/audio/mix.tmxl"
 use "/lib/audio/opl.tmxl"
@@ -35,11 +35,24 @@ const MR_FX_PAGE: u64 = 21
 const MR_FX_NOTE: u64 = 22
 const MR_FX_PHOTO: u64 = 23
 const MR_FX_SPARK: u64 = 24
-const MR_FXS: u64 = 25
-const MR_FX_SAMPLES: u64 = 524288
+-- A tone from far out, a dune that hums, a stem of glass, a drop that falls into still water.
+const MR_FX_FAR: u64 = 25
+const MR_FX_DUNE: u64 = 26
+const MR_FX_GLASS: u64 = 27
+const MR_FX_DROP: u64 = 28
+const MR_FXS: u64 = 29
+const MR_FX_SAMPLES: u64 = 786432
 
 const MR_T_DAY: u64 = 0
-const MR_T_NIGHT: u64 = 1
+const MR_T_DUSK: u64 = 1
+const MR_T_LAB: u64 = 2
+const MR_T_CAVE: u64 = 3
+const MR_T_NIGHT: u64 = 4
+const MR_TUNES: u64 = 5
+-- The seconds between a piece that ends early at the mouth of a cave and the next, those the lab's may begin after one came in, and those until it is played again.
+const MR_STILL_CUT: u64 = 6
+const MR_STILL_LAB: u64 = 3
+const MR_STILL_SAME: u64 = 240
 -- A piece: 16 chords of 8 eighths, played twice; then silence for this many seconds at least and as many more by chance.
 const MR_CHORDS: u64 = 16
 const MR_TUNE_STEPS: u64 = 256
@@ -60,9 +73,9 @@ static mr_place_at : u64
 -- When the sound was last fed and the longest gap since the last report, which must stay below the mixer's lead.
 static mr_pump_last : u64
 static mr_pump_gap : u64
-static mr_fx : [u8; 1048576]
-static mr_fx_at : [u64; 25]
-static mr_fx_len : [u64; 25]
+static mr_fx : [u8; 1572864]
+static mr_fx_at : [u64; MR_FXS]
+static mr_fx_len : [u64; MR_FXS]
 static mr_fx_end : u64
 static mr_fx_rng : MrRng
 static mr_hum : u64
@@ -74,19 +87,25 @@ static mr_tune : u64
 static mr_tune_step : u64
 static mr_tune_left : u64
 static mr_tune_on : bool
+-- The piece asked for last, whether the one that plays ends at its next chord, and the mixer's frames until the lab's may come again.
+static mr_tune_want : u64
+static mr_tune_cut : bool
+static mr_lab_rest : u64
+static mr_dune_at : u64
+static mr_drop_at : u64
 static mr_pad_set : u64
 static mr_held : [u64; 9]
 static mr_lead_at : u64
 static mr_fnums : [u64; 12] = [345, 365, 387, 410, 435, 460, 488, 517, 547, 580, 615, 651]
--- The mixer's frames of an eighth at 48 kHz: the day's at 63 quarters a minute, the night's at 50.
-static mr_tune_frames : [u64; 2] = [22857, 28800]
--- The instruments, nine register values each for pad, bass and melody: slow strings and a soft flute by day, lower and rounder ones by night.
-static mr_tune_patch : [u64; 54] = [0x21, 0x26, 0x31, 0x14, 0x61, 0x0E, 0x32, 0x15, 0x02, 0x21, 0x2A, 0x51, 0x16, 0x21, 0x06, 0x53, 0x15, 0x00, 0x62, 0x2C, 0x63, 0x25, 0x61, 0x08, 0x54, 0x16, 0x00, 0x21, 0x2C, 0x21, 0x13, 0x61, 0x10, 0x22, 0x14, 0x00, 0x21, 0x30, 0x41, 0x15, 0x21, 0x05, 0x42, 0x14, 0x00, 0x61, 0x32, 0x53, 0x24, 0x61, 0x0A, 0x43, 0x15, 0x00]
+-- The mixer's frames of an eighth at 48 kHz: the day's at 63 quarters a minute, the dusk's at 50, the lab's at 64, the caves' at 44 and the night's at 46.
+static mr_tune_frames : [u64; 5] = [22857, 28800, 22500, 32727, 31304]
+-- The instruments, nine register values each for pad, bass and melody: slow strings and a soft flute by day, lower and rounder ones at dusk, a small reed in the lab, a hollow breath in the caves and the softest of all at night.
+static mr_tune_patch : [u64; 135] = [0x21, 0x26, 0x31, 0x14, 0x61, 0x0E, 0x32, 0x15, 0x02, 0x21, 0x2A, 0x51, 0x16, 0x21, 0x06, 0x53, 0x15, 0x00, 0x62, 0x2C, 0x63, 0x25, 0x61, 0x08, 0x54, 0x16, 0x00, 0x21, 0x2C, 0x21, 0x13, 0x61, 0x10, 0x22, 0x14, 0x00, 0x21, 0x30, 0x41, 0x15, 0x21, 0x05, 0x42, 0x14, 0x00, 0x61, 0x32, 0x53, 0x24, 0x61, 0x0A, 0x43, 0x15, 0x00, 0x21, 0x2A, 0x31, 0x14, 0x61, 0x10, 0x32, 0x15, 0x00, 0x21, 0x30, 0x41, 0x15, 0x21, 0x06, 0x42, 0x14, 0x00, 0x61, 0x29, 0x64, 0x25, 0x61, 0x0A, 0x63, 0x16, 0x00, 0x21, 0x30, 0x11, 0x12, 0x21, 0x10, 0x12, 0x13, 0x00, 0x21, 0x34, 0x31, 0x14, 0x21, 0x06, 0x32, 0x13, 0x00, 0x62, 0x34, 0x42, 0x14, 0x61, 0x0C, 0x32, 0x14, 0x00, 0x21, 0x30, 0x21, 0x13, 0x61, 0x12, 0x22, 0x14, 0x00, 0x21, 0x32, 0x41, 0x15, 0x21, 0x07, 0x42, 0x14, 0x00, 0x61, 0x36, 0x42, 0x24, 0x61, 0x0C, 0x42, 0x14, 0x00]
 -- The chords: the bass's root and the pad's three notes.
-static mr_tune_bass : [u64; 32] = [38, 43, 42, 40, 47, 43, 45, 45, 38, 42, 43, 43, 40, 45, 38, 38, 41, 40, 38, 36, 45, 43, 41, 43, 41, 45, 38, 40, 41, 43, 45, 45]
-static mr_tune_pad : [u64; 96] = [57, 62, 66, 59, 62, 66, 57, 62, 69, 59, 62, 67, 54, 62, 66, 55, 59, 66, 57, 62, 64, 57, 61, 64, 57, 64, 66, 57, 61, 66, 59, 62, 67, 59, 64, 67, 55, 59, 66, 57, 62, 64, 57, 62, 66, 54, 57, 64, 53, 57, 64, 52, 55, 62, 53, 57, 64, 52, 55, 59, 52, 57, 60, 55, 59, 62, 53, 57, 60, 55, 60, 62, 53, 57, 64, 52, 57, 60, 53, 60, 64, 52, 55, 62, 53, 57, 60, 55, 59, 62, 52, 57, 59, 52, 57, 60]
+static mr_tune_bass : [u64; 80] = [38, 43, 42, 40, 47, 43, 45, 45, 38, 42, 43, 43, 40, 45, 38, 38, 41, 40, 38, 36, 45, 43, 41, 43, 41, 45, 38, 40, 41, 43, 45, 45, 43, 36, 40, 42, 43, 36, 45, 38, 40, 36, 47, 45, 41, 36, 38, 43, 38, 34, 36, 43, 38, 36, 34, 33, 38, 38, 41, 40, 34, 43, 33, 38, 40, 37, 45, 47, 44, 45, 42, 47, 37, 44, 45, 44, 42, 47, 40, 40]
+static mr_tune_pad : [u64; 240] = [57, 62, 66, 59, 62, 66, 57, 62, 69, 59, 62, 67, 54, 62, 66, 55, 59, 66, 57, 62, 64, 57, 61, 64, 57, 64, 66, 57, 61, 66, 59, 62, 67, 59, 64, 67, 55, 59, 66, 57, 62, 64, 57, 62, 66, 54, 57, 64, 53, 57, 64, 52, 55, 62, 53, 57, 64, 52, 55, 59, 52, 57, 60, 55, 59, 62, 53, 57, 60, 55, 60, 62, 53, 57, 64, 52, 57, 60, 53, 60, 64, 52, 55, 62, 53, 57, 60, 55, 59, 62, 52, 57, 59, 52, 57, 60, 59, 62, 64, 52, 55, 59, 55, 59, 62, 57, 62, 66, 59, 62, 67, 55, 62, 64, 55, 60, 64, 57, 62, 67, 55, 59, 66, 55, 59, 64, 55, 62, 67, 57, 60, 64, 57, 60, 64, 55, 60, 64, 57, 60, 67, 59, 62, 67, 57, 62, 64, 57, 62, 65, 57, 60, 65, 58, 62, 64, 57, 62, 69, 55, 60, 64, 53, 57, 62, 52, 57, 62, 53, 57, 64, 55, 59, 62, 57, 60, 65, 55, 60, 64, 53, 58, 62, 55, 58, 62, 52, 57, 62, 57, 62, 64, 56, 59, 64, 56, 59, 64, 56, 61, 64, 54, 59, 64, 59, 64, 68, 57, 59, 64, 57, 61, 64, 54, 59, 63, 56, 61, 64, 56, 59, 63, 57, 61, 64, 56, 59, 64, 57, 61, 66, 57, 59, 64, 56, 59, 64, 56, 59, 66]
 -- The melodies in eighths over the chords: a note, 0 to hold, 1 to let go.
-static mr_tune_lead : [u64; 256] = [78, 0, 0, 0, 76, 0, 74, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 74, 0, 76, 0, 78, 0, 76, 0, 0, 0, 0, 0, 1, 0, 78, 0, 0, 0, 81, 0, 0, 0, 78, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 73, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 74, 0, 76, 0, 78, 0, 0, 0, 73, 0, 0, 0, 74, 0, 0, 0, 0, 0, 1, 0, 0, 0, 71, 0, 76, 0, 79, 0, 78, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 72, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 71, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 77, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 72, 0, 74, 0, 0, 0, 71, 0, 0, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 67, 0, 71, 0, 0, 0, 0, 0, 0, 0, 69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]
+static mr_tune_lead : [u64; 640] = [78, 0, 0, 0, 76, 0, 74, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 74, 0, 76, 0, 78, 0, 76, 0, 0, 0, 0, 0, 1, 0, 78, 0, 0, 0, 81, 0, 0, 0, 78, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 73, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 74, 0, 76, 0, 78, 0, 0, 0, 73, 0, 0, 0, 74, 0, 0, 0, 0, 0, 1, 0, 0, 0, 71, 0, 76, 0, 79, 0, 78, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 69, 0, 72, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 76, 0, 0, 0, 74, 0, 0, 0, 71, 0, 0, 0, 72, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 72, 0, 0, 0, 77, 0, 0, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 72, 0, 74, 0, 0, 0, 71, 0, 0, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 67, 0, 71, 0, 0, 0, 0, 0, 0, 0, 69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 74, 0, 0, 71, 0, 0, 67, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 71, 0, 74, 0, 76, 0, 74, 0, 0, 0, 0, 0, 1, 0, 79, 0, 0, 78, 0, 0, 74, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 72, 0, 71, 0, 69, 0, 67, 0, 0, 0, 69, 0, 0, 0, 71, 0, 0, 0, 0, 0, 1, 0, 0, 0, 74, 0, 0, 71, 0, 0, 79, 0, 0, 0, 76, 0, 74, 0, 72, 0, 0, 0, 0, 0, 1, 0, 0, 0, 76, 0, 0, 0, 72, 0, 74, 0, 0, 0, 71, 0, 67, 0, 69, 0, 0, 0, 0, 0, 0, 0, 67, 0, 0, 0, 0, 0, 1, 0, 69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 72, 0, 0, 0, 70, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 69, 0, 0, 0, 67, 0, 0, 0, 0, 0, 0, 0, 65, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 67, 0, 0, 0, 71, 0, 0, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 67, 0, 65, 0, 0, 0, 0, 0, 62, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 64, 0, 0, 0, 0, 0, 62, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 71, 0, 73, 0, 76, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 73, 0, 71, 0, 66, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 68, 0, 71, 0, 73, 0, 0, 0, 71, 0, 0, 0, 69, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 76, 0, 0, 0, 75, 0, 0, 0, 71, 0, 0, 0, 73, 0, 0, 0, 0, 0, 1, 0, 0, 0, 68, 0, 0, 0, 71, 0, 69, 0, 0, 0, 0, 0, 68, 0, 66, 0, 0, 0, 0, 0, 0, 0, 68, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 1, 0]
 
 proc mr_noise_next() -> f64 in any
     return mr_unit(&mr_fx_rng) * 2.0 - 1.0
@@ -265,6 +284,21 @@ proc mr_fx_make_more() in any
     mr_fx_begin(MR_FX_SPARK, 2.0)
     mr_fx_tone(MR_FX_SPARK, 0.0, 1.5, 587.0, 659.0, 622.0, 0.45, 0.17)
     mr_fx_tone(MR_FX_SPARK, 0.4, 1.55, 494.0, 440.0, 466.0, 0.5, 0.17)
+    -- From far out: two long tones, the second a little higher, as if somebody tried to say the same.
+    mr_fx_begin(MR_FX_FAR, 3.4)
+    mr_fx_tone(MR_FX_FAR, 0.0, 1.7, 659.0, 554.0, 440.0, 0.5, 0.15)
+    mr_fx_tone(MR_FX_FAR, 1.5, 1.8, 698.0, 587.0, 494.0, 0.6, 0.11)
+    -- A dune hums on one low tone that swells, trembles a little and goes.
+    mr_fx_begin(MR_FX_DUNE, 3.0)
+    mr_fx_tone(MR_FX_DUNE, 0.0, 2.9, 144.0, 147.0, 143.0, 1.1, 0.30)
+    mr_fx_tone(MR_FX_DUNE, 0.1, 2.7, 150.5, 151.0, 149.0, 1.2, 0.20)
+    mr_fx_tone(MR_FX_DUNE, 0.3, 2.2, 293.0, 294.0, 290.0, 0.9, 0.07)
+    mr_fx_begin(MR_FX_GLASS, 2.2)
+    mr_fx_tone(MR_FX_GLASS, 0.0, 2.1, 523.3, 523.3, 523.3, 0.55, 0.15)
+    mr_fx_tone(MR_FX_GLASS, 0.1, 1.9, 784.0, 784.0, 784.0, 0.70, 0.05)
+    mr_fx_begin(MR_FX_DROP, 0.70)
+    mr_fx_tone(MR_FX_DROP, 0.0, 0.14, 420.0, 560.0, 900.0, 0.02, 0.26)
+    mr_fx_tone(MR_FX_DROP, 0.12, 0.55, 880.0, 840.0, 820.0, 0.05, 0.07)
 end
 
 -- Starts the mixer where the session is shown: the viewers when they hold it, else the machine's speakers, and the viewers when it has none; the destinations that play.
@@ -292,6 +326,9 @@ proc mr_music_init() in any
     opl_write(&mr_opl, 0x01, 0x20)
     mr_tune_on <- false
     mr_tune <- MR_T_DAY
+    mr_tune_want <- MR_T_DAY
+    mr_tune_cut <- false
+    mr_lab_rest <- 0
     mr_tune_left <- 48000
 end
 
@@ -378,42 +415,67 @@ proc mr_tune_tick() in any
     mr_tune_step += 1
 end
 
--- The music's next moment: an eighth of the piece, its end with a long silence after it, or the next piece by the hour.
-proc mr_music_next(night: bool) in any
+-- Lets go of every note and rests for secs seconds.
+proc mr_tune_rest(secs: u64) in any
+    for c in 0 .. OPL_CHANNELS do mr_note_off(c) end
+    mr_tune_on <- false
+    mr_tune_left <- secs * AM_RATE
+end
+
+-- The music's next moment: an eighth of the piece, its end with a long silence after it, or the next piece, the one asked for; at the mouth of a cave a piece ends with the chord it is in.
+proc mr_music_next(want: u64) in any
+    if mr_tune_on and mr_tune_cut and mr_tune_step % 8 == 0 then
+        mr_tune_cut <- false
+        mr_tune_rest(MR_STILL_CUT)
+        return
+    end
     if mr_tune_on and mr_tune_step < MR_TUNE_STEPS then
         mr_tune_tick()
         mr_tune_left <- mr_tune_frames[mr_tune]
         return
     end
     if mr_tune_on then
-        for c in 0 .. OPL_CHANNELS do mr_note_off(c) end
-        mr_tune_on <- false
-        mr_tune_left <- (MR_STILL + mr_next(&mr_fx_rng) % MR_STILL_MORE) * AM_RATE
+        if mr_tune == MR_T_LAB then mr_lab_rest <- MR_STILL_SAME * AM_RATE end
+        mr_tune_rest(MR_STILL + mr_next(&mr_fx_rng) % MR_STILL_MORE)
         return
     end
-    if night then mr_tune_begin(MR_T_NIGHT) else mr_tune_begin(MR_T_DAY) end
+    mr_tune_cut <- false
+    mr_tune_begin(want)
     mr_tune_left <- 0
 end
 
--- Keeps the sound fed: the mixer's frames with the synthesizer added at the music's volume, each eighth of the piece played at its frame, so the tempo holds however the frames come.
-proc mr_sound_pump(now: u64, night: bool) in any
+-- Follows the place: in and out of a cave the music changes soon, and the lab has its own piece when it was quiet before.
+proc mr_tune_follow(want: u64, n: u64) in any
+    if mr_lab_rest > n then mr_lab_rest -= n else mr_lab_rest <- 0 end
+    if want == mr_tune_want then return end
+    if want == MR_T_CAVE or mr_tune_want == MR_T_CAVE then
+        if mr_tune_on then mr_tune_cut <- true elif mr_tune_left > MR_STILL_CUT * AM_RATE then mr_tune_left <- MR_STILL_CUT * AM_RATE end
+    elif want == MR_T_LAB and not mr_tune_on and mr_lab_rest == 0 and mr_tune_left > MR_STILL_LAB * AM_RATE then
+        mr_tune_left <- MR_STILL_LAB * AM_RATE
+    end
+    mr_tune_want <- want
+end
+
+-- Keeps the sound fed: the mixer's frames with the synthesizer added at the music's volume, each eighth of the piece played at its frame, so the tempo holds however the frames come; want is the piece that suits the place and the hour.
+proc mr_sound_pump(now: u64, want: u64) in any
     mr_sound_follow(now)
     if not mr_sound_on then return end
     if mr_pump_last != 0 and now - mr_pump_last > mr_pump_gap then mr_pump_gap <- now - mr_pump_last end
     mr_pump_last <- now
     n = am_due(&mr_mix_rec)
     if n == 0 then return end
-    mr_sound_fill(n, night)
+    mr_sound_fill(n, want)
     am_send(&mr_mix_rec, n)
 end
 
 -- Mixes n frames of the voices and the music.
-proc mr_sound_fill(n: u64, night: bool) in any
+proc mr_sound_fill(n: u64, want: u64) in any
     am_mix(&mr_mix_rec, n)
+    mr_tune_follow(want, n)
     gain = (MR_MUSIC_GAIN as u64 * mr_music_vol / MR_VOL_UNITY) as i32
     var done: u64 = 0
     while done < n do
-        while mr_tune_left == 0 do mr_music_next(night) end
+        while mr_tune_left == 0 do mr_music_next(want) end
         var k = n - done
         if k > mr_tune_left then k <- mr_tune_left end
         mr_tune_left -= k
@@ -466,4 +528,18 @@ proc mr_gusts(now: u64) in any
     if now < mr_gust_at then return end
     mr_gust_at <- now + 20000 + mr_next(&mr_fx_rng) % 50000
     mr_fx_play(MR_FX_GUST, 80 + mr_next(&mr_fx_rng) % 40, 60 + mr_next(&mr_fx_rng) % 50, 60 + mr_next(&mr_fx_rng) % 136)
+end
+
+-- A dune hums under somebody who sets its sand going, always in the same key, and then it needs its time.
+proc mr_dune_hum(now: u64, loud: u64) in any
+    if now < mr_dune_at then return end
+    mr_dune_at <- now + 24000 + mr_next(&mr_fx_rng) % 40000
+    mr_fx_play(MR_FX_DUNE, 100, loud, 90 + mr_next(&mr_fx_rng) % 76)
+end
+
+-- Every now and then a drop falls somewhere into the still water.
+proc mr_drops(now: u64) in any
+    if now < mr_drop_at then return end
+    mr_drop_at <- now + 7000 + mr_next(&mr_fx_rng) % 13000
+    mr_fx_play(MR_FX_DROP, 84 + mr_next(&mr_fx_rng) % 30, 70 + mr_next(&mr_fx_rng) % 50, 40 + mr_next(&mr_fx_rng) % 176)
 end

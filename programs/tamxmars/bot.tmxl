@@ -696,11 +696,12 @@ proc mr_bot_job(w: @MrWorld, k: u64) in any
             end
         end
         mr_bot_use(w)
-    case MR_JK_SENSOR, MR_JK_CAVE, MR_JK_HOME, MR_JK_PLANT then
+    case MR_JK_CAVE then mr_bot_deep(w, j[MR_J_WHAT])
+    case MR_JK_SENSOR, MR_JK_HOME, MR_JK_PLANT then
         if mr_bot_go(w, mr_job_x(j, 0), mr_job_z(j, 0), 2.4) then mr_bot_use(w) end
     case MR_JK_PROBE then
         if not mr_bot_go(w, mr_job_x(j, 1), mr_job_z(j, 1), 4.0) then return end
-        mr_scan_here()
+        mr_scan_here(w)
         mr_bot_wait(w, 3.0)
         if j[MR_J_STEP] == 1 and mr_bot_go(w, mr_job_x(j, 0), mr_job_z(j, 0), 2.4) then mr_bot_use(w) end
     case MR_JK_TRACKS, MR_JK_PANELS then
@@ -761,7 +762,63 @@ end
 proc mr_bot_tale(w: @MrWorld) in any
     t = mr_tale_now(mr_day)
     if t == MR_NONE or mr_tale_kind[t] != MR_TK_PLACE or not mr_region_open(mr_tale_what[t]) then return end
-    if mr_bot_go(w, mr_tale_x[t], mr_tale_z[t], 3.0) then mr_bot_use(w) end
+    if mr_tale_what[t] == MR_R_LAVA then
+        mr_bot_deep(w, mr_tale_pit)
+    elif mr_bot_go(w, mr_tale_x[t], mr_tale_z[t], 3.0) then
+        mr_bot_use(w)
+    end
+end
+
+-- Goes along the path of the cave to a place in it and stands there.
+proc mr_bot_below(w: @MrWorld, to: u64, x: f64, z: f64, near: f64) in any
+    if not mr_bot_live then
+        mr_bot_pass(w, mr_bot_far(x, z) * MR_BOT_BEND / MR_BOT_WALK * mr_bot_pace, MR_BOT_WALK)
+        mr_walker_place(w, x, z, 0.0)
+        return
+    end
+    for q in 0 .. 60 do
+        mr_room_clear(mr_me.x, mr_me.z)
+        at = mr_room_at
+        if at + 4 >= to and at <= to + 4 then break end
+        var next = at + 4
+        if at > to then next <- at - 4 end
+        mr_bot_walk(w, mr_rp_x[next], mr_rp_z[next], 1.2, 400)
+        if mr_bot_home then return end
+    end
+    mr_bot_walk(w, x, z, near, 900)
+end
+
+-- Visits cave p: the spot where one measures or looks, the wonder, and what lies there as long as the baskets have room, and out again.
+proc mr_bot_deep(w: @MrWorld, p: u64) in any
+    if not mr_bot_go(w, mr_mouth_x[p], mr_mouth_z[p], 1.6) then return end
+    mr_cave_enter(w, p)
+    mr_bot_below(w, mr_hall_from + 5, mr_spot_x, mr_spot_z, 1.6)
+    if not mr_bot_home then mr_bot_use(w) end
+    mr_bot_below(w, (mr_hall_from + mr_hall_to) / 2, mr_wonder_x, mr_wonder_z, 1.6)
+    if not mr_bot_home then mr_wonder_use(w) end
+    for i in 0 .. MR_DEEP_FINDS do
+        f = &mr_find[MR_FINDS + i]
+        if mr_bot_home or not mr_find_there(MR_FINDS + i, mr_day) or mr_g[MR_G_CARGO_N] >= mr_cargo_room() then continue end
+        mr_room_clear(f.x, f.z)
+        mr_bot_below(w, mr_room_at, f.x, f.z, 1.3)
+        mr_pick(w, MR_FINDS + i, mr_day)
+        mr_bot_wait(w, 3.0)
+    end
+    if mr_bot_home then return end
+    mr_bot_below(w, MR_ROOM_OUT, mr_rp_x[MR_ROOM_OUT], mr_rp_z[MR_ROOM_OUT], 1.6)
+    mr_cave_leave(w)
+    mr_bot_wait(w, 2.0)
+end
+
+-- What the bot does at the end of a day before the door: a stone for the pattern, a look at a sign, the feast when it is laid.
+proc mr_bot_evening(w: @MrWorld) in any
+    if mr_stones_open() and mr_next(&mr_bot_rng) % 3 != 0 then mr_stones_lay() end
+    s = mr_sign_now()
+    if s != MR_NONE then mr_sign_note(s) end
+    if not mr_feast_due() then return end
+    mr_hour <- mr_maxf(mr_hour, MR_FEAST_FROM)
+    mr_feast_begin()
+    mr_feast_close()
 end
 
 -- Plays one day from the morning at the door to the sleep behind it.
@@ -777,6 +834,8 @@ proc mr_bot_day(w: @MrWorld) in any
         mr_bot_lab(w)
     else
         mr_bot_tale(w)
+        -- With lights, a cave now and then for its own sake.
+        if mr_up_has(MR_UP_LIGHTS) and mr_next(&mr_bot_rng) % 6 == 0 then mr_bot_deep(w, mr_next(&mr_bot_rng) % MR_PITS) end
         first = mr_next(&mr_bot_rng) % MR_JOBS
         for i in 0 .. mr_leastu(mr_bot_jobs, MR_JOBS) do
             if not mr_bot_done() and mr_hour < 15.5 then mr_bot_job(w, (first + i) % MR_JOBS) end
@@ -790,6 +849,7 @@ proc mr_bot_day(w: @MrWorld) in any
     mr_bot_go(w, w.base_x, w.base_z + 1.2, 1.5)
     mr_bot_home <- false
     mr_mode <- MR_M_FOOT
+    if mr_hour > 5.0 then mr_bot_evening(w) end
     mr_ti_n <- 0
     mr_sleep_pass(w)
     mr_wake_place(w)
@@ -803,7 +863,7 @@ proc mr_blind_day(w: @MrWorld, d: u64) in any
         n = mr_save_write(&mr_bot_rec, &mr_g[0], &mr_bot_file[0])
         if mr_save_read(&mr_bot_file[0], n, &mr_bot_rec, &mr_bot_g[0]) != MR_SV_GOOD then mr_bot_helped += 1000 end
         mr_save_give(w, &mr_bot_rec, &mr_bot_g[0])
-        mr_night_come(w.seed, MR_BLIND_DATE + 1)
+        mr_night_pass(w, MR_BLIND_DATE + 1)
     end
     mr_bot_day(w)
 end

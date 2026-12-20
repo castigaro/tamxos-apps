@@ -1,0 +1,548 @@
+-- TamX Mars' caves as one sees them: rough walls around the path, a floor of stones, and for each of the three its own light – glass that answers whoever stands still, a garden of moss under a hole in the roof, a lake that mirrors everything and one light more. Without the rover's headlights, from which the suit has its own lamp too, only the first steps show. It only fills raster.tmxl's lists.
+
+use "regions.tmxl"
+use "caves.tmxl"
+
+-- A ring of the wall has this many points, from below the floor on one side over the roof to the other.
+const MR_RIB: u64 = 17
+const MR_DEEP_FAR: f64 = 52.0
+const MR_DEEP_CELLS: u64 = 4096
+-- The seconds a print glows in the moss.
+const MR_GLOW_SECS: f64 = 9.0
+
+static mr_rib_x : [f32; 1904]
+static mr_rib_y : [f32; 1904]
+static mr_rib_z : [f32; 1904]
+static mr_rib_seed : u64
+static mr_rib_cave : u64 = 99
+-- The floor's cells that can show.
+static mr_tread : [u16; MR_DEEP_CELLS]
+static mr_treads : u64
+-- The daylight as it comes in from outside.
+static mr_day_r : f64
+static mr_day_g : f64
+static mr_day_b : f64
+static mr_glass_tone : [u32; 4] = [0x54DCCC, 0x8C7CF0, 0x5CB4F8, 0xC88CF0]
+static mr_wall_tone : [u32; 3] = [0x6C6088, 0x84685C, 0x5C748C]
+static mr_tread_tone : [u32; 3] = [0x74688C, 0x8C7460, 0x687C90]
+static mr_gloom : [u32; 3] = [0x100C1E, 0x130F0D, 0x070E17]
+
+-- Works out the walls' points and the floor's cells of the room that stands; kept until another one does.
+proc mr_ribs_make(w: @MrWorld) in any
+    if mr_rib_seed == w.seed and mr_rib_cave == mr_room_cave then return end
+    mr_rib_seed <- w.seed
+    mr_rib_cave <- mr_room_cave
+    for i in 0 .. mr_room_n do
+        s = mr_sin(mr_rp_yaw[i])
+        c = mr_cos(mr_rp_yaw[i])
+        for j in 0 .. MR_RIB do
+            a = -0.42 + (MR_PI + 0.84) * j as f64 / (MR_RIB - 1) as f64
+            rough = (mr_stir(i * 64 + j + mr_room_cave * 9001) & 63) as f64 / 63.0
+            ca = mr_cos(a)
+            -- The walls stand upright below and bend into the roof above.
+            var side = float.sqrt(mr_absf(ca))
+            if ca < 0.0 then side <- -side end
+            lat = side * (mr_rp_r[i] + 0.15 + rough * (0.35 + mr_rp_r[i] * 0.09))
+            k = i * MR_RIB + j
+            mr_rib_x[k] <- (mr_rp_x[i] + c * lat) as f32
+            mr_rib_z[k] <- (mr_rp_z[i] - s * lat) as f32
+            mr_rib_y[k] <- (mr_rp_y[i] + mr_sin(a) * mr_rp_h[i] * (1.0 + rough * 0.13)) as f32
+        end
+    end
+    mr_treads <- 0
+    for j in 0 .. MR_ROOM_SIDE - 1 do
+        for i in 0 .. MR_ROOM_SIDE - 1 do
+            if mr_treads >= MR_DEEP_CELLS then break end
+            if mr_room_clear(mr_room_x0 + i as f64 + 0.5, mr_room_z0 + j as f64 + 0.5) < -1.6 then continue end
+            mr_tread[mr_treads] <- (j * MR_ROOM_SIDE + i) as u16
+            mr_treads += 1
+        end
+    end
+end
+
+-- The light below: the gloom of the cave instead of sky and haze, the lamp of the suit, the daylight at the mouth and the cave's own lights.
+proc mr_deep_light(w: @MrWorld) in any
+    mr_light_at(mr_hour)
+    mr_weather_light()
+    day = 1.0 - 0.86 * mr_night
+    mr_day_r <- (mr_hz_r + 40.0) / 255.0 * day
+    mr_day_g <- (mr_hz_g + 40.0) / 255.0 * day
+    mr_day_b <- (mr_hz_b + 50.0) / 255.0 * (day + 0.10 * mr_night)
+    lit = mr_up_has(MR_UP_LIGHTS)
+    gloom = mr_gloom[mr_room_kind]
+    mr_hz_r <- mr_red(gloom)
+    mr_hz_g <- mr_green(gloom)
+    mr_hz_b <- mr_blue(gloom)
+    mr_zn_r <- mr_hz_r * 0.6
+    mr_zn_g <- mr_hz_g * 0.6
+    mr_zn_b <- mr_hz_b * 0.6
+    mr_gl_r <- 0.0
+    mr_gl_g <- 0.0
+    mr_gl_b <- 0.0
+    mr_sun_x <- 0.0
+    mr_sun_y <- -1.0
+    mr_sun_z <- 0.0
+    mr_sun_r <- 0.0
+    mr_sun_g <- 0.0
+    mr_sun_b <- 0.0
+    mr_haze <- 46.0
+    var k = 1.0
+    if not lit then
+        k <- 0.16
+        mr_haze <- 13.0
+    end
+    match mr_room_kind
+    case MR_CV_GLASS then
+        mr_amb_r <- 0.20 * k
+        mr_amb_g <- 0.18 * k
+        mr_amb_b <- 0.30 * k
+    case MR_CV_GARDEN then
+        mr_amb_r <- 0.20 * k
+        mr_amb_g <- 0.19 * k
+        mr_amb_b <- 0.17 * k
+    else
+        mr_amb_r <- 0.13 * k
+        mr_amb_g <- 0.18 * k
+        mr_amb_b <- 0.27 * k
+    end
+    mr_night <- 1.0
+    mr_clear <- 0.0
+    mr_aurora <- 0.0
+    mr_lamps <- 0
+    p = &mr_me
+    if lit then
+        mr_lamp_add(p.x, p.y + 1.9, p.z, 25.0, 1.15, 1.05, 0.88, mr_sin(p.yaw), mr_cos(p.yaw), true)
+        -- The light around the figure is faint where the day still comes in.
+        dx = p.x - mr_rp_x[0]
+        dz = p.z - mr_rp_z[0]
+        s = mr_clampf(float.sqrt(dx * dx + dz * dz) / 16.0, 0.15, 1.0)
+        mr_lamp_add(mr_lerpf(p.x, mr_cam_x, 0.35), p.y + 2.3, mr_lerpf(p.z, mr_cam_z, 0.35), 10.0, 0.60 * s, 0.56 * s, 0.50 * s, 0.0, 0.0, false)
+    else
+        mr_lamp_add(mr_lerpf(p.x, mr_cam_x, 0.30), p.y + 1.8, mr_lerpf(p.z, mr_cam_z, 0.30), 4.2, 0.30, 0.28, 0.25, 0.0, 0.0, false)
+    end
+    mr_lamp_add(mr_rp_x[0], mr_rp_y[0] + 2.2, mr_rp_z[0], 15.0, mr_day_r * 1.5, mr_day_g * 1.5, mr_day_b * 1.5, 0.0, 0.0, false)
+    if not lit then return end
+    match mr_room_kind
+    case MR_CV_GLASS then mr_glass_lamps()
+    case MR_CV_GARDEN then
+        y = mr_room_floor(mr_hall_x, mr_hall_z)
+        mr_lamp_add(mr_hall_x, y + 5.5, mr_hall_z, 16.0, mr_day_r * 1.15, mr_day_g * 1.10, mr_day_b * 1.0, 0.0, 0.0, false)
+        mr_lamp_add(mr_hall_x, y + 1.6, mr_hall_z, 9.5, 0.08, 0.24, 0.11, 0.0, 0.0, false)
+    else
+        mr_lamp_add(mr_hall_x, mr_lake_y + 5.0, mr_hall_z, 17.0, 0.16, 0.34, 0.52, 0.0, 0.0, false)
+        mr_lamp_add(mr_hall_x, mr_lake_y + 0.6, mr_hall_z, 9.0, 0.10, 0.24, 0.34, 0.0, 0.0, false)
+    end
+end
+
+-- The glass that shines nearest to the figure lights what stands around it.
+proc mr_glass_lamps() in any
+    for n in 0 .. 5 do
+        var best = 900.0
+        var at = MR_NONE
+        for i in 0 .. mr_bodies do
+            b = &mr_body[i]
+            if b.r < 0.6 or (b.grain >> 40) % 5 == n then continue end
+            dx = b.x - mr_me.x
+            dz = b.z - mr_me.z
+            d = dx * dx + dz * dz
+            var taken = false
+            for q in 0 .. mr_lamps do
+                if mr_lamp[q].x == b.x and mr_lamp[q].z == b.z then taken <- true end
+            end
+            if taken or d >= best then continue end
+            best <- d
+            at <- i
+        end
+        if at == MR_NONE then return end
+        b = &mr_body[at]
+        c = mr_glass_tone[b.grain & 3]
+        k = (0.34 + 0.80 * mr_body_shines(at)) / 255.0
+        mr_lamp_add(b.x, b.y + b.h * 0.5, b.z, 5.5 + b.h, mr_red(c) * k, mr_green(c) * k, mr_blue(c) * k, 0.0, 0.0, false)
+    end
+end
+
+-- A face of the room from four of the points set, seen from inside: (cx, cy, cz) is a point in the room.
+proc mr_room_face(a: u64, b: u64, c: u64, d: u64, cx: f64, cy: f64, cz: f64, base: u32, glow: f64) in any
+    -- Outside is where the room is, so the body it belongs to lies behind it.
+    mr_ox <- mr_wx[a] * 2.0 - cx
+    mr_oy <- mr_wy[a] * 2.0 - cy
+    mr_oz <- mr_wz[a] * 2.0 - cz
+    if not mr_faces(a, b, c) and not mr_faces(a, c, d) then return end
+    k = mr_lit(base, mr_nx, mr_ny, mr_nz, (mr_wx[a] + mr_wx[c]) * 0.5, (mr_wy[a] + mr_wy[c]) * 0.5, (mr_wz[a] + mr_wz[c]) * 0.5, glow)
+    mr_three(a, b, c, k)
+    mr_three(a, c, d, k)
+end
+
+-- The walls and the roof between the points from and to of the path.
+proc mr_draw_walls(from: u64, to: u64) in any
+    mr_at(0.0, 0.0, 0.0)
+    tone = mr_wall_tone[mr_room_kind]
+    var have = MR_NONE
+    for i in from .. to do
+        r = mr_rp_r[i]
+        h = mr_rp_h[i]
+        my = mr_rp_y[i] + h * 0.4
+        var sy = my
+        if mr_flip then sy <- mr_flip_y * 2.0 - my end
+        if mr_far(mr_rp_x[i], mr_rp_z[i], mr_cam_x, mr_cam_z, MR_DEEP_FAR) or not mr_seen(mr_rp_x[i], sy, mr_rp_z[i], mr_maxf(r, h) + 1.6) then
+            have <- MR_NONE
+            continue
+        end
+        -- Two rings of points take turns in the list.
+        near = (i & 1) * MR_RIB
+        next = MR_RIB - near
+        for q in 0 .. 2 do
+            if q == 0 and have == i then continue end
+            ring = (i + q) * MR_RIB
+            var at = near
+            if q == 1 then at <- next end
+            for j in 0 .. MR_RIB do mr_v(at + j, mr_rib_x[ring + j] as f64, mr_rib_y[ring + j] as f64, mr_rib_z[ring + j] as f64) end
+        end
+        have <- i + 1
+        open = mr_room_kind == MR_CV_GARDEN and not mr_far(mr_rp_x[i], mr_rp_z[i], mr_hall_x, mr_hall_z, 2.3)
+        for j in 0 .. MR_RIB - 1 do
+            -- The hole in the garden's roof.
+            if open and j >= 7 and j < 9 then continue end
+            g = mr_stir(i * 40 + j * 7 + mr_room_cave) & 31
+            var base = mr_scale(tone, 0.80 + g as f64 * 0.013)
+            if mr_room_kind == MR_CV_GARDEN and (i + j / 3) % 9 == 0 then base <- mr_mix(base, 0xD8B040, 90) end
+            mr_room_face(near + j, near + j + 1, next + j + 1, next + j, mr_rp_x[i], sy, mr_rp_z[i], base, 0.0)
+        end
+    end
+end
+
+-- The floor: two faces to a square metre, green where the garden grows, and open where the lake is deep.
+proc mr_draw_treads() in any
+    tone = mr_tread_tone[mr_room_kind]
+    f = &mr_room_f[0]
+    lake = mr_room_kind == MR_CV_LAKE
+    garden = mr_room_kind == MR_CV_GARDEN
+    mr_at(0.0, 0.0, 0.0)
+    for q in 0 .. mr_treads do
+        k = mr_tread[q] as u64
+        x = mr_room_x0 + (k % MR_ROOM_SIDE) as f64
+        z = mr_room_z0 + (k / MR_ROOM_SIDE) as f64
+        dx = x + 0.5 - mr_cam_x
+        dz = z + 0.5 - mr_cam_z
+        d2 = dx * dx + dz * dz
+        if d2 > MR_DEEP_FAR * MR_DEEP_FAR or dx * mr_fd_x + dz * mr_fd_z < -4.0 then continue end
+        ha = f[k] as f64
+        hb = f[k + 1] as f64
+        hc = f[k + MR_ROOM_SIDE] as f64
+        hd = f[k + MR_ROOM_SIDE + 1] as f64
+        -- The shore has a ring of its own.
+        if lake and not mr_far(x + 0.5, z + 0.5, mr_hall_x, mr_hall_z, MR_LAKE_R + 1.1) then continue end
+        if not mr_seen(x + 0.5, ha, z + 0.5, 1.2) then continue end
+        mr_v(0, x, ha, z)
+        mr_v(1, x + 1.0, hb, z)
+        mr_v(2, x, hc, z + 1.0)
+        mr_v(3, x + 1.0, hd, z + 1.0)
+        g = mr_stir(k + 5)
+        var base = mr_scale(tone, 0.84 + (g & 31) as f64 * 0.011)
+        var glow = 0.0
+        if garden then
+            e = mr_soft((MR_GARDEN_R + 0.6 - float.sqrt((x + 0.5 - mr_hall_x) * (x + 0.5 - mr_hall_x) + (z + 0.5 - mr_hall_z) * (z + 0.5 - mr_hall_z))) / 1.8)
+            if e > 0.0 then
+                base <- mr_mix(base, mr_mix(0x4C9048, 0x78B458, ((g >> 8) & 127) as u32), (e * 240.0) as u32)
+                glow <- 0.05 * e
+            end
+        end
+        mr_inside(x + 0.5, ha - 4.0, z + 0.5)
+        if mr_faces(0, 1, 2) then mr_three(0, 1, 2, mr_lit(base, mr_nx, mr_ny, mr_nz, x + 0.33, ha, z + 0.33, glow)) end
+        if mr_faces(1, 3, 2) then mr_three(1, 3, 2, mr_lit(mr_scale(base, 0.95), mr_nx, mr_ny, mr_nz, x + 0.67, hd, z + 0.67, glow)) end
+    end
+end
+
+-- What stands in the room: stems of glass, columns of basalt or pillars that the water left.
+proc mr_draw_bodies() in any
+    for i in 0 .. mr_bodies do
+        b = &mr_body[i]
+        var sy = b.y + b.h * 0.5
+        if mr_flip then sy <- mr_flip_y * 2.0 - sy end
+        if mr_far(b.x, b.z, mr_cam_x, mr_cam_z, 44.0) or not mr_seen(b.x, sy, b.z, b.h * 0.7 + 1.0) then continue end
+        mr_at(b.x, b.y, b.z)
+        mr_turn_y((b.grain & 255) as f64 * 0.0246)
+        match mr_room_kind
+        case MR_CV_GLASS then
+            shine = mr_body_shines(i)
+            glow = 0.30 + 0.66 * shine + 0.04 * mr_sin(mr_sway * 0.8 + i as f64)
+            tone = mr_glass_tone[b.grain & 3]
+            mr_gem(0.0, 0.0, b.h, b.r * 0.46, 0.06, 0.0, tone, glow)
+            mr_gem(b.r * 0.40, b.r * 0.20, b.h * 0.62, b.r * 0.34, 0.34, 1.1, mr_mix(tone, 0xFFFFFF, 50), glow)
+            mr_gem(-b.r * 0.42, b.r * 0.12, b.h * 0.48, b.r * 0.30, 0.42, 4.9, mr_mix(tone, 0x4030A0, 60), glow)
+            if b.r > 0.7 then mr_gem(0.0, -b.r * 0.46, b.h * 0.36, b.r * 0.28, 0.50, 3.3, tone, glow) end
+        case MR_CV_GARDEN then mr_columns(b.r, b.h * 1.1, 6, b.grain & 0xFFFF, 6)
+        else
+            tone = mr_mix(0xA8B4C0, 0x7C90A8, ((b.grain >> 9) & 127) as u32)
+            -- Drop upon drop: each length a little beside the one below.
+            var y0 = -0.3
+            var r0 = b.r
+            for k in 0 .. 4 do
+                g = mr_stir(b.grain + k)
+                y1 = b.h * (0.22 + k as f64 * 0.26)
+                r1 = b.r * (0.66 - k as f64 * 0.20 + (g & 7) as f64 * 0.012)
+                mr_move(((g >> 4) & 7) as f64 * 0.010 - 0.035, 0.0, ((g >> 8) & 7) as f64 * 0.010 - 0.035)
+                mr_tube(0.0, 0.0, y0, r0, r0 * 0.9, y1, r1, r1 * 0.94, 7, mr_mix(tone, 0xDCE8F0, (k * 26) as u32), 0.0, 1)
+                y0 <- y1 - 0.02
+                r0 <- r1
+            end
+            mr_tube(b.r * 0.7, b.r * 0.3, -0.2, b.r * 0.46, b.r * 0.46, b.h * 0.26, 0.05, 0.05, 6, tone, 0.0, 0)
+        end
+    end
+end
+
+-- What hangs from the great hall's roof: cones of stone over the lake, glass in the forest, long green threads around the garden's hole.
+proc mr_draw_hangers() in any
+    mid = (mr_hall_from + mr_hall_to) / 2
+    cx = mr_rp_x[mid]
+    cz = mr_rp_z[mid]
+    if mr_far(cx, cz, mr_cam_x, mr_cam_z, 48.0) then return end
+    for i in 0 .. 22 do
+        g = mr_stir(i * 13 + mr_room_cave * 77 + 3)
+        a = (g & 255) as f64 * 0.02464
+        q = float.sqrt(((g >> 8) & 255) as f64 / 255.0) * (mr_hall_r - 1.6)
+        if mr_room_kind == MR_CV_GARDEN then
+            if i > 12 then return end
+            x = mr_hall_x + mr_sin(a) * (2.3 + ((g >> 8) & 7) as f64 * 0.12)
+            z = mr_hall_z + mr_cos(a) * (2.3 + ((g >> 8) & 7) as f64 * 0.12)
+            long = 2.0 + ((g >> 16) & 15) as f64 * 0.28
+            top = mr_room_roof(x, z) + 0.6
+            mr_at(x, top, z)
+            mr_turn_x(mr_sin(mr_sway * 0.5 + i as f64) * 0.04)
+            mr_box(0.0, -long * 0.5, 0.0, 0.025, long * 0.5, 0.025, 1.0, 1.0, 0x5C9048, 0.06)
+            for k in 0 .. 4 do mr_chip(0.06 * (((k & 1) * 2) as f64 - 1.0), -long * (0.3 + k as f64 * 0.2), 0.0, 0.09, 0.015, 0.05, k as f64, 0.4, MR_C_LEAF, 0.12) end
+            continue
+        end
+        x = cx + mr_sin(a) * q
+        z = cz + mr_cos(a) * q
+        top = mr_room_roof(x, z) + 0.5
+        long = 0.9 + ((g >> 16) & 15) as f64 * 0.16
+        var sy = top
+        if mr_flip then sy <- mr_flip_y * 2.0 - top end
+        if not mr_seen(x, sy, z, 3.0) then continue end
+        mr_at(x, top, z)
+        if mr_room_kind == MR_CV_GLASS then
+            mr_turn_x(MR_PI)
+            mr_gem(0.0, 0.0, long, 0.16, 0.1, 0.0, mr_glass_tone[g >> 20 & 3], 0.22 + 0.04 * mr_sin(mr_sway * 0.6 + i as f64))
+        else
+            mr_tube(0.0, 0.0, -long, 0.03, 0.03, 0.0, 0.30, 0.30, 6, 0x8C9CB0, 0.0, 0)
+        end
+    end
+end
+
+-- The daylight at the mouth: a bright round, the colour of the sky outside.
+proc mr_draw_daylight() in any
+    x = mr_rp_x[0] - mr_sin(mr_rp_yaw[0]) * 0.4
+    z = mr_rp_z[0] - mr_cos(mr_rp_yaw[0]) * 0.4
+    if not mr_seen(x, mr_rp_y[0] + 2.0, z, 4.0) then return end
+    c = mr_pack(mr_minf(mr_day_r, 1.0) * 250.0, mr_minf(mr_day_g, 1.0) * 236.0, mr_minf(mr_day_b, 1.0) * 226.0)
+    mr_at(x, mr_rp_y[0], z)
+    mr_turn_y(mr_rp_yaw[0])
+    for j in 0 .. 12 do
+        a = -0.3 + (MR_PI + 0.6) * j as f64 / 11.0
+        mr_v(j, mr_cos(a) * 4.3, mr_sin(a) * 6.2, 0.0)
+    end
+    for j in 1 .. 11 do mr_three(0, j, j + 1, c) end
+    mr_spot_world(x, mr_rp_y[0] + 2.2, z, 5.0, c, 70.0, MR_P_LIGHT)
+end
+
+-- The garden: the hole with the sky in it, the light that falls through it with its dust, tufts, small flowers that open by day, and the prints that glow.
+proc mr_draw_garden() in any
+    x = mr_hall_x
+    z = mr_hall_z
+    if mr_far(x, z, mr_cam_x, mr_cam_z, 46.0) then return end
+    y = mr_room_floor(x, z)
+    roof = mr_room_roof(x, z)
+    sky = mr_pack(mr_minf(mr_day_r, 1.0) * 250.0, mr_minf(mr_day_g, 1.0) * 240.0, mr_minf(mr_day_b, 1.0) * 236.0)
+    mr_at(x, roof + 2.6, z)
+    for j in 0 .. 10 do mr_v(j, mr_sin(j as f64 * 0.6283) * 4.6, 0.0, mr_cos(j as f64 * 0.6283) * 4.6) end
+    for j in 1 .. 9 do mr_three(0, j, j + 1, sky) end
+    open = mr_soft((mr_day_g - 0.25) * 3.0)
+    for i in 0 .. 84 do
+        g = mr_stir(i * 5 + 900)
+        a = (g & 1023) as f64 * 0.006136
+        q = float.sqrt(((g >> 10) & 255) as f64 / 255.0) * MR_GARDEN_R
+        px = x + mr_sin(a) * q
+        pz = z + mr_cos(a) * q
+        dx = px - mr_cam_x
+        dz = pz - mr_cam_z
+        if dx * dx + dz * dz > 900.0 then continue end
+        py = mr_room_floor(px, pz)
+        if not mr_seen(px, py, pz, 0.4) then continue end
+        mr_at(px, py, pz)
+        mr_turn_y((g >> 20 & 63) as f64 * 0.1)
+        s = 0.07 + ((g >> 26) & 15) as f64 * 0.007
+        mr_inside(0.0, 0.0, 0.0)
+        mr_v(0, -s, 0.0, -s * 0.6)
+        mr_v(1, s, 0.0, -s * 0.6)
+        mr_v(2, 0.0, 0.0, s)
+        mr_v(3, mr_sin(mr_sway * 0.7 + i as f64) * 0.02, s * 2.6, 0.0)
+        leaf = mr_mix(0x58A050, 0xA0D070, ((g >> 30) & 127) as u32)
+        mr_face(0, 1, 3, leaf, 0.10)
+        mr_face(1, 2, 3, leaf, 0.10)
+        mr_face(2, 0, 3, leaf, 0.10)
+        if i % 5 == 0 then
+            tone = mr_mix(0xF8E0A0, 0xF0A8C0, ((g >> 37) & 255) as u32)
+            mr_box(0.16, 0.12, 0.0, 0.012, 0.12, 0.012, 1.0, 1.0, 0x78B860, 0.10)
+            mr_shell(0.16, 0.26, 0.0, 0.045 + 0.05 * open, 0.05, 0.045 + 0.05 * open, 0.0, MR_TAU, 5, -1.571, 1.571, 2, tone, 0.18 + 0.12 * open)
+        end
+    end
+    -- By night the moons and the stars give a little of it.
+    shaft = mr_pack(mr_minf(mr_day_r, 1.0) * 225.0 + 30.0, mr_minf(mr_day_g, 1.0) * 200.0 + 40.0, mr_minf(mr_day_b, 1.0) * 150.0 + 64.0)
+    if mr_seen(x, y + 4.0, z, 8.0) then
+        mr_beam(x, y, z, roof - y + 2.0, 6.4, shaft, 58.0)
+        mr_beam(x + 0.5, y, z + 0.4, roof - y + 2.0, 3.4, shaft, 46.0)
+    end
+    for i in 0 .. 22 do
+        g = mr_stir(i * 3 + 400)
+        t = mr_sway * (0.010 + (g & 15) as f64 * 0.0012) + ((g >> 4) & 255) as f64 / 255.0
+        f = t - mr_floorf(t)
+        a = ((g >> 12) & 255) as f64 * 0.0246 + mr_sway * 0.05
+        q = ((g >> 20) & 15) as f64 * 0.14
+        mr_spot_world(x + mr_sin(a) * q, y + 0.4 + (1.0 - f) * 7.5, z + mr_cos(a) * q, 0.045, shaft, 190.0 * mr_sin(f * MR_PI), MR_P_LIGHT)
+    end
+    for i in 0 .. mr_leastu(mr_glows, MR_GLOWS) do
+        k = &mr_glow[i]
+        if k.age >= MR_GLOW_SECS then continue end
+        a = mr_soft(k.age * 3.0) * mr_soft((MR_GLOW_SECS - k.age) / 5.0)
+        var tone: u32 = 0xA0FFB8
+        var size = 0.30
+        if not k.mine then
+            tone <- 0xFFE4A0
+            size <- 0.17
+        end
+        gy = mr_room_floor(k.x, k.z) + 0.10
+        mr_spot_world(k.x, gy, k.z, size, tone, 210.0 * a, MR_P_LIGHT)
+        mr_spot_world(k.x + mr_sin(k.yaw) * size * 0.7, gy, k.z + mr_cos(k.yaw) * size * 0.7, size * 0.7, tone, 170.0 * a, MR_P_LIGHT)
+    end
+end
+
+-- The lights in the roof over the lake; below says to draw them as the water shows them, and there is one among those that has nothing above it: it wanders, and comes to the shore where somebody stands still.
+proc mr_draw_lake_lights(below: bool) in any
+    mid = (mr_hall_from + mr_hall_to) / 2
+    cx = mr_rp_x[mid]
+    cz = mr_rp_z[mid]
+    for i in 0 .. 74 do
+        g = mr_stir(i * 11 + mr_room_cave * 31 + 70)
+        a = (g & 1023) as f64 * 0.006136
+        q = float.sqrt(((g >> 10) & 255) as f64 / 255.0) * (mr_hall_r - 1.2)
+        x = cx + mr_sin(a) * q
+        z = cz + mr_cos(a) * q
+        var y = mr_room_roof(x, z) - 0.1
+        if below then y <- mr_lake_y * 2.0 - y end
+        glim = 0.72 + 0.28 * mr_sin(mr_sway * (0.5 + (g >> 20 & 7) as f64 * 0.12) + i as f64)
+        tone = mr_mix(0xA8E8FF, 0xD0FFE8, ((g >> 24) & 255) as u32)
+        var k = 205.0
+        if below then k <- 120.0 end
+        size = 0.10 + ((g >> 32) & 15) as f64 * 0.011
+        mr_spot_world(x, y, z, size, tone, k * glim, MR_P_LIGHT)
+        if i % 6 == 0 then mr_spot_world(x, y, z, size * 4.5, tone, k * 0.26 * glim, MR_P_LIGHT) end
+    end
+    if not below then return end
+    t = mr_sway * 0.06
+    near = mr_soft((mr_calm_r - 1.0) / 14.0)
+    var lx = mr_hall_x + mr_sin(t * 1.3) * 3.4
+    var lz = mr_hall_z + mr_cos(t) * 3.4
+    dx = mr_me.x - mr_hall_x
+    dz = mr_me.z - mr_hall_z
+    d = float.sqrt(dx * dx + dz * dz) + 0.01
+    lx <- mr_lerpf(lx, mr_hall_x + dx / d * 4.2, near)
+    lz <- mr_lerpf(lz, mr_hall_z + dz / d * 4.2, near)
+    blink = 0.78 + 0.22 * mr_sin(mr_sway * (0.7 + near * 1.6))
+    mr_spot_world(lx, mr_lake_y - 1.6, lz, 0.24, 0xFFE8B8, 230.0 * blink, MR_P_LIGHT)
+    mr_spot_world(lx, mr_lake_y - 1.6, lz, 1.3, 0xFFD090, 80.0 * blink, MR_P_LIGHT)
+end
+
+-- The shore: a ring of wet stones from the floor down into the water, broad enough to cover the floor's squares.
+proc mr_draw_shore() in any
+    mr_at(0.0, 0.0, 0.0)
+    for j in 0 .. 36 do
+        for q in 0 .. 2 do
+            a = (j + q) as f64 * MR_TAU / 36.0
+            s = mr_sin(a)
+            c = mr_cos(a)
+            rough = (mr_stir((j + q) % 36 + 300) & 15) as f64 * 0.028
+            inner = MR_LAKE_R - 0.35 + rough
+            outer = MR_LAKE_R + 1.95
+            mr_v(q * 3, mr_hall_x + s * inner, mr_lake_y - 0.30, mr_hall_z + c * inner)
+            mx = mr_hall_x + s * (inner + 0.55)
+            mz = mr_hall_z + c * (inner + 0.55)
+            mr_v(q * 3 + 1, mx, mr_lake_y + 0.06 + rough * 0.2, mz)
+            ox = mr_hall_x + s * outer
+            oz = mr_hall_z + c * outer
+            mr_v(q * 3 + 2, ox, mr_room_floor(ox, oz) + 0.01, oz)
+        end
+        mr_inside(mr_hall_x, mr_lake_y - 9.0, mr_hall_z)
+        g = mr_stir(j + 200) & 31
+        mr_four(0, 1, 4, 3, mr_scale(0x4C6478, 0.8 + g as f64 * 0.012), 0.0)
+        mr_four(1, 2, 5, 4, mr_scale(0x687C90, 0.84 + g as f64 * 0.011), 0.0)
+    end
+end
+
+-- The lake: everything above it once more upside down and dimmer, and the skin of the water over that.
+proc mr_draw_lake(suit: u64, me: bool) in any
+    if mr_far(mr_hall_x, mr_hall_z, mr_cam_x, mr_cam_z, 42.0) or mr_cam_y < mr_lake_y then return end
+    mr_flip <- true
+    mr_flip_y <- mr_lake_y
+    for i in 0 .. mr_lamps do mr_lamp[i].y <- mr_lake_y * 2.0 - mr_lamp[i].y end
+    mr_draw_walls(mr_hall_from, mr_leastu(mr_hall_to + 1, mr_room_n - 1))
+    mr_draw_bodies()
+    mr_draw_hangers()
+    if me then mr_draw_figure(suit) end
+    for i in 0 .. mr_lamps do mr_lamp[i].y <- mr_lake_y * 2.0 - mr_lamp[i].y end
+    mr_flip <- false
+    mr_draw_shore()
+    mr_kind <- MR_K_VEIL
+    mr_alpha <- 118
+    mr_at(mr_hall_x, mr_lake_y, mr_hall_z)
+    mr_v(24, 0.0, 0.0, 0.0)
+    for j in 0 .. 24 do mr_v(j, mr_sin(j as f64 * 0.2618) * (MR_LAKE_R + 0.35), 0.0, mr_cos(j as f64 * 0.2618) * (MR_LAKE_R + 0.35)) end
+    for j in 0 .. 24 do mr_three(24, j, (j + 1) % 24, 0x0A2434) end
+    mr_alpha <- 256
+    mr_kind <- MR_K_SOLID
+    mr_draw_lake_lights(true)
+end
+
+-- The second light the story tells of: at the far end of the great hall something wanders along with the figure's own lamp, a little slower.
+proc mr_draw_second() in any
+    if mr_cave_now != mr_tale_pit + 1 or not mr_up_has(MR_UP_LIGHTS) then return end
+    if mr_g[MR_G_TALE] != MR_TALE_DEEP and not (mr_g[MR_G_TALE] == MR_TALE_DEEP + 1 and mr_g[MR_G_TALE_FROM] > mr_day) then return end
+    mid = (mr_hall_from + mr_hall_to) / 2
+    a = mr_rp_yaw[mid] + mr_clampf(mr_wrap(mr_second_yaw - mr_rp_yaw[mid]), -1.2, 1.2) * 0.7 + 0.5
+    x = mr_rp_x[mid] + mr_sin(a) * (mr_hall_r - 0.9)
+    z = mr_rp_z[mid] + mr_cos(a) * (mr_hall_r - 0.9)
+    y = mr_rp_y[mid] + 2.2 + mr_sin(mr_sway * 0.5) * 0.4
+    mr_spot_world(x, y, z, 1.5, 0xFFE2B0, 74.0, MR_P_LIGHT)
+    mr_spot_world(x, y, z, 0.55, 0xFFF4DC, 110.0, MR_P_LIGHT)
+end
+
+-- Fills the frame's lists with the cave the figure is in.
+proc mr_scene_deep(w: @MrWorld, suit: u64, me: bool) in any
+    mr_begin()
+    mr_ribs_make(w)
+    mr_deep_light(w)
+    mr_sky_grid()
+    mr_draw_walls(0, mr_room_n - 1)
+    mr_draw_daylight()
+    mr_draw_treads()
+    mr_draw_marks(w)
+    if me then mr_patch(w, mr_me.x, mr_me.z, 1.0, 0.0, 0.42, 0.42, 170) end
+    mr_draw_bodies()
+    mr_draw_hangers()
+    if mr_room_kind == MR_CV_GARDEN then mr_draw_garden() end
+    if me then
+        mr_draw_figure(suit)
+        mr_draw_finds(w)
+        mr_draw_jobs(w)
+        mr_draw_pulse(w)
+    end
+    if mr_room_kind == MR_CV_LAKE and mr_up_has(MR_UP_LIGHTS) then
+        mr_draw_lake(suit, me)
+        mr_draw_lake_lights(false)
+    elif mr_room_kind == MR_CV_LAKE then
+        mr_draw_lake(suit, me)
+    end
+    if me then mr_draw_beams(w) end
+    mr_draw_second()
+    mr_draw_dust()
+end

@@ -1,0 +1,679 @@
+-- TamX Mars' four farther regions as one sees them: the land's colours made more their own, the rocks in the form of their region – layered pillars in the delta, pale houses of crystal among the ridges, columns of basalt, plates of ice –, the great landmarks, and what lies on the ground near by. The land's heights stay as world.tmxl made them; this only fills raster.tmxl's lists.
+
+use "houses.tmxl"
+use "sights.tmxl"
+
+-- From this many pixels on a form shows all its parts, and below the second only its outline.
+const MR_FORM_FULL: f64 = 46.0
+const MR_FORM_FEW: f64 = 13.0
+-- The hours at which the quartz of the ridges holds the day's last light.
+const MR_GLEAM_FROM: f64 = 18.2
+const MR_GLEAM_TILL: f64 = 22.4
+const MR_SIGHT_FAR: f64 = 1150.0
+
+-- The delta's layers from below, and the tones of the other regions' forms.
+static mr_layer_tone : [u32; 6] = [0xA8563C, 0xE6C9A0, 0xC4805C, 0xF0DCBC, 0xB86A48, 0xDDA878]
+static mr_ice_tone : [u32; 4] = [0xBFE2F4, 0xDCF0FA, 0xA4D0EA, 0xEEF8FF]
+static mr_gyps_tone : [u32; 3] = [0xF2E8DA, 0xDED0C2, 0xE8DCCB]
+
+-- How much the points around a point of the grid are of its region, from 0 to 1.
+proc mr_own_share(w: @MrWorld, i: u64, j: u64, reg: u64) -> f64 in any
+    var n: u64 = 0
+    for d in 1 .. 4 do
+        k = d * 4
+        if i >= k and w.reg[j * MR_N + i - k] as u64 == reg then n += 1 end
+        if i + k < MR_N and w.reg[j * MR_N + i + k] as u64 == reg then n += 1 end
+        if j >= k and w.reg[(j - k) * MR_N + i] as u64 == reg then n += 1 end
+        if j + k < MR_N and w.reg[(j + k) * MR_N + i] as u64 == reg then n += 1 end
+    end
+    return n as f64 / 12.0
+end
+
+-- Gives the farther regions their own colours over those the world was made with: the delta its layers and the salt in its dry beds, the ridges white crests over plum ground, the lava its black flows, the ice its blue steps.
+proc mr_looks_paint(w: @MrWorld) in any
+    l = &w.lat[0]
+    var s: MrSpot
+    for j in 0 .. MR_N do
+        for i in 0 .. MR_N do
+            k = j * MR_N + i
+            reg = w.reg[k] as u64
+            if reg < MR_R_DELTA then continue end
+            t = mr_soft(mr_own_share(w, i, j, reg) * 1.5 - 0.35)
+            if t <= 0.0 then continue end
+            x = i as f64 * MR_CELL
+            z = j as f64 * MR_CELL
+            -- The rim's mountains keep the colour of their rock.
+            edge = mr_minf(mr_minf(x, MR_SPAN - x), mr_minf(z, MR_SPAN - z))
+            own = t * mr_soft((edge - 110.0) / 90.0)
+            if own <= 0.0 then continue end
+            c = w.col[k]
+            mr_paint(&s, ((c >> 16) & 0xFF) as f64, ((c >> 8) & 0xFF) as f64, (c & 0xFF) as f64)
+            match reg
+            case MR_R_DELTA then mr_look_delta(l, x, z, w.h[k] as f64, own, &s)
+            case MR_R_RIDGES then mr_look_ridges(l, x, z, own, &s)
+            case MR_R_LAVA then mr_look_lava(w, x, z, own, &s)
+            else mr_look_ice(w, i, j, own, &s)
+            end
+            w.col[k] <- mr_pack(s.r, s.g, s.b)
+        end
+    end
+end
+
+proc mr_look_delta(l: @f64, x: f64, z: f64, h: f64, t: f64, s: @MrSpot) in any
+    v = h / 2.1 + mr_noise(l, x / 90.0 + 8.0, z / 90.0 + 51.0) * 2.4 + 64.0
+    f = v - mr_floorf(v)
+    n = mr_floorf(v) as u64
+    if f < 0.46 then
+        c = mr_layer_tone[n % 6]
+        mr_tint(s, ((c >> 16) & 0xFF) as f64, ((c >> 8) & 0xFF) as f64, (c & 0xFF) as f64, t * 0.42)
+    end
+    bed = mr_absf(mr_noise(l, x / 190.0 + 70.0, z / 190.0 + 21.0) - 0.5) * 2.0
+    if bed < 0.15 then mr_tint(s, 246.0, 230.0, 222.0, t * mr_soft((0.15 - bed) / 0.07) * 0.86) end
+end
+
+proc mr_look_ridges(l: @f64, x: f64, z: f64, t: f64, s: @MrSpot) in any
+    -- Pale ground is a crest, dark ground a street; both become more what they are.
+    pale = mr_soft((s.b - 92.0) / 44.0)
+    mr_tint(s, 250.0, 240.0, 226.0, pale * t * 0.62)
+    mr_tint(s, 118.0, 70.0, 82.0, (1.0 - pale) * t * 0.55)
+    q = mr_noise(l, x / 26.0 + 61.0, z / 26.0 + 14.0)
+    mr_tint(s, 176.0, 122.0, 118.0, (1.0 - pale) * t * mr_soft((q - 0.62) * 5.0) * 0.5)
+end
+
+proc mr_look_lava(w: @MrWorld, x: f64, z: f64, t: f64, s: @MrSpot) in any
+    l = &w.lat[0]
+    dx = x - w.cx[MR_R_LAVA]
+    dz = z - w.cz[MR_R_LAVA]
+    d = float.sqrt(dx * dx + dz * dz) + 1.0
+    yellow = mr_soft((s.g - s.b * 1.45) / 40.0)
+    -- Old flows run down from the top like spilled ink.
+    a = mr_noise(l, dx / d * 3.4 + 50.0 + d / 260.0, dz / d * 3.4 + 50.0 + d / 340.0)
+    flow = mr_soft((a - 0.40) * 5.0) * mr_soft((330.0 - d) / 120.0)
+    mr_tint(s, 70.0, 56.0, 64.0, t * (0.34 + 0.46 * flow) * (1.0 - yellow))
+    mr_tint(s, 236.0, 200.0, 58.0, t * yellow * 0.46)
+end
+
+proc mr_look_ice(w: @MrWorld, i: u64, j: u64, t: f64, s: @MrSpot) in any
+    if i < 1 or j < 1 or i + 1 >= MR_N or j + 1 >= MR_N then return end
+    k = j * MR_N + i
+    gx = (w.h[k + 1] - w.h[k - 1]) as f64
+    gz = (w.h[k + MR_N] - w.h[k - MR_N]) as f64
+    steep = mr_soft((float.sqrt(gx * gx + gz * gz) / 8.0 - 0.10) / 0.24)
+    cold = mr_soft((s.b - 150.0) / 50.0)
+    mr_tint(s, 236.0, 244.0, 252.0, t * cold * (1.0 - steep) * 0.70)
+    mr_tint(s, 106.0, 176.0, 222.0, t * cold * steep * 0.62)
+end
+
+-- A disc of n sides between two heights, its edge cut a little by chance so that it looks broken and not turned.
+proc mr_slab(y0: f64, y1: f64, r: f64, n: u64, grain: u64, base: u32, top: bool, glow: f64) in any
+    mr_inside(0.0, (y0 + y1) * 0.5, 0.0)
+    for i in 0 .. n do
+        a = (i as f64 + ((grain >> (i * 3)) & 7) as f64 * 0.09) * MR_TAU / n as f64
+        q = r * (0.88 + ((grain >> (i * 4 + 3)) & 15) as f64 * 0.016)
+        mr_v(i, mr_sin(a) * q, y0, mr_cos(a) * q)
+        mr_v(n + i, mr_sin(a) * q * 0.97, y1, mr_cos(a) * q * 0.97)
+    end
+    for i in 0 .. n do
+        k = (i + 1) % n
+        mr_four(i, k, n + k, n + i, base, glow)
+    end
+    if not top then return end
+    for i in 1 .. n - 1 do
+        mr_face(n, n + i, n + i + 1, mr_mix(base, 0xFFF0DC, 50), glow)
+        mr_face(0, i, i + 1, mr_mix(base, 0x402820, 90), glow)
+    end
+end
+
+-- A pillar of the delta's layers: hard ones stand out, soft ones lie back; cap puts a wide stone on top.
+proc mr_pillar(r: f64, h: f64, layers: u64, sides: u64, grain: u64, cap: bool) in any
+    var y = -0.3
+    for j in 0 .. layers do
+        t = (j + 1) as f64 / layers as f64
+        y1 = (h + 0.3) * t - 0.3
+        g = mr_stir(grain + j)
+        var q = r * (1.0 - 0.30 * t)
+        if j & 1 != 0 then q <- q * 0.80 end
+        if cap and j + 1 == layers then q <- r * 0.98 end
+        mr_slab(y, y1, q, sides, g, mr_layer_tone[(grain + j) % 6], true, 0.0)
+        y <- y1
+    end
+end
+
+-- The basalt's columns in a round of radius r: n of them, six-sided and close together, the inner ones taller, each cut off at its own height.
+proc mr_columns(r: f64, h: f64, n: u64, grain: u64, sides: u64) in any
+    var thick = r * 1.02 / float.sqrt(n as f64)
+    if n == 1 then thick <- r * 0.8 end
+    for i in 0 .. n do
+        g = mr_stir(grain + i * 7)
+        -- Along a spiral that fills the round evenly.
+        q = float.sqrt((i as f64 + 0.35) / n as f64) * (r - thick * 0.6)
+        a = i as f64 * 2.39996 + (grain & 63) as f64 * 0.1
+        tall = h * (1.0 - 0.46 * (q / r) * (q / r)) * (0.74 + (g & 31) as f64 * 0.0086)
+        tone = mr_mix(0x6A5C64, 0x907C7C, ((g >> 8) & 127) as u32)
+        mr_push()
+        mr_move(mr_sin(a) * q, 0.0, mr_cos(a) * q)
+        mr_turn_y(0.3)
+        mr_tube(0.0, 0.0, -0.4, thick, thick, tall, thick * 0.97, thick * 0.97, sides, tone, 0.0, 0)
+        for s in 1 .. sides - 1 do mr_face(sides, sides + s, sides + s + 1, mr_mix(tone, 0xB89C88, 70), 0.0) end
+        mr_pop()
+    end
+end
+
+-- Houses of gypsum: blocks with flat roofs side by side in the ridges' own directions, here and there a quartz on a roof; a gleam stands in them while the last light does.
+proc mr_block_town(r: f64, h: f64, n: u64, grain: u64, gleam: f64) in any
+    for i in 0 .. n do
+        g = mr_stir(grain + i * 5)
+        var x = ((g & 15) as f64 - 7.5) * 0.072 * r
+        var z = (((g >> 4) & 15) as f64 - 7.5) * 0.072 * r
+        var t = 0.42 + ((g >> 8) & 15) as f64 * 0.034
+        if i == 0 then
+            t <- 1.0
+            x <- 0.0
+            z <- 0.0
+        end
+        hx = r * (0.30 + ((g >> 12) & 7) as f64 * 0.024)
+        hz = r * (0.26 + ((g >> 15) & 7) as f64 * 0.026)
+        tone = mr_gyps_tone[i % 3]
+        mr_box(x, h * t * 0.5 - 0.2, z, hx, h * t * 0.5 + 0.2, hz, 0.96, 0.96, tone, 0.02)
+        mr_box(x, h * t + 0.04 * r, z, hx * 1.08, 0.05 * r, hz * 1.08, 1.0, 1.0, mr_mix(tone, 0xB89888, 90), 0.0)
+        if gleam > 0.0 and (g >> 20) & 1 == 0 then
+            mr_box(x, h * t * 0.62, z, hx * 0.22, h * t * 0.09, hz * 1.03, 1.0, 1.0, 0xFFE2A8, gleam)
+            mr_box(x, h * t * 0.62, z, hx * 1.03, h * t * 0.09, hz * 0.22, 1.0, 1.0, 0xFFE2A8, gleam)
+        end
+        if (g >> 22) & 3 == 0 then
+            mr_push()
+            mr_move(x, h * t, z)
+            mr_gem(0.0, 0.0, h * 0.34, r * 0.07, 0.12, (g & 7) as f64, 0xD8ECF8, 0.10 + gleam * 0.5)
+            mr_pop()
+        end
+    end
+end
+
+-- Plates of old ice, pushed up and leaning: n of them, as wide as r and up to h high.
+proc mr_plates(r: f64, h: f64, n: u64, grain: u64, glow: f64) in any
+    for i in 0 .. n do
+        g = mr_stir(grain + i * 9)
+        mr_push()
+        mr_move(((g & 15) as f64 - 7.5) * 0.06 * r, -0.2, (i as f64 - (n - 1) as f64 * 0.5) * r * 0.34)
+        mr_turn_y((((g >> 4) & 15) as f64 - 7.5) * 0.09)
+        mr_turn_x(-0.34 - ((g >> 8) & 15) as f64 * 0.035)
+        mr_turn_z((((g >> 12) & 15) as f64 - 7.5) * 0.03)
+        tall = h * (0.62 + ((g >> 16) & 15) as f64 * 0.030)
+        tone = mr_ice_tone[i % 4]
+        wide = r * (0.62 + ((g >> 20) & 7) as f64 * 0.04)
+        thick = r * 0.085 + 0.05
+        mr_box(0.0, tall * 0.5, 0.0, wide, tall * 0.5, thick, 0.62, 0.7, tone, glow)
+        mr_box(0.0, tall * 1.0, 0.0, wide * 0.60, tall * 0.025 + 0.02, thick * 1.15, 1.0, 1.0, 0xFFFFFF, glow + 0.05)
+        mr_pop()
+    end
+end
+
+-- The share of the day's last light that the quartz of the ridges holds, for a thing of some grain: it comes one after the other and goes the same way.
+proc mr_gleam_of(grain: u64) -> f64 in any
+    late = (mr_stir(grain) & 255) as f64 / 255.0
+    return mr_soft((mr_hour - MR_GLEAM_FROM - late * 0.9) * 5.0) * mr_soft((MR_GLEAM_TILL - late * 1.6 - mr_hour) * 4.0)
+end
+
+-- Draws rock i, a plain one or in the form of its region, with fewer parts the smaller it shows.
+proc mr_draw_form(w: @MrWorld, i: u64) in any
+    k = &w.rock[i]
+    form = mr_rock_form(w, i)
+    if form == MR_REGIONS then
+        mr_draw_rock(w, k)
+        return
+    end
+    x = k.x as f64
+    z = k.z as f64
+    size = k.size as f64
+    dx = x - mr_cam_x
+    dz = z - mr_cam_z
+    px = size * mr_focal / (float.sqrt(dx * dx + dz * dz) + 0.5)
+    full = px > MR_FORM_FULL
+    some = px > MR_FORM_FEW
+    r = mr_rock_radius(k) * 0.96
+    h = size * k.flat as f64 * 1.08
+    mr_at(x, k.y as f64, z)
+    match form
+    case MR_R_DELTA then
+        mr_turn_y(k.yaw as f64)
+        if full then mr_pillar(r, h * 1.12, 5, 9, i, size > 2.4) elif some then mr_pillar(r, h * 1.12, 4, 6, i, size > 2.4) else mr_pillar(r, h * 1.12, 2, 4, i, false) end
+    case MR_R_RIDGES then
+        mr_turn_y(mr_atan2(w.ra_x, w.ra_z))
+        gleam = mr_gleam_of(i) * 0.8
+        if full then mr_block_town(r * 1.25, h * 1.15, 4, i, gleam) elif some then mr_block_town(r * 1.25, h * 1.15, 2, i, gleam) else mr_box(0.0, h * 0.5, 0.0, r * 0.6, h * 0.6, r * 0.55, 0.95, 0.95, MR_C_WALL, 0.02) end
+    case MR_R_LAVA then
+        mr_turn_y(k.yaw as f64)
+        if full then mr_columns(r, h * 1.25, 8, i, 6) elif some then mr_columns(r, h * 1.2, 4, i, 5) else mr_columns(r, h * 1.1, 1, i, 5) end
+    else
+        mr_turn_y(k.yaw as f64)
+        if full then mr_plates(r * 1.25, h * 1.5, 3, i, 0.08) elif some then mr_plates(r * 1.25, h * 1.5, 2, i, 0.08) else mr_plates(r * 1.25, h * 1.4, 1, i, 0.08) end
+    end
+end
+
+-- The great stack of the delta: pages of stone, each layer another colour, with ledges that run round and one leaf laid across the top.
+proc mr_great_pages(s: @MrSight, near: bool) in any
+    var sides: u64 = 11
+    if not near then sides <- 7 end
+    var y = -1.5
+    n = 11
+    for j in 0 .. n do
+        g = mr_stir(s.grain + j)
+        t = (j + 1) as f64 / n as f64
+        y1 = s.h * t * (0.96 + (g & 3) as f64 * 0.01)
+        var r = s.r * (1.0 - 0.36 * t * t)
+        if j & 1 != 0 then r <- r * 0.84 end
+        mr_push()
+        mr_move(((g >> 8) & 7) as f64 * 0.08 - 0.28, 0.0, ((g >> 11) & 7) as f64 * 0.08 - 0.28)
+        mr_slab(y, y1, r, sides, g, mr_layer_tone[j % 6], true, 0.0)
+        mr_pop()
+        y <- y1
+    end
+    mr_push()
+    mr_move(0.6, s.h * 0.98, 0.0)
+    mr_turn_z(0.13)
+    mr_box(0.0, 0.45, 0.0, s.r * 0.92, 0.42, s.r * 0.50, 0.97, 0.97, 0xE6C9A0, 0.0)
+    mr_pop()
+end
+
+-- The tall stone of the ridges: blocks of gypsum grown into each other at right angles, step over step, so that one thinks of a house and then of a crystal; veins of quartz run through it and hold the last light of the whole town.
+proc mr_great_tower(s: @MrSight, near: bool) in any
+    gleam = mr_soft((mr_hour - MR_GLEAM_FROM) * 4.0) * mr_soft((MR_GLEAM_TILL + 0.6 - mr_hour) * 3.0)
+    var n: u64 = 15
+    if not near then n <- 9 end
+    for j in 0 .. n do
+        g = mr_stir(s.grain + j * 3)
+        t = j as f64 / n as f64
+        -- The tallest stand in the middle, the later ones lower and farther out.
+        tall = s.h * (1.0 - 0.86 * mr_soft(t * 1.05)) * (0.92 + (g & 7) as f64 * 0.02)
+        q = s.r * 0.86 * mr_soft(t * 1.3)
+        a = ((g >> 3) & 3) as f64 * MR_HALF_PI + (((g >> 5) & 15) as f64 - 7.5) * 0.07
+        x = mr_sin(a) * q
+        z = mr_cos(a) * q
+        hx = s.r * (0.20 + ((g >> 9) & 7) as f64 * 0.018)
+        hz = s.r * (0.18 + ((g >> 12) & 7) as f64 * 0.020)
+        tone = mr_gyps_tone[j % 3]
+        mr_box(x, tall * 0.5 - 0.8, z, hx, tall * 0.5 + 0.8, hz, 0.97, 0.97, tone, 0.02)
+        mr_box(x + hx * 0.3, tall * 0.5 - 0.6, z - hz * 0.4, hx * 0.95, tall * 0.5 - 1.1, hz * 0.95, 0.97, 0.97, mr_mix(tone, 0xC8A898, 80), 0.01)
+        if not near and gleam <= 0.0 then continue end
+        -- A vein from the foot to below the edge, on two sides.
+        e = gleam * 0.85 * mr_gleam_of(s.grain + j)
+        var vein: u32 = 0xC4B0B0
+        if e > 0.04 then vein <- 0xFFDFA0 end
+        up = tall * (0.30 + ((g >> 15) & 7) as f64 * 0.05)
+        mr_box(x + (((g >> 18) & 7) as f64 - 3.5) * 0.14 * hx, up, z, hx * 0.07, tall * 0.22, hz * 1.012, 0.5, 1.0, vein, 0.03 + e)
+        mr_box(x, up + tall * 0.10, z + (((g >> 21) & 7) as f64 - 3.5) * 0.14 * hz, hx * 1.012, tall * 0.18, hz * 0.06, 1.0, 0.5, vein, 0.03 + e)
+    end
+    mr_push()
+    mr_move(0.0, s.h * 0.95, 0.0)
+    mr_gem(0.0, 0.0, s.h * 0.15, 0.50, 0.06, 0.4, 0xDCEEFA, 0.12 + gleam * 0.8)
+    mr_gem(0.6, 0.3, s.h * 0.08, 0.30, 0.30, 1.1, 0xC8E0F0, 0.12 + gleam * 0.6)
+    mr_gem(-0.5, 0.4, s.h * 0.06, 0.26, 0.34, 5.1, 0xC8E0F0, 0.12 + gleam * 0.6)
+    mr_pop()
+end
+
+-- The organ of the lava: columns in a half round, rising to one side like pipes.
+proc mr_great_organ(s: @MrSight, near: bool) in any
+    var sides: u64 = 6
+    if not near then sides <- 5 end
+    for ring in 0 .. 3 do
+        n = 11 - ring * 3
+        r = s.r * (0.86 - ring as f64 * 0.27)
+        for i in 0 .. n do
+            g = mr_stir(s.grain + ring * 40 + i)
+            t = i as f64 / (n - 1) as f64
+            a = -1.9 + t * 3.8
+            tall = s.h * (0.30 + 0.70 * mr_soft(t)) * (1.0 - ring as f64 * 0.05) * (0.92 + (g & 15) as f64 * 0.008)
+            tone = mr_mix(0x6A5C64, 0x94807E, ((g >> 6) & 127) as u32)
+            thick = s.r * 0.172
+            mr_push()
+            mr_move(mr_sin(a) * r, 0.0, mr_cos(a) * r)
+            mr_turn_y(a)
+            mr_tube(0.0, 0.0, -1.5, thick, thick, tall, thick * 0.95, thick * 0.95, sides, tone, 0.0, 0)
+            for q in 1 .. sides - 1 do mr_face(sides, sides + q, sides + q + 1, mr_mix(tone, 0xC8A070, 90), 0.0) end
+            mr_pop()
+        end
+    end
+end
+
+-- The frozen wave of the ice: a wall of pointed plates that leans over to one side like water about to fall, low at its ends and high in its middle, with a light of its own inside by night.
+proc mr_great_wave(s: @MrSight, near: bool) in any
+    glow = 0.06 + 0.30 * mr_night
+    for row in 0 .. 2 do
+        n = 9 - row * 2
+        for i in 0 .. n do
+            t = (i as f64 + 0.5) / n as f64
+            g = mr_stir(s.grain + row * 20 + i)
+            high = mr_sin(t * MR_PI)
+            mr_push()
+            mr_move((t - 0.5) * s.r * 1.9, -0.8, row as f64 * 2.3 - 2.6 + (1.0 - high) * 2.2)
+            mr_turn_y((t - 0.5) * 1.1 + ((g & 7) as f64 - 3.5) * 0.04)
+            mr_turn_z((0.5 - t) * 0.5)
+            -- It bends over in three pieces, each leaning more than the one below.
+            tall = s.h * (0.34 + 0.66 * high) * (1.0 - row as f64 * 0.34) * (0.90 + ((g >> 4) & 7) as f64 * 0.03)
+            wide = s.r * 0.15 * (1.0 + 0.25 * high)
+            lean = 0.10 + 0.30 * high
+            tone = mr_ice_tone[(i + row) % 4]
+            mr_turn_x(lean * 0.4)
+            mr_box(0.0, tall * 0.22, 0.0, wide * 1.15, tall * 0.22, 0.62, 0.90, 0.80, mr_mix(tone, 0x5CA4D0, 110), glow)
+            mr_move(0.0, tall * 0.43, 0.0)
+            mr_turn_x(lean)
+            mr_box(0.0, tall * 0.17, 0.0, wide, tall * 0.18, 0.48, 0.82, 0.70, mr_mix(tone, 0x7CC0E4, 60), glow)
+            mr_move(0.0, tall * 0.33, 0.0)
+            mr_turn_x(lean * 1.5)
+            mr_box(0.0, tall * 0.13, 0.0, wide * 0.80, tall * 0.14, 0.32, 0.08, 0.30, mr_mix(tone, 0xFFFFFF, 90), glow + 0.05)
+            mr_pop()
+        end
+    end
+end
+
+-- The gate between the ridges: two feet of blocks and a beam across them, wide enough for the rover.
+proc mr_small_gate(s: @MrSight) in any
+    gleam = mr_gleam_of(s.grain)
+    for i in 0 .. 2 do
+        side = (i as f64 * 2.0 - 1.0) * 3.6
+        mr_box(side, s.h * 0.23, 0.0, 1.20, s.h * 0.23 + 0.8, 1.15, 0.90, 0.90, mr_gyps_tone[i], 0.02)
+        mr_box(side, s.h * 0.66, 0.0, 1.0, s.h * 0.21, 0.95, 0.96, 0.96, mr_gyps_tone[2 - i], 0.02)
+        mr_box(side, s.h * 0.45, 0.0, 1.18, 0.10, 1.14, 1.0, 1.0, 0xB08C84, 0.0)
+    end
+    mr_box(0.0, s.h * 0.92, 0.0, 5.0, s.h * 0.065, 1.05, 0.97, 0.96, 0xF2E8DA, 0.02)
+    mr_box(-0.4, s.h * 1.02, 0.0, 3.9, s.h * 0.04, 0.80, 0.9, 0.9, 0xDED0C2, 0.02)
+    mr_push()
+    mr_move(1.6, s.h * 1.05, 0.0)
+    mr_gem(0.0, 0.0, 1.5, 0.20, 0.1, 0.0, 0xDCEEFA, 0.12 + gleam * 0.8)
+    mr_pop()
+end
+
+-- The mouth of a cave: an opening as dark as it is inside, columns that lead into the wall on both sides and old slabs across them.
+proc mr_mouth_gate(s: @MrSight) in any
+    mr_box(0.0, 1.9, 2.9, 2.5, 2.5, 2.3, 0.90, 1.0, 0x150F12, 0.0)
+    mr_box(0.0, 1.7, 0.55, 2.2, 2.25, 0.05, 0.88, 1.0, 0x060406, 0.0)
+    for side in 0 .. 2 do
+        for i in 0 .. 5 do
+            g = mr_stir(s.grain + side * 9 + i)
+            x = (2.55 + ((g >> 4) & 7) as f64 * 0.07 + (i & 1) as f64 * 0.42) * (side as f64 * 2.0 - 1.0)
+            tall = 3.9 + i as f64 * 0.42 + (g & 7) as f64 * 0.14
+            tone = mr_mix(0x6A5C64, 0x907C7C, ((g >> 8) & 127) as u32)
+            mr_push()
+            mr_move(x, 0.0, 0.10 + i as f64 * 0.78)
+            mr_turn_y(0.26)
+            mr_tube(0.0, 0.0, -1.2, 0.52, 0.52, tall, 0.50, 0.50, 6, tone, 0.0, 0)
+            for q in 1 .. 5 do mr_face(6, 6 + q, 7 + q, mr_mix(tone, 0xB89C88, 70), 0.0) end
+            mr_pop()
+        end
+        -- A low stump before them, as if it had been a step.
+        mr_tube((side as f64 * 2.0 - 1.0) * 3.35, -0.35, -0.6, 0.55, 0.55, 0.75 + side as f64 * 0.5, 0.53, 0.53, 6, 0x7C6C70, 0.0, 1)
+    end
+    mr_push()
+    mr_move(0.0, 4.05, 0.85)
+    mr_turn_z(0.05)
+    mr_box(0.0, 0.0, 0.0, 3.05, 0.34, 0.85, 0.97, 0.92, 0x7C6A70, 0.0)
+    mr_move(0.3, 0.66, 1.3)
+    mr_turn_z(-0.12)
+    mr_turn_x(-0.10)
+    mr_box(0.0, 0.0, 0.0, 2.9, 0.30, 1.2, 0.94, 0.9, 0x8C7878, 0.0)
+    mr_move(-0.5, 0.60, 1.6)
+    mr_box(0.0, 0.0, 0.0, 2.6, 0.34, 1.3, 0.92, 0.9, 0x705F66, 0.0)
+    mr_pop()
+end
+
+-- Draws every solid sight in view, near ones with all their parts.
+proc mr_draw_sights(w: @MrWorld, shades: bool) in any
+    for i in 0 .. mr_sights do
+        s = &mr_sight[i]
+        if s.kind > MR_SI_MOUTH then continue end
+        dx = s.x - mr_cam_x
+        dz = s.z - mr_cam_z
+        d2 = dx * dx + dz * dz
+        var far = MR_SIGHT_FAR
+        if s.kind == MR_SI_SMALL then far <- 520.0 end
+        if s.kind == MR_SI_RIM then far <- 460.0 end
+        if s.kind == MR_SI_MOUTH then far <- 170.0 end
+        if d2 > far * far or not mr_seen(s.x, s.y + s.h * 0.5, s.z, s.h * 0.75 + 2.0) then continue end
+        if shades then
+            if d2 < 62500.0 and s.kind != MR_SI_MOUTH then mr_shadow(w, s.x, s.z, s.r * 0.85, mr_minf(s.h, 9.0)) end
+            continue
+        end
+        near = d2 < 32000.0
+        mr_at(s.x, s.y, s.z)
+        mr_turn_y(s.yaw)
+        if s.kind == MR_SI_GREAT then
+            match s.reg
+            case MR_R_DELTA then mr_great_pages(s, near)
+            case MR_R_RIDGES then mr_great_tower(s, near)
+            case MR_R_LAVA then mr_great_organ(s, near)
+            else mr_great_wave(s, near)
+            end
+            continue
+        end
+        if s.kind == MR_SI_RIM then
+            if near then mr_columns(s.r, s.h, 5, s.grain, 6) else mr_columns(s.r, s.h, 2, s.grain, 5) end
+            continue
+        end
+        if s.kind == MR_SI_MOUTH then
+            mr_mouth_gate(s)
+            continue
+        end
+        match s.reg
+        case MR_R_DELTA then mr_pillar(s.r, s.h, 7, 8, s.grain, true)
+        case MR_R_RIDGES then mr_small_gate(s)
+        case MR_R_LAVA then mr_columns(s.r, s.h, 10, s.grain, 6)
+        else mr_plates(s.r * 1.2, s.h * 1.1, 4, s.grain, 0.08 + 0.22 * mr_night)
+        end
+    end
+end
+
+-- How strong a vent blows now, from 0 to 1: only in the young sun, for a while and then not, each in its own time.
+proc mr_vent_now(s: @MrSight) -> f64 in any
+    if mr_hour < MR_BLOW_FROM or mr_hour > MR_BLOW_TILL or mr_weather == MR_WE_STORM then return 0.0 end
+    t = mr_sway / (26.0 + (s.grain & 15) as f64) + ((s.grain >> 8) & 255) as f64 / 255.0
+    f = t - mr_floorf(t)
+    warm = mr_soft((mr_hour - MR_BLOW_FROM) * 2.5) * mr_soft((MR_BLOW_TILL - mr_hour) * 1.6)
+    return mr_soft(f / 0.12) * mr_soft((0.62 - f) / 0.22) * warm
+end
+
+-- The fountains of the ice and the fumes of the sulphur: columns of soft clouds, the first tall and quick, the second low and lazy.
+proc mr_draw_blows(w: @MrWorld) in any
+    for i in 0 .. mr_sights do
+        s = &mr_sight[i]
+        if s.kind < MR_SI_VENT then continue end
+        dx = s.x - mr_cam_x
+        dz = s.z - mr_cam_z
+        d2 = dx * dx + dz * dz
+        if s.kind == MR_SI_FUME then
+            if d2 > 48400.0 or mr_weather == MR_WE_STORM or not mr_seen(s.x, s.y + 4.0, s.z, 7.0) then continue end
+            for k in 0 .. 9 do
+                t = mr_sway * 0.09 + k as f64 / 9.0
+                f = t - mr_floorf(t)
+                mr_spot_world(s.x + w.wind_x * f * 4.0 + mr_sin(k as f64 * 2.1) * 0.5, s.y + 0.3 + f * 7.5, s.z + w.wind_z * f * 4.0 + mr_cos(k as f64 * 2.1) * 0.5, 0.5 + f * 1.9, mr_dust_light(0xF0E4B4, dx, 3.0, dz), 44.0 * mr_sin(f * MR_PI), MR_P_DUST)
+            end
+            continue
+        end
+        a = mr_vent_now(s)
+        if a <= 0.01 or d2 > 1210000.0 or not mr_seen(s.x, s.y + 16.0, s.z, 24.0) then continue end
+        var n: u64 = 28
+        if d2 > 90000.0 then n <- 14 end
+        for k in 0 .. n do
+            t = mr_sway * 0.24 + k as f64 / n as f64
+            f = t - mr_floorf(t)
+            -- Quick at the foot, slower above, and carried off by the wind.
+            up = (1.0 - (1.0 - f) * (1.0 - f)) * 31.0 * (0.35 + 0.65 * a)
+            g = mr_stir(k + i * 64)
+            off = ((g & 15) as f64 - 7.5) * 0.10 * (0.4 + f * 3.0)
+            side = (((g >> 4) & 15) as f64 - 7.5) * 0.10 * (0.4 + f * 3.0)
+            tone = mr_mix(0xFFFFFF, 0xB09890, (((g >> 8) & 7) * 12) as u32)
+            mr_spot_world(s.x + off + w.wind_x * f * f * 11.0, s.y + up, s.z + side + w.wind_z * f * f * 11.0, 0.9 + f * 4.6, mr_dust_light(tone, dx, up, dz), 176.0 * a * (1.0 - f * f), MR_P_DUST)
+        end
+    end
+end
+
+-- The dark fans that the fountains leave on the ice around their vents, and the yellow crust around the fumes.
+proc mr_draw_fans(w: @MrWorld) in any
+    for i in 0 .. mr_sights do
+        s = &mr_sight[i]
+        if s.kind < MR_SI_VENT or mr_far(s.x, s.z, mr_cam_x, mr_cam_z, 170.0) or not mr_seen(s.x, s.y, s.z, 12.0) then continue end
+        if s.kind == MR_SI_VENT then
+            for k in 0 .. 6 do
+                a = k as f64 * 1.0472 + (s.grain & 15) as f64 * 0.1
+                long = 3.0 + ((s.grain >> (k * 3)) & 7) as f64 * 0.5
+                mr_patch(w, s.x + mr_sin(a) * long * 0.9, s.z + mr_cos(a) * long * 0.9, mr_sin(a), mr_cos(a), long, 0.55, 196)
+            end
+            mr_patch(w, s.x, s.z, 1.0, 0.0, 1.3, 1.1, 120)
+        else
+            mr_patch(w, s.x, s.z, 1.0, 0.0, 0.8, 0.7, 110)
+            if mr_far(s.x, s.z, mr_cam_x, mr_cam_z, 70.0) then continue end
+            mr_at(s.x, s.y, s.z)
+            for k in 0 .. 7 do mr_gem(mr_sin(k as f64 * 0.9) * (0.9 + (k % 3) as f64 * 0.35), mr_cos(k as f64 * 0.9) * (0.9 + (k % 3) as f64 * 0.35), 0.35 + (k % 4) as f64 * 0.12, 0.12, 0.3, k as f64, 0xF0D040, 0.10) end
+        end
+    end
+end
+
+-- What lies on the ground near the camera in the farther regions: spots and old ripples in the delta, blades of gypsum, cracks in the lava, polygons and frost on the ice; it only shows, nothing meets it.
+proc mr_draw_growth(w: @MrWorld, flat: bool) in any
+    ci = (mr_cam_x / MR_CELL) as u64
+    cj = (mr_cam_z / MR_CELL) as u64
+    for j in cj - 8 .. cj + 9 do
+        for i in ci - 8 .. ci + 9 do
+            if i >= 511 or j >= 511 then continue end
+            reg = w.reg[j * MR_N + i] as u64
+            if reg < MR_R_DELTA then continue end
+            cx = (i as f64 + 0.5) * MR_CELL
+            cz = (j as f64 + 0.5) * MR_CELL
+            dx = cx - mr_cam_x
+            dz = cz - mr_cam_z
+            d2 = dx * dx + dz * dz
+            if d2 > 1100.0 or dx * mr_fd_x + dz * mr_fd_z < -3.0 then continue end
+            g = mr_stir((j << 20 | i) + 77)
+            x = cx + ((g & 15) as f64 - 7.5) * 0.2
+            z = cz + (((g >> 4) & 15) as f64 - 7.5) * 0.2
+            match reg
+            case MR_R_DELTA then mr_grow_delta(w, x, z, g, flat, d2)
+            case MR_R_RIDGES then mr_grow_ridges(w, x, z, g, flat)
+            case MR_R_LAVA then mr_grow_lava(w, x, z, g, flat)
+            else mr_grow_ice(w, x, z, g, flat)
+            end
+        end
+    end
+end
+
+proc mr_grow_delta(w: @MrWorld, x: f64, z: f64, g: u64, flat: bool, d2: f64) in any
+    kind = (g >> 8) & 7
+    salty = w.col[mr_point_at(x, z)] & 0xFF
+    if flat then
+        -- They go out where one could no longer tell them from scratches.
+        fade = mr_soft((560.0 - d2) / 300.0)
+        if fade < 0.05 then return end
+        if kind < 3 then
+            -- Ripples a shallow sea left behind.
+            a = mr_noise(&w.lat[0], x / 140.0 + 3.0, z / 140.0 + 4.0) * 6.0
+            for k in 0 .. 6 do
+                b = mr_stir(g + k * 3)
+                turn = a + (((b >> 8) & 15) as f64 - 7.5) * 0.030
+                off = k as f64 * 0.46
+                aside = ((b & 15) as f64 - 7.5) * 0.09
+                mr_strip_at(w, x + mr_sin(a) * off + mr_cos(a) * aside, z + mr_cos(a) * off - mr_sin(a) * aside, mr_cos(turn), -mr_sin(turn), 0.055, 0.55 + ((b >> 4) & 15) as f64 * 0.06, 256 - (46.0 * fade) as u32)
+            end
+        elif kind < 5 then
+            for k in 0 .. 6 do
+                b = mr_stir(g + k)
+                q = 0.07 + ((b >> 16) & 7) as f64 * 0.016
+                mr_strip_at(w, x + ((b & 31) as f64 - 15.5) * 0.07, z + (((b >> 5) & 31) as f64 - 15.5) * 0.07, 0.7, 0.7, q, q, 256 - (66.0 * fade) as u32)
+            end
+        end
+        return
+    end
+    if salty < 190 or kind & 1 == 0 then return end
+    mr_on_ground(w, x, z)
+    for k in 0 .. 3 do mr_chip((k as f64 - 1.0) * 0.5, 0.03, ((g >> (12 + k)) & 3) as f64 * 0.25, 0.20 + k as f64 * 0.05, 0.05, 0.17, k as f64 * 0.9, 0.10, 0xFFF4F0, 0.05) end
+end
+
+proc mr_grow_ridges(w: @MrWorld, x: f64, z: f64, g: u64, flat: bool) in any
+    if flat or (g >> 8) & 3 != 0 then return end
+    mr_on_ground(w, x, z)
+    mr_turn_y((g & 63) as f64 * 0.1)
+    if (g >> 10) & 1 == 0 then
+        for k in 0 .. 3 do mr_chip((k as f64 - 1.0) * 0.20, 0.13 + (k & 1) as f64 * 0.06, (k & 1) as f64 * 0.12, 0.025, 0.17 + (k & 1) as f64 * 0.07, 0.13, 0.4 + k as f64 * 0.5, 0.2, 0xF6EEE2, 0.06) end
+    else
+        mr_gem(0.0, 0.0, 0.42, 0.07, 0.10, 0.5, 0xDCECF6, 0.14)
+        mr_gem(0.15, 0.05, 0.26, 0.05, 0.45, 1.4, 0xC4DCEC, 0.14)
+    end
+end
+
+proc mr_grow_lava(w: @MrWorld, x: f64, z: f64, g: u64, flat: bool) in any
+    kind = (g >> 8) & 7
+    if flat then
+        if kind > 4 then return end
+        -- The skin of the lava cracked as it cooled.
+        a = (g & 63) as f64 * 0.1
+        for k in 0 .. 3 do
+            b = a + k as f64 * 2.1 + ((g >> (k * 3)) & 7) as f64 * 0.06
+            mr_strip_at(w, x + mr_sin(b) * 0.85, z + mr_cos(b) * 0.85, mr_sin(b), mr_cos(b), 0.05, 0.85, 140)
+        end
+        return
+    end
+    if kind != 6 then return end
+    mr_on_ground(w, x, z)
+    mr_columns(0.42, 0.34, 3, g & 0xFFFF, 6)
+end
+
+proc mr_grow_ice(w: @MrWorld, x: f64, z: f64, g: u64, flat: bool) in any
+    kind = (g >> 8) & 7
+    if flat then
+        if kind > 5 then return end
+        a = (g & 63) as f64 * 0.1
+        for k in 0 .. 3 do
+            b = a + k as f64 * 2.094
+            mr_strip_at(w, x + mr_sin(b) * 1.1, z + mr_cos(b) * 1.1, mr_sin(b), mr_cos(b), 0.045, 1.1, 206)
+        end
+        return
+    end
+    if kind < 6 then return end
+    mr_on_ground(w, x, z)
+    if kind == 6 then
+        mr_lump(0.0, 0.06, 0.0, 0.20, 0.8, g & 3, 0xC4E6F8, 0.10)
+        mr_lump(0.3, 0.04, 0.12, 0.12, 0.8, 2, 0xE8F6FF, 0.12)
+        return
+    end
+    for k in 0 .. 5 do
+        mr_push()
+        mr_turn_y(k as f64 * 1.2566)
+        mr_turn_x(0.45)
+        mr_box(0.0, 0.0, 0.13, 0.035, 0.008, 0.12, 0.7, 1.0, 0xF2FAFF, 0.16)
+        mr_pop()
+    end
+end
+
+-- Small lights of the quartz and the frost: by day a sparkle here and there as one passes, in the evening the windows of the quiet town, one after the other.
+proc mr_draw_glints(w: @MrWorld) in any
+    if mr_weather == MR_WE_STORM then return end
+    day = (1.0 - mr_night) * mr_soft(mr_sun_y * 6.0)
+    for q in 0 .. w.bigs do
+        i = w.big[q] as u64
+        k = &w.rock[i]
+        dx = k.x as f64 - mr_cam_x
+        dz = k.z as f64 - mr_cam_z
+        d2 = dx * dx + dz * dz
+        if d2 > 360000.0 then continue end
+        reg = mr_region_at(w, k.x as f64, k.z as f64)
+        if (reg != MR_R_RIDGES and reg != MR_R_ICE) or mr_rock_form(w, i) == MR_REGIONS then continue end
+        g = mr_stir(i + 5)
+        var a = 0.0
+        if day > 0.0 then
+            -- A sparkle needs the sun, the stone and the eye in the right place, so it comes and goes with the way one walks.
+            t = mr_sin(mr_atan2(dx, dz) * 40.0 + (g & 63) as f64 + mr_sway * 0.35)
+            if t > 0.965 then a <- (t - 0.965) / 0.035 * 220.0 * day end
+        end
+        var tone: u32 = 0xF4FAFF
+        if reg == MR_R_RIDGES then
+            e = mr_gleam_of(i)
+            if e > 0.0 then
+                a <- mr_maxf(a, e * (214.0 + 20.0 * mr_sin(mr_sway * 0.9 + (g & 15) as f64)))
+                tone <- 0xFFDCA0
+            end
+        end
+        if a < 4.0 then continue end
+        d = float.sqrt(d2)
+        up = k.y as f64 + k.size as f64 * k.flat as f64 * (0.7 + ((g >> 8) & 15) as f64 * 0.03)
+        mr_spot_world(k.x as f64, up, k.z as f64, 0.35 + d * 0.0055, tone, a, MR_P_LIGHT)
+        if tone == 0xFFDCA0 then mr_spot_world(k.x as f64 + k.size as f64 * 0.5, up - k.size as f64 * 0.4, k.z as f64, 0.25 + d * 0.0040, tone, a * 0.8, MR_P_LIGHT) end
+    end
+end

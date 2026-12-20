@@ -10,7 +10,7 @@ const MR_C_CLOTH: u32 = 0xF08A2C
 const MR_C_PLANK: u32 = 0xC9924C
 const MR_C_LEAF: u32 = 0x5CA850
 
-static mr_pic : [u32; 331776]
+static mr_pic : [u32; 359424]
 static mr_pic_z : [u32; 9216]
 -- The place something waits at that asks for an answer, and which event it is, MR_NONE for none.
 static mr_spark_x : f64
@@ -237,6 +237,28 @@ proc mr_draw_keep(k: u64) in any
             mr_box(0.0, 0.0, 0.0, 0.072, 0.060, 0.075, 0.9, 0.9, mr_mix(0xB08468, 0x8C6450, (i as u32 % 3) * 60), 0.03)
             mr_pop()
         end
+    case 24 then
+        -- A drop of glass with a spark that never sits in the same place twice.
+        mr_tube(0.0, 0.0, 0.02, 0.05, 0.05, 0.18, 0.19, 0.19, 8, 0x74E0D8, 0.16, 0)
+        mr_tube(0.0, 0.0, 0.18, 0.19, 0.19, 0.46, 0.01, 0.01, 8, 0xA8F0E8, 0.20, 0)
+        mr_ball(mr_sin(mr_sway * 0.9) * 0.10, 0.21, 0.16, 0.035, 5, 0xFFFFFF, 0.95)
+    case 25 then
+        -- A seed with two leaves folded over it.
+        mr_shell(0.0, 0.17, 0.0, 0.15, 0.17, 0.12, 0.0, MR_TAU, 8, -1.571, 1.571, 5, 0xB07848, 0.04)
+        for i in 0 .. 2 do
+            mr_push()
+            mr_move(0.0, 0.20, 0.0)
+            mr_turn_y(i as f64 * MR_PI + 0.3)
+            mr_turn_x(0.75)
+            mr_box(0.0, 0.02, 0.15, 0.085, 0.010, 0.17, 0.6, 1.0, 0x7CC860, 0.14)
+            mr_pop()
+        end
+        mr_box(0.0, 0.36, 0.0, 0.015, 0.06, 0.015, 1.0, 1.0, 0xA0E080, 0.2)
+    case 26 then
+        -- A flat dark stone with a small light deep inside it.
+        mr_lump(0.0, 0.12, 0.0, 0.29, 0.42, 1, 0x30404C, 0.04)
+        mr_tube(0.0, 0.02, 0.21, 0.13, 0.13, 0.225, 0.13, 0.13, 9, 0x14242E, 0.02, 1)
+        mr_ball(0.02, 0.222, 0.03, 0.035, 5, 0xFFE8B8, 0.55 + 0.35 * mr_sin(mr_sway * 1.1))
     else
         mr_tube(0.0, 0.0, 0.0, 0.15, 0.15, 0.28, 0.15, 0.15, 8, 0x3C4878, 0.16, 0)
         mr_tube(0.0, 0.0, 0.28, 0.15, 0.15, 0.32, 0.12, 0.12, 8, 0xA8C0D0, 0.10, 0)
@@ -286,7 +308,7 @@ proc mr_draw_board(w: @MrWorld) in any
     mr_box(0.0, 1.42, 0.0, 1.06, 0.58, 0.045, 1.0, 1.0, 0x8C5C40, 0.0)
     mr_box(0.0, 2.10, 0.08, 1.30, 0.06, 0.28, 1.0, 1.0, MR_C_TEAL, 0.02)
     mr_box(0.0, 2.00, 0.12, 0.40, 0.03, 0.05, 1.0, 1.0, 0xFFF0C0, 0.2 + 0.8 * mr_night)
-    if mr_tale_now(mr_day) != MR_NONE then
+    if mr_tale_now(mr_day) != MR_NONE or mr_feast_due() or mr_wish_now() != MR_NONE then
         mr_box(0.66, 1.46, 0.055, 0.30, 0.42, 0.010, 1.0, 1.0, 0xFFD27A, 0.06)
         for i in 0 .. 4 do mr_box(0.66, 1.70 - i as f64 * 0.13, 0.068, 0.21, 0.016, 0.004, 1.0, 1.0, 0xA87430, 0.0) end
     end
@@ -398,6 +420,7 @@ proc mr_draw_jobs(w: @MrWorld) in any
         done = j[MR_J_DONE] != 0
         x = mr_job_x(j, 0)
         z = mr_job_z(j, 0)
+        if mr_cave_now != 0 and j[MR_J_KIND] != MR_JK_CAVE then continue end
         match j[MR_J_KIND]
         case MR_JK_SENSOR then
             if done and mr_shows(w, x, z, 1.2, 160.0) then
@@ -418,8 +441,9 @@ proc mr_draw_jobs(w: @MrWorld) in any
                 mr_draw_sprout()
             end
         case MR_JK_CAVE then
-            if done and mr_shows(w, x, z, 1.2, 160.0) then
-                mr_on_ground(w, x + 1.2, z)
+            -- It stands where one measured, below.
+            if done and mr_cave_now == j[MR_J_WHAT] + 1 and mr_shows(w, mr_spot_x, mr_spot_z, 1.2, 60.0) then
+                mr_on_ground(w, mr_spot_x + 1.0, mr_spot_z)
                 mr_draw_sensor()
             end
         case MR_JK_GATES then

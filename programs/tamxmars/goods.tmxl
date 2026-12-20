@@ -67,7 +67,8 @@ record MrProbe
     on    : bool
 end
 
-static mr_find : [MrFind; MR_FINDS]
+-- The finds of the land, and behind them those of the cave whose room stands.
+static mr_find : [MrFind; MR_FINDS + MR_DEEP_FINDS]
 static mr_finds_lost : u64
 static mr_probe : MrProbe
 -- The last scan: its finds, the seconds it still shows, and from where it went out.
@@ -187,19 +188,36 @@ proc mr_finds_make(w: @MrWorld) in any
         end
     end
     mr_stream(&r, w.seed, MR_S_KEEPS)
-    for k in 0 .. MR_KEEPS do mr_find_lay(w, &r, MR_SPOTS_GOOD + k, MR_GOODS + k, k / 4, false) end
+    for k in 0 .. MR_KEEPS_LAND do mr_find_lay(w, &r, MR_SPOTS_GOOD + k, MR_GOODS + k, k / 4, false) end
 end
 
 -- Whether find i lies there on a day.
 proc mr_find_there(i: u64, day: u64) -> bool in any
-    return mr_g[MR_G_TAKEN + i] <= day
+    return mr_g[mr_find_word(i)] <= day
+end
+
+-- The word of the table that holds from which day on find i lies there.
+proc mr_find_word(i: u64) -> u64 in any
+    if i < MR_FINDS or mr_cave_now == 0 then return MR_G_TAKEN + i end
+    return MR_G_DEEP + (mr_cave_now - 1) * MR_DEEP_FINDS + i - MR_FINDS
+end
+
+-- The finds that can be met where the figure is, the first and the one behind the last: the land's, or in a cave its own.
+proc mr_finds_from() -> u64 in any
+    if mr_cave_now != 0 then return MR_FINDS end
+    return 0
+end
+
+proc mr_finds_to() -> u64 in any
+    if mr_cave_now != 0 then return MR_FINDS + MR_DEEP_FINDS end
+    return MR_FINDS
 end
 
 -- The nearest find within d metres of (x, z) on a day, MR_NONE for none.
 proc mr_find_near(x: f64, z: f64, d: f64, day: u64) -> u64 in any
     var best = d * d
     var at = MR_NONE
-    for i in 0 .. MR_FINDS do
+    for i in mr_finds_from() .. mr_finds_to() do
         dx = mr_find[i].x - x
         dz = mr_find[i].z - z
         e = dx * dx + dz * dz
@@ -224,15 +242,20 @@ end
 
 -- Picks find i up on a day into the cargo.
 proc mr_pick(w: @MrWorld, i: u64, day: u64) -> u64 in any
-    if i >= MR_FINDS or not mr_find_there(i, day) then return MR_P_NOTHING end
+    if i >= mr_finds_to() or not mr_find_there(i, day) then return MR_P_NOTHING end
     f = &mr_find[i]
-    if f.kind == MR_GD_GLOW and not mr_up_has(MR_UP_LIGHTS) then return MR_P_DARK end
+    if (f.kind == MR_GD_GLOW or i >= MR_FINDS) and not mr_up_has(MR_UP_LIGHTS) then return MR_P_DARK end
     n = mr_g[MR_G_CARGO_N]
     if n >= mr_cargo_room() then return MR_P_FULL end
     mr_g[MR_G_CARGO + n] <- f.kind
     mr_g[MR_G_CARGO_N] <- n + 1
     mr_bit_set(MR_G_SEEN, f.kind)
-    if f.kind < MR_GOODS then mr_g[MR_G_TAKEN + i] <- day + MR_REGROW else mr_g[MR_G_TAKEN + i] <- MR_NEVER end
+    var again = MR_NEVER
+    if f.kind < MR_GOODS then
+        again <- day + MR_REGROW
+        if i >= MR_FINDS then again <- day + MR_DEEP_REGROW end
+    end
+    mr_g[mr_find_word(i)] <- again
     mr_g[MR_G_DID + MR_DID_PICK] += 1
     return MR_P_TAKEN
 end
@@ -260,7 +283,7 @@ proc mr_scan(x: f64, z: f64, reach: f64, day: u64) -> u64 in any
     mr_scan_z <- z
     mr_scan_t <- MR_SCAN_SECS
     mr_scan_n <- 0
-    for i in 0 .. MR_FINDS do
+    for i in mr_finds_from() .. mr_finds_to() do
         if mr_scan_n >= MR_SCAN_HITS then break end
         if mr_find_there(i, day) and not mr_far(x, z, mr_find[i].x, mr_find[i].z, reach) then
             mr_scan_hit[mr_scan_n] <- i

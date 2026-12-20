@@ -230,6 +230,7 @@ proc mr_page_name_of(p: u64) -> str in any
     case MR_PG_LAB then return "lab"
     case MR_PG_BUILD then return "build"
     case MR_PG_EVENT then return "event"
+    case MR_PG_FEAST then return "feast"
     else return "notebook"
     end
     return ""
@@ -238,8 +239,16 @@ end
 -- Follows a page that opened or closed: the keys start afresh, the mouse looks about only over the land, and letters come instead of keys while a name is typed.
 proc mr_page_follow() in any
     if mr_page == mr_page_had then return end
-    if mr_page_had == MR_PG_BUILD and mr_stay_on then mr_eye_place(&mr_world, mr_eye.want_yaw) end
-    if mr_page_had == MR_PG_BUILD then mr_pose_fresh() end
+    seated = mr_page_had == MR_PG_FEAST
+    if (mr_page_had == MR_PG_BUILD or seated) and mr_stay_on then mr_eye_place(&mr_world, mr_eye.want_yaw) end
+    if mr_page == MR_PG_FEAST then
+        mr_feast_seat(&mr_world)
+        mr_feast_sky()
+        mr_light <- 0.0
+        mr_eye.want_yaw <- 0.0
+    end
+    if seated then mr_keep() end
+    if mr_page_had == MR_PG_BUILD or seated or mr_page == MR_PG_FEAST then mr_pose_fresh() end
     mr_page_had <- mr_page
     mr_keys_clear()
     mr_fingers_clear()
@@ -253,6 +262,15 @@ proc mr_page_follow() in any
     sys_print("tamxmars: page ")
     sys_print(mr_page_name_of(mr_page))
     sys_print("\n")
+end
+
+-- The sky over the feast: shooting stars for the curious, an aurora for the careful, else a clear night.
+proc mr_feast_sky() in any
+    match mr_feast_lean
+    case MR_L_CURIOUS then mr_weather <- MR_WE_STARS
+    case MR_L_CARE then mr_weather <- MR_WE_AURORA
+    else mr_weather <- MR_WE_CLEAR
+    end
 end
 
 -- Builds the world of a seed unless it stands already, behind a dark frame that says so.
@@ -274,6 +292,8 @@ proc mr_build(seed: u64) in any
     mr_feed()
     mr_world_fill(&mr_world)
     mr_houses_use(seed)
+    mr_feed()
+    mr_looks_paint(&mr_world)
     mr_feed()
     mr_built <- true
     mr_log("tamxmars: world ", seed)
@@ -300,6 +320,7 @@ proc mr_to_title() in any
     mr_build(seed)
     if k < MR_SLOTS then
         mr_save_give(&mr_world, &mr_save_rec, &mr_save_g[0])
+        mr_cave_leave(&mr_world)
     else
         mr_start(&mr_world)
         mr_stay_new(&mr_world, 0)
@@ -347,10 +368,17 @@ proc mr_play_begin(what: str) in any
     mr_log_place()
 end
 
--- The story job that hangs on the board today, told as a message.
+-- What hangs on the board in gold today, told as a message: the story's job, the feast or a wish.
 proc mr_tell_tale() in any
     t = mr_tale_now(mr_day)
-    if t != MR_NONE then mr_say_big_one(MR_W_TALE + t, MR_W_TALE_TEXT + t) end
+    k = mr_wish_now()
+    if t != MR_NONE then
+        mr_say_big_one(MR_W_TALE + t, MR_W_TALE_TEXT + t)
+    elif mr_feast_due() then
+        mr_say_big_one(MR_NONE, MR_W_FEAST_SOON)
+    elif k != MR_NONE then
+        mr_say_big_one(MR_W_WISH + k, MR_W_WISH_TEXT + k)
+    end
 end
 
 -- Goes on with the world of a slot: what happened in the night comes first, and a rover still without a name gets one.
@@ -368,7 +396,7 @@ proc mr_go_on(slot: u64) in any
     mr_prefs.slot <- slot
     mr_prefs_new <- true
     mr_play_begin("tamxmars: go on")
-    k = mr_night_come(mr_world.seed, mr_today())
+    k = mr_night_pass(&mr_world, mr_today())
     if k != MR_NONE then
         mr_mo_night <- k
         mr_page_open(MR_PG_MORNING)
@@ -609,9 +637,18 @@ proc mr_event_take() -> bool in any
     return true
 end
 
--- Feeds the sound, the night's piece from dusk to dawn.
+-- The piece that suits the place and the hour.
+proc mr_mood() -> u64 in any
+    if mr_stay_on and mr_cave_now != 0 then return MR_T_CAVE end
+    if mr_stay_on and mr_page == MR_PG_LAB then return MR_T_LAB end
+    if mr_page == MR_PG_FEAST then return MR_T_DUSK end
+    if mr_hour < 5.2 or mr_hour > 21.2 then return MR_T_NIGHT end
+    if mr_hour < 5.5 or mr_hour > 18.6 then return MR_T_DUSK end
+    return MR_T_DAY
+end
+
 proc mr_feed() in any
-    mr_sound_pump(sys_uptime_ms(), mr_hour < 5.5 or mr_hour > 18.6)
+    mr_sound_pump(sys_uptime_ms(), mr_mood())
 end
 
 -- Sends the frame in stripes and feeds the sound between them, since one long flush of a big window outlasts the mixer's lead.
@@ -847,10 +884,47 @@ proc mr_tidings() in any
             if mr_sleep_t <= 0.0 then mr_say_big_one(MR_W_WEATHER + v, MR_W_WEATHER_NOTE + v) end
             mr_log("tamxmars: morning weather ", v)
             sys_print("\n")
-        case MR_TI_STATION then mr_say_big_one(MR_W_STATION, MR_W_FINISHED)
+        case MR_TI_STATION then
+            mr_say_big_one(MR_W_STATION, MR_W_FINISHED)
+            mr_say_big_one(MR_NONE, MR_W_FEAST_SOON)
+        case MR_TI_STONES then mr_say_big_one(MR_NONE, MR_W_STONES_NEW)
+        case MR_TI_SIGN then
+            -- What is far off is noticed as it happens, a tone while it still sounds.
+            mr_say_big_one(MR_NONE, MR_W_SIGN + v)
+        case MR_TI_WONDER then mr_fx_play(MR_FX_KNOWN, 84, 130, 128)
+        case MR_TI_WISH then
+            mr_say_big_one(MR_W_WISH + v, MR_W_WISH_DONE + v)
+            mr_fx_play(MR_FX_KNOWN, 92, 130, 128)
+            mr_log("tamxmars: wish ", v)
+            sys_print("\n")
         else
         end
     end
+end
+
+-- The figure went into a cave or came out of one.
+proc mr_threshold() in any
+    if mr_cave_now != 0 then mr_log("tamxmars: in the cave ", mr_cave_now) else sys_print("tamxmars: out of the cave") end
+    sys_print("\n")
+    mr_pose_fresh()
+    for i in 0 .. MR_DUSTS do mr_dust[i].age <- mr_dust[i].life end
+end
+
+-- The single sounds of a place: a dune that hums under a foot or a wheel, the tone from far out, what the caves answer.
+proc mr_small_sounds() in any
+    now = sys_uptime_ms()
+    if mr_tone_now then mr_fx_play(MR_FX_FAR, 100, 120, mr_tone_pan) end
+    if mr_cave_now != 0 then
+        if mr_wonder_tone != 0 then mr_fx_play(MR_FX_GLASS, mr_wonder_tone, 90, 128) end
+        if mr_room_kind == MR_CV_LAKE then mr_drops(now) end
+        return
+    end
+    if mr_region_at(&mr_world, mr_me.x, mr_me.z) != MR_R_DUNES then return end
+    var gx = 0.0
+    var gz = 0.0
+    mr_rise(&mr_world, mr_me.x, mr_me.z, &gx, &gz)
+    v = mr_absf(mr_me.vx) + mr_absf(mr_me.vz) + mr_absf(mr_rv.v)
+    if gx * gx + gz * gz > 0.07 and v > 2.5 then mr_dune_hum(now, 130) end
 end
 
 -- One tick of a page over a stay: the land behind it stands still but for what sways, the lab and the building go on.
@@ -862,6 +936,10 @@ proc mr_tick_page() in any
     mr_goal_look(&mr_world)
     if mr_page == MR_PG_BUILD then
         mr_build_eye(&mr_world)
+        mr_pose_take(&mr_new_pose[0])
+    end
+    if mr_page == MR_PG_FEAST then
+        mr_feast_eye(&mr_world, mr_bd_turn, mr_oh > mr_ow)
         mr_pose_take(&mr_new_pose[0])
     end
     mr_tidings()
@@ -898,9 +976,15 @@ proc mr_tick() in any
     if mr_keys[MR_K_T] then pace <- 45.0 end
     mr_time_step(MR_DT, pace)
     mr_ev_n <- 0
-    if mr_scan_key then mr_scan_here() end
+    if mr_scan_key then mr_scan_here(&mr_world) end
     mr_scan_key <- false
+    below = mr_cave_now
     if mr_in.use_it and mr_do_use(&mr_world) then mr_in.use_it <- false end
+    if mr_in.call and mr_cave_now != 0 then
+        mr_rope(&mr_world)
+        mr_in.call <- false
+    end
+    if mr_cave_now != below then mr_threshold() end
     if mr_page == MR_PG_PLAY then
         mr_step(&mr_world, &mr_in)
         mr_rules_step(&mr_world, MR_DT)
@@ -915,7 +999,10 @@ proc mr_tick() in any
     end
     dx = mr_rv.x - mr_me.x
     dz = mr_rv.z - mr_me.z
-    mr_fx_hum(mr_rv.v, mr_clampf(1.0 - float.sqrt(dx * dx + dz * dz) / 60.0, 0.0, 1.0))
+    var near = mr_clampf(1.0 - float.sqrt(dx * dx + dz * dz) / 60.0, 0.0, 1.0)
+    if mr_cave_now != 0 then near <- 0.0 end
+    mr_fx_hum(mr_rv.v, near)
+    mr_small_sounds()
     waited = mr_spark_k
     mr_screens_step(&mr_world, MR_DT)
     if mr_spark_k != MR_NONE and waited == MR_NONE then
@@ -1243,7 +1330,7 @@ proc kmain(u: u64) -> u64 in boot
             mr_tick()
             acc -= MR_TICK_MS
         end
-        mr_gusts(now)
+        if mr_cave_now == 0 then mr_gusts(now) end
         mr_wish_do()
         mr_page_follow()
         if mr_stay_on and mr_page == MR_PG_PLAY and mr_sleep_t <= 0.0 and now - mr_keep_at > MR_KEEP_EVERY_MS then mr_keep() end

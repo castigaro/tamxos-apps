@@ -77,6 +77,11 @@ static mr_rk : [f64; 216]
 static mr_suit_color : [u32; 6] = [0x2F8FD8, 0xF08A2C, 0x3FA864, 0xD9527E, 0xF0C030, 0x8A63C8]
 -- The seconds of the bodies' small movements.
 static mr_sway : f64
+-- Whether everything is set down upside down below a level, as still water shows it, and that level.
+static mr_flip : bool
+static mr_flip_y : f64
+-- The suit drawn last, whose colour the figure's own stones take.
+static mr_last_suit : u64
 
 -- The share of the haze at d metres: thin near by, nearly all far away.
 proc mr_haze_at(d: f64) -> f64 in any
@@ -206,7 +211,8 @@ end
 -- Point i of the shape at (x, y, z) of the frame.
 proc mr_v(i: u64, x: f64, y: f64, z: f64) in any
     wx = mr_m[0] * x + mr_m[3] * y + mr_m[6] * z + mr_m[9]
-    wy = mr_m[1] * x + mr_m[4] * y + mr_m[7] * z + mr_m[10]
+    var wy = mr_m[1] * x + mr_m[4] * y + mr_m[7] * z + mr_m[10]
+    if mr_flip then wy <- mr_flip_y * 2.0 - wy end
     wz = mr_m[2] * x + mr_m[5] * y + mr_m[8] * z + mr_m[11]
     mr_wx[i] <- wx
     mr_wy[i] <- wy
@@ -222,6 +228,7 @@ proc mr_inside(x: f64, y: f64, z: f64) in any
     mr_ox <- mr_m[0] * x + mr_m[3] * y + mr_m[6] * z + mr_m[9]
     mr_oy <- mr_m[1] * x + mr_m[4] * y + mr_m[7] * z + mr_m[10]
     mr_oz <- mr_m[2] * x + mr_m[5] * y + mr_m[8] * z + mr_m[11]
+    if mr_flip then mr_oy <- mr_flip_y * 2.0 - mr_oy end
 end
 
 -- Whether the face of the points i, j and k looks towards the camera; its normal into mr_nx, mr_ny and mr_nz.
@@ -477,6 +484,7 @@ end
 -- The figure in its suit at its place, walking, running, floating in a jump, giving after a landing, or sitting in the rover; suit chooses the colour of its stripes.
 proc mr_draw_figure(suit: u64) in any
     p = &mr_me
+    mr_last_suit <- suit
     accent = mr_suit_color[suit % MR_SUITS]
     sits = mr_mode == MR_M_RIDE
     g = mr_minf(p.gait, 1.0)

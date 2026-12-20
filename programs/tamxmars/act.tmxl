@@ -83,6 +83,7 @@ proc mr_page_make(w: @MrWorld) in any
     case MR_PG_BUILD then
         if mr_bd_look > 0.0 then mr_page_look() else mr_page_build() end
     case MR_PG_EVENT then mr_page_event()
+    case MR_PG_FEAST then mr_page_feast()
     else
     end
     if mr_page != MR_PG_PLAY then mr_pick_hold() end
@@ -342,6 +343,16 @@ proc mr_act(w: @MrWorld, act: u64, arg: u64, up: bool) in any
     case MR_A_GO_ON then
         mr_page_close()
         mr_page_sound()
+    case MR_A_CARD then
+        mr_page_sound()
+        if mr_feast_card + 1 < MR_FEAST_CARDS then
+            mr_feast_card += 1
+            return
+        end
+        mr_feast_close()
+        mr_page_close()
+        mr_say_big_one(MR_NONE, MR_W_FEAST_AFTER)
+        mr_fx_play(MR_FX_KNOWN, 90, 150, 128)
     case MR_A_FLIP then
         if arg == 0 and mr_it_seen > 0 then mr_it_seen -= 1 end
         if arg == 1 and mr_it_seen + 1 < mr_seen_count() then mr_it_seen += 1 end
@@ -523,4 +534,9 @@ proc mr_page_step(w: @MrWorld, secs: f64) in any
         mr_oven_step(w, secs)
     end
     if mr_page == MR_PG_BUILD then mr_bd_turn += secs end
+    if mr_page == MR_PG_FEAST then
+        mr_bd_turn += secs
+        -- The evening goes on while one sits.
+        if mr_hour < MR_FEAST_END then mr_hour += secs * 0.045 end
+    end
 end

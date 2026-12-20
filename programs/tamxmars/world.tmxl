@@ -1,6 +1,7 @@
 -- TamX Mars' world from one number: separate streams of chance, the heights of a basin of 2 x 2 km on a grid of 4 m with its six regions, the ground's colours, the rocks and the base's place; every procedure reads only the world it is given, so threads build it side by side and mars_test.tmxl tries it on the host.
 
 use "/lib/thread.tmxl"
+use "caves.tmxl"
 
 const MR_PI: f64 = 3.141592653589793
 const MR_TAU: f64 = 6.283185307179586
@@ -27,7 +28,10 @@ const MR_R_ICE: u64 = 5
 -- The metres over which two regions run into each other.
 const MR_BLEND: f64 = 95.0
 
+-- The world is frozen since version 1.0.0: the land, the rocks, the finds, the modules' places, the sights and the caves of a seed never change again, since the saves hold only the seed and what was done there; mars_test.tmxl and caves_test.tmxl hold the checksums of the seeds 1 to 3.
 -- The streams of chance, one for each part of the world; a later part takes a new number, so that it never changes an old world.
+-- Taken are 1 to 6 here, 7, 8 and 10 to 12 in goods.tmxl, 9 and 17 in day.tmxl, 13 to 15 in jobs.tmxl, 16 in station.tmxl, 18 in sights.tmxl, 19 in caves.tmxl, 20 in traces.tmxl, 21 in feast.tmxl, 100 in walk.tmxl, 101 in bot.tmxl and 900 to 999 in the tests.
+-- Kept free are 30 to 39 for the others (30 places, 31 words, 32 manners, 33 gifts, 34 guests) and 40 to 49 for the tales and the rover (40 places, 41 answers, 42 hints, 43 its ways, 44 its stones).
 const MR_S_LATTICE: u64 = 1
 const MR_S_PLACES: u64 = 2
 const MR_S_CRATERS: u64 = 3
@@ -603,6 +607,8 @@ end
 
 -- The seeds of the noise and the places of a world, without its grid, as the tests take it for single points.
 proc mr_world_plan(w: @MrWorld, seed: u64) in any
+    -- A world is made in the open, also when the figure stood in a cave of the last one.
+    mr_cave_now <- 0
     w.seed <- seed
     var r: MrRng
     mr_stream(&r, seed, MR_S_LATTICE)
@@ -639,8 +645,9 @@ proc mr_world_make(w: @MrWorld, seed: u64) in any
     mr_world_end(w)
 end
 
--- The height of the ground at (x, z) as it is drawn: each cell is two triangles.
+-- The height of the ground at (x, z) as it is drawn: each cell is two triangles; in a cave it is the room's floor.
 proc mr_ground(w: @MrWorld, x: f64, z: f64) -> f64 in any
+    if mr_cave_now != 0 then return mr_room_floor(x, z) end
     gx = mr_clampf(x, 0.0, MR_SPAN - 0.01) / MR_CELL
     gz = mr_clampf(z, 0.0, MR_SPAN - 0.01) / MR_CELL
     i = gx as u64
@@ -660,6 +667,11 @@ end
 
 -- The rise per metre of the ground at (x, z), east into gx and north into gz.
 proc mr_rise(w: @MrWorld, x: f64, z: f64, gx: @f64, gz: @f64) in any
+    if mr_cave_now != 0 then
+        gx^ <- mr_room_floor(x + 0.5, z) - mr_room_floor(x - 0.5, z)
+        gz^ <- mr_room_floor(x, z + 0.5) - mr_room_floor(x, z - 0.5)
+        return
+    end
     px = mr_clampf(x, 0.0, MR_SPAN - 0.01) / MR_CELL
     pz = mr_clampf(z, 0.0, MR_SPAN - 0.01) / MR_CELL
     i = px as u64

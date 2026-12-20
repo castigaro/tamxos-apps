@@ -1,7 +1,8 @@
 -- TamX Mars' picture: the light of every hour with its blue sunset, the sky with the sun, two moons and the stars, the land in rings of cells that grow with the distance, marks, rocks, dust and whirling winds, and the writing over it. It draws only into the pixels it is given, so mars_test.tmxl can try it on the host.
 
 use "/lib/sys.tmxl"
-use "houses.tmxl"
+use "deep.tmxl"
+use "signs.tmxl"
 
 -- The land's rings: cells from 4 m on, each ring twice as coarse, MR_RING cells from its middle to its edge.
 const MR_LEVELS: u64 = 5
@@ -828,7 +829,7 @@ proc mr_draw_rocks(w: @MrWorld, shades: bool) in any
         if shades then
             if d2 < 48400.0 then mr_shadow(w, x, z, size * 0.85, size * k.flat as f64 * 1.1) end
         else
-            mr_draw_rock(w, k)
+            mr_draw_form(w, w.big[i] as u64)
         end
     end
     for tz in mr_tile_of(mr_cam_z - 96.0) ..= mr_tile_of(mr_cam_z + 96.0) do
@@ -847,7 +848,7 @@ proc mr_draw_rocks(w: @MrWorld, shades: bool) in any
                 if shades then
                     if d2 < 1600.0 then mr_shadow(w, x, z, size * 0.8, size * 0.8) end
                 else
-                    mr_draw_rock(w, k)
+                    mr_draw_form(w, i)
                 end
             end
         end
@@ -1061,7 +1062,7 @@ end
 
 -- The finds near the camera, each kind in its own shape with a shadow close by and now and then a glint.
 proc mr_draw_finds(w: @MrWorld) in any
-    for i in 0 .. MR_FINDS do
+    for i in mr_finds_from() .. mr_finds_to() do
         f = &mr_find[i]
         dx = f.x - mr_cam_x
         dz = f.z - mr_cam_z
@@ -1147,9 +1148,11 @@ proc mr_draw_beams(w: @MrWorld) in any
     end
     if mr_goal_on and mr_far(mr_goal_x, mr_goal_z, mr_me.x, mr_me.z, 9.0) then
         y = mr_ground(w, mr_goal_x, mr_goal_z)
-        if mr_seen(mr_goal_x, y + 12.0, mr_goal_z, 14.0) then mr_beam(mr_goal_x, y, mr_goal_z, 28.0, 0.50, MR_C_GOAL, 105.0 + 20.0 * mr_sin(mr_sway * 1.8)) end
+        var tall = 28.0
+        if mr_cave_now != 0 then tall <- 3.6 end
+        if mr_seen(mr_goal_x, y + tall * 0.43, mr_goal_z, tall * 0.5) then mr_beam(mr_goal_x, y, mr_goal_z, tall, 0.50, MR_C_GOAL, 105.0 + 20.0 * mr_sin(mr_sway * 1.8)) end
     end
-    if mr_spark_k != MR_NONE then
+    if mr_spark_k != MR_NONE and mr_cave_now == 0 then
         y = mr_ground(w, mr_spark_x, mr_spark_z)
         k = 0.65 + 0.35 * mr_sin(mr_sway * 2.1)
         mr_spot_world(mr_spark_x, y + 1.0, mr_spark_z, 1.5, 0x9CF4E0, 100.0 * k, MR_P_LIGHT)
@@ -1189,6 +1192,9 @@ proc mr_lamps_set(w: @MrWorld) in any
     mr_lamp_add(w.base_x + 19.5, w.base_y + 3.4, w.base_z + 2.5, 17.0, 0.95 * n, 0.76 * n, 0.48 * n, 0.0, 0.0, false)
     mr_lamp_add(w.base_x, w.base_y + 2.4, w.base_z + 2.4, 12.0, 0.85 * n, 0.74 * n, 0.5 * n, 0.0, 0.0, false)
     mr_lamp_add(w.base_x + 14.0, w.base_y + 2.2, w.base_z + 6.0, 10.0, 0.25 * n, 0.55 * n, 0.45 * n, 0.0, 0.0, false)
+    if mr_g[MR_G_FINISHED] == 0 or (mr_g[MR_G_FEAST] != 0 and mr_g[MR_G_FEAST] != mr_day) then return end
+    tone = mr_lantern_tone(mr_lean(), 0)
+    mr_lamp_add(w.base_x + MR_TABLE_X, w.base_y + 2.8, w.base_z + MR_TABLE_Z, 13.0, mr_red(tone) / 230.0 * n, mr_green(tone) / 250.0 * n, mr_blue(tone) / 270.0 * n, 0.0, 0.0, false)
 end
 
 proc mr_lamp_add(x: f64, y: f64, z: f64, r: f64, cr: f64, cg: f64, cb: f64, dx: f64, dz: f64, beam: bool) in any
@@ -1225,6 +1231,10 @@ end
 
 -- Fills the frame's lists with the whole scene as the camera sees it at this hour; accent colours the figure's stripes, me says whether the figure shows.
 proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
+    if mr_cave_now != 0 then
+        mr_scene_deep(w, suit, me)
+        return
+    end
     mr_begin()
     mr_light_at(mr_hour)
     mr_weather_light()
@@ -1237,6 +1247,7 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
     for l in 0 .. MR_LEVELS do mr_ring(w, l) end
     mr_draw_marks(w)
     mr_draw_prints(w)
+    mr_draw_sign_prints(w)
     dx = w.base_x - mr_cam_x
     dz = w.base_z - mr_cam_z
     base2 = dx * dx + dz * dz
@@ -1245,6 +1256,13 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
     ring = base2 < 1440000.0 and mr_seen(w.base_x, w.base_y + 4.0, w.base_z, 52.0)
     if ring and base2 < 62500.0 then mr_house_shadows(w) end
     mr_draw_rocks(w, true)
+    mr_draw_sights(w, true)
+    if not mr_coarse then
+        mr_draw_fans(w)
+        mr_kind <- MR_K_SHADE
+        mr_draw_growth(w, true)
+        mr_kind <- MR_K_SOLID
+    end
     if me then
         mr_patch(w, mr_me.x, mr_me.z, 1.0, 0.0, 0.42, 0.42, 204)
         if mr_mode != MR_M_RIDE then mr_shadow(w, mr_me.x, mr_me.z, 0.30, 1.8) end
@@ -1262,8 +1280,13 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
         end
     end
     if ring then mr_draw_station(w) end
+    mr_draw_signs(w)
     mr_draw_rocks(w, false)
-    if not mr_coarse then mr_draw_pebbles(w) end
+    mr_draw_sights(w, false)
+    if not mr_coarse then
+        mr_draw_pebbles(w)
+        mr_draw_growth(w, false)
+    end
     if rover then
         mr_draw_rover(mr_suit_color[suit % MR_SUITS])
         mr_draw_extras()
@@ -1277,6 +1300,9 @@ proc mr_scene(w: @MrWorld, suit: u64, me: bool) in any
         mr_draw_beams(w)
     end
     mr_draw_whirls(w)
+    mr_draw_blows(w)
+    mr_draw_glints(w)
+    mr_draw_far_light()
     mr_draw_dust()
     mr_draw_drift()
     mr_draw_glows(w)

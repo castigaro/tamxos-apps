@@ -59,8 +59,9 @@ proc mr_weather_of(seed: u64, day: u64) -> u64 in any
     return v
 end
 
--- The share of the energy's use where the figure is now: more in a region the rover is not ready for, though on foot only the cold counts, and more outside in a storm.
+-- The share of the energy's use where the figure is now: more in a region the rover is not ready for, though on foot only the cold counts, and more outside in a storm, of which a cave knows nothing.
 proc mr_strain_here(w: @MrWorld) -> f64 in any
+    if mr_cave_now != 0 then return 1.0 end
     if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, MR_HOME_R) then return 1.0 end
     reg = mr_region_at(w, mr_me.x, mr_me.z)
     var k = 1.0
@@ -77,7 +78,7 @@ end
 
 -- Passes secs seconds of the day's energy at a speed in metres per second; at the base the panels fill the store, by night and in a storm more slowly.
 proc mr_energy_step(w: @MrWorld, secs: f64, speed: f64) in any
-    if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, MR_HOME_R) then
+    if mr_cave_now == 0 and not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, MR_HOME_R) then
         var rate = mr_charge_rate()
         if mr_hour < 5.5 or mr_hour > 18.5 or mr_weather == MR_WE_STORM then rate <- rate * 0.4 end
         full = mr_energy_full()
