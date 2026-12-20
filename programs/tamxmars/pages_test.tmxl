@@ -600,6 +600,8 @@ proc t_back() -> u64 in any
     mr_wish <- MR_WI_NONE
     t_press(MR_A_SLOT, 1)
     if mr_page != MR_PG_NAME then return t_fail(6, 46) end
+    mr_page_key(w, MR_K_ESC, true)
+    if mr_page != MR_PG_SLOTS or mr_wish != MR_WI_NONE then return t_fail(6, 47) end
     return 0
 end
 
@@ -882,12 +884,17 @@ proc t_talk() -> u64 in any
     for i in 0 .. 100 do mr_teach_step(w, 0.6) end
     if mr_g[MR_G_TAUGHT] != 1 then return t_fail(9, 5) end
     mr_say_clear()
+    -- Two are of use at once: the second waits until the first has passed.
     mr_g[MR_G_DID + MR_DID_WALK] <- 20
-    mr_teach_step(w, 0.6)
+    mr_hour <- 19.0
+    for i in 0 .. 5 do mr_teach_step(w, 0.6) end
     if mr_g[MR_G_TAUGHT] != 3 or mr_say_t <= 0.0 then return t_fail(9, 6) end
     mr_say_clear()
+    for i in 0 .. 5 do mr_teach_step(w, 0.6) end
+    if mr_g[MR_G_TAUGHT] != 3 + (1 << MR_TE_SLEEP) or mr_say_t <= 0.0 then return t_fail(9, 8) end
+    mr_say_clear()
     for i in 0 .. 100 do mr_teach_step(w, 0.6) end
-    if mr_g[MR_G_TAUGHT] != 3 or mr_say_t > 0.0 then return t_fail(9, 7) end
+    if mr_g[MR_G_TAUGHT] != 3 + (1 << MR_TE_SLEEP) or mr_say_t > 0.0 then return t_fail(9, 7) end
     return 0
 end
 
@@ -905,6 +912,12 @@ proc t_goal() -> u64 in any
     if mr_goal_now() != MR_NONE then return t_fail(10, 4) end
     mr_goal_set(0)
     if mr_goal_now() != 0 then return t_fail(10, 5) end
+    -- On the map a press on a job marks it at once.
+    mr_note_tab <- MR_NO_MAP
+    mr_page_open(MR_PG_NOTES)
+    if not t_press(MR_A_ITEM, 1) or mr_goal_now() != 1 then return t_fail(10, 7) end
+    if not t_press(MR_A_ITEM, MR_GOAL_TALE) or mr_goal_now() != MR_GOAL_TALE then return t_fail(10, 8) end
+    mr_page_open(MR_PG_PLAY)
     mr_day <- 2
     mr_morning(w)
     if mr_g[MR_G_GOAL] != 0 then return t_fail(10, 6) end

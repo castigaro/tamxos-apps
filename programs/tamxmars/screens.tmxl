@@ -45,6 +45,8 @@ const MR_TE_EVENT: u64 = 8
 const MR_TE_BOARD: u64 = 9
 
 const MR_SAY_MOST: u64 = 240
+-- The seconds without a message before a hint.
+const MR_TEACH_QUIET: f64 = 2.0
 const MR_SAYS: u64 = 8
 -- The photograph that a job takes: its points, and the seconds it is shown.
 const MR_PHOTO_W: u64 = 160
@@ -265,15 +267,16 @@ end
 
 -- Gives a short hint once in a stay.
 proc mr_teach(bit: u64, k: u64) in any
-    if mr_bit(MR_G_TAUGHT, bit) then return end
+    if mr_say_t > 0.0 or mr_bit(MR_G_TAUGHT, bit) then return end
     mr_bit_set(MR_G_TAUGHT, bit)
     mr_say_big_one(MR_NONE, k)
 end
 
--- Looks whether one of the short hints is of use now; one at a time, and none while another message stands.
+-- Looks whether one of the short hints is of use now; one at a time, and after a moment of quiet.
 proc mr_teach_step(w: @MrWorld, secs: f64) in any
+    if mr_say_t > 0.0 then mr_teach_t <- 0.0 end
     mr_teach_t += secs
-    if mr_teach_t < 0.5 or mr_say_t > 0.0 then return end
+    if mr_teach_t < MR_TEACH_QUIET then return end
     mr_teach_t <- 0.0
     walked = mr_g[MR_G_DID + MR_DID_WALK]
     if not mr_bit(MR_G_TAUGHT, MR_TE_GO) then
