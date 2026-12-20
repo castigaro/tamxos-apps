@@ -135,6 +135,10 @@ static mr_ans_k : u64
 static mr_mo_night : u64 = 0xFFFFFFFFFFFFFFFF
 -- The map's picture.
 static mr_chart : [u32; 65536]
+-- The widest a kind's picture is drawn, and the columns of the picture its pixels lie between.
+const MR_PIC_MOST: u64 = 1024
+static mr_pic_l : [u64; 1024]
+static mr_pic_r : [u64; 1024]
 -- The sheet of the page and the room inside it.
 static mr_sht : MrRect
 static mr_bod : MrRect
@@ -308,33 +312,47 @@ end
 
 -- Draws a kind's picture s pixels wide; dark says that it was never seen.
 proc mr_pic_put(kind: u64, x: u64, y: u64, s: u64, dark: bool) in any
-    if not mr_show or s == 0 then return end
+    if not mr_show or s == 0 or x >= mr_ow or y >= mr_oh then return end
     src = &mr_pic[kind * MR_PIC * MR_PIC]
-    for dy in 0 .. s do
-        yy = y + dy
-        if yy >= mr_oh then break end
-        for dx in 0 .. s do
-            xx = x + dx
-            if xx >= mr_ow then break end
-            var r: u32 = 0
-            var g: u32 = 0
-            var b: u32 = 0
-            var n: u32 = 0
-            for q in 0 .. 4 do
-                c = src[((dy * 2 + (q >> 1)) * MR_PIC / (2 * s)) * MR_PIC + (dx * 2 + (q & 1)) * MR_PIC / (2 * s)]
+    wide = mr_leastu(mr_leastu(s, mr_ow - x), MR_PIC_MOST)
+    for dx in 0 .. wide do
+        mr_pic_l[dx] <- dx * MR_PIC / s
+        mr_pic_r[dx] <- (dx * 2 + 1) * MR_PIC / (2 * s)
+    end
+    for dy in 0 .. mr_leastu(s, mr_oh - y) do
+        up = &src[(dy * MR_PIC / s) * MR_PIC]
+        low = &src[((dy * 2 + 1) * MR_PIC / (2 * s)) * MR_PIC]
+        out = &mr_out[(y + dy) * mr_ow + x]
+        for dx in 0 .. wide do
+            c = up[mr_pic_l[dx]]
+            c1 = up[mr_pic_r[dx]]
+            c2 = low[mr_pic_l[dx]]
+            c3 = low[mr_pic_r[dx]]
+            -- Inside a face all four samples are one colour; only the edges are mixed.
+            if c == c1 and c == c2 and c == c3 then
                 if c == MR_PIC_NONE then continue end
-                r += (c >> 16) & 0xFF
-                g += (c >> 8) & 0xFF
-                b += c & 0xFF
+                if dark then out[dx] <- mr_mix(out[dx], 0x120C16, 176) else out[dx] <- c end
+                continue
+            end
+            var e = out[dx]
+            var n: u32 = 0
+            if c != MR_PIC_NONE then
+                e <- c
                 n += 1
             end
-            if n == 0 then continue end
-            at = yy * mr_ow + xx
-            if dark then
-                mr_out[at] <- mr_mix(mr_out[at], 0x120C16, n * 44)
-            else
-                mr_out[at] <- mr_mix(mr_out[at], (r / n) << 16 | (g / n) << 8 | b / n, n * 64)
+            if c1 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c1, 256 / n)
             end
+            if c2 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c2, 256 / n)
+            end
+            if c3 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c3, 256 / n)
+            end
+            if dark then out[dx] <- mr_mix(out[dx], 0x120C16, n * 44) else out[dx] <- mr_mix(out[dx], e, n * 64) end
         end
     end
 end
