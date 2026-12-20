@@ -141,7 +141,7 @@ proc t_stones() -> u64 in any
         mr_g[MR_G_EV_DAY] <- d
         t_stand(x, z - 0.6)
         if mr_here(w) != MR_H_STONES then return t_fail(2, 3) end
-        if (mr_hint(w) == MR_W_HINT_STONE) != mr_stones_open() then return t_fail(2, 4) end
+        if (mr_hint(w) == MR_W_HINT_STONE) != mr_stones_open() or mr_stones_open() != (want + 1 < MR_PATTERNS) then return t_fail(2, 4) end
         care = mr_g[MR_G_LEAN + 1]
         t_use()
         if mr_page != MR_PG_PLAY then return t_fail(2, 5) end
@@ -153,7 +153,7 @@ proc t_stones() -> u64 in any
         t_use()
         if mr_g[MR_G_LEAN + 1] > care + 1 then return t_fail(2, 7) end
     end
-    if want != MR_PATTERNS - 1 then return t_fail(2, 8) end
+    if want != MR_PATTERNS - 1 or mr_stones_open() then return t_fail(2, 8) end
     return 0
 end
 

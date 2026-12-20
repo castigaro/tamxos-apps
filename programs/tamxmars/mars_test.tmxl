@@ -1,4 +1,4 @@
--- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, pages_test.tmxl the pages, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour, size and weather with a station of every kind of house, the finds and the things of the jobs, 11 the inner picture grown to the window, 12 a saved world back and forth and one of each older format, 13 ten thousand damaged files refused, 14 the settings, 15 the places of the display on phones' and PCs' windows, 17 the sun and the hours, 18 the sounds, the five pieces and how they give way to each other, 19 the land without holes.
+-- Host test of TamX Mars' land, movement, picture, files and sound; rules_test.tmxl tries the rules of the stay and the texts, pages_test.tmxl the pages, stay_test.tmxl 200 whole stays: 1 angles and the streams of chance, 2 the worlds of the seeds 1 to 3 to the last bit, 3 the regions and the base's ground, 5 thousands of random walks that never fall through the ground and never get stuck, 6 the same for the rover, 7 getting in and out and the called rover, 8 the nearer triangle before the farther in any order, 9 nothing drawn outside the picture, 10 whole scenes at every hour, size and weather with a station of every kind of house, the finds and the things of the jobs, 11 the inner picture grown to the window, 12 a saved world back and forth and one of each older format, 13 ten thousand damaged files refused, 14 the settings, 15 the places of the display on phones' and PCs' windows, 16 round and standing lights, which only brighten what lies under them, by the same share of their colour as the plain sum, 17 the sun and the hours, 18 the sounds, the five pieces and how they give way to each other, 19 the land without holes.
 
 use "screens.tmxl"
 
@@ -464,6 +464,48 @@ proc t_edges() -> u64 in any
         end
         mr_raster_all(&t_px[T_GUARD], &t_zb[T_GUARD])
         if not t_guard_whole(w * h) then return t_fail(9, n) end
+    end
+    return 0
+end
+
+-- 16: a light over pixels of chance: no channel gets darker or runs over into the next, and at its brightest place it is the plain sum.
+proc t_lights() -> u64 in any
+    mr_stream(&t_rng, 16, 950)
+    j = &mr_job
+    j.px <- &t_px[0]
+    j.zb <- &t_zb[0]
+    j.w <- 320
+    j.h <- 200
+    for i in 0 .. 64000 do t_zb[i] <- 0 end
+    for n in 0 .. 120 do
+        for i in 0 .. 64000 do
+            t_px[i] <- (mr_next(&t_rng) & 0xFFFFFF) as u32
+            t_out[i] <- t_px[i]
+        end
+        color = (mr_next(&t_rng) & 0xFFFFFF) as u32
+        var s: MrRound
+        s.x <- (mr_next(&t_rng) % 320) as f64 + 0.5
+        s.y <- (mr_next(&t_rng) % 200) as f64 + 0.5
+        s.r <- mr_range(&t_rng, 6.0, 260.0)
+        s.wide <- mr_range(&t_rng, 4.0, 400.0)
+        s.z <- 1
+        s.color <- color
+        s.a <- 1 + mr_next(&t_rng) % 256
+        s.kind <- MR_P_LIGHT
+        if n % 2 == 1 then s.kind <- MR_P_BEAM end
+        if n % 2 == 1 then mr_beam_rows(j, &s, 0, 200) else mr_round_rows(j, &s, 0, 200) end
+        for i in 0 .. 64000 do
+            a = t_out[i]
+            b = t_px[i]
+            if b > 0xFFFFFF or b & 0xFF < a & 0xFF or b & 0xFF00 < a & 0xFF00 or b & 0xFF0000 < a & 0xFF0000 then return t_fail(16, n) end
+        end
+        if n % 2 == 1 then continue end
+        at = s.y as u64 * 320 + s.x as u64
+        mr_px_add(&t_out[0], at, color, s.a as u32)
+        for k in 0 .. 3 do
+            sh = k as u32 * 8
+            if mr_absf(((t_out[at] >> sh) & 0xFF) as f64 - ((t_px[at] >> sh) & 0xFF) as f64) > 9.0 then return t_fail(16, 200 + n) end
+        end
     end
     return 0
 end
@@ -1025,6 +1067,7 @@ proc kmain(u: u64) -> u64 in boot
     if e == 0 then e <- t_together() end
     if e == 0 then e <- t_depth() end
     if e == 0 then e <- t_edges() end
+    if e == 0 then e <- t_lights() end
     if e == 0 then e <- t_scenes() end
     if e == 0 then e <- t_grow() end
     if e == 0 then e <- t_keep() end
