@@ -1,0 +1,326 @@
+-- TamX Mars' stay in numbers: everything the player changes in a world beside the places of the figure and the rover lies in one table of words, in the order save.tmxl writes it; what they mean, their bounds, and the small gifts that jobs, events and nights hand out.
+
+use "walk.tmxl"
+
+const MR_NONE: u64 = 0xFFFFFFFFFFFFFFFF
+-- The raw materials, the keepsakes behind them, the building materials, the modules of the station with three parts each, the rover's upgrades, and the places where finds lie: first those of the raw materials, then one for each keepsake.
+const MR_GOODS: u64 = 12
+-- The keepsakes that lie in the land, four to a region, and behind them one for each cave.
+const MR_KEEPS_LAND: u64 = 24
+const MR_KEEPS: u64 = 27
+const MR_KINDS: u64 = MR_GOODS + MR_KEEPS
+const MR_MATS: u64 = 12
+const MR_MODS: u64 = 10
+const MR_PARTS_N: u64 = MR_MODS * 3
+const MR_UPS: u64 = 6
+const MR_SPOTS_GOOD: u64 = 640
+const MR_FINDS: u64 = MR_SPOTS_GOOD + MR_KEEPS_LAND
+-- What lies in each of the three caves.
+const MR_DEEP_FINDS: u64 = 8
+const MR_CARGO_MOST: u64 = 16
+const MR_JOBS: u64 = 3
+const MR_JOB_WORDS: u64 = 14
+const MR_JOB_KINDS: u64 = 12
+const MR_TALES: u64 = 12
+const MR_EVENTS: u64 = 16
+const MR_NIGHTS: u64 = 20
+-- The signs of the others, the patterns at the place of the stones, and the wishes after the feast.
+const MR_SIGNS: u64 = 12
+const MR_PATTERNS: u64 = 9
+const MR_WISHES: u64 = 8
+const MR_NAME_MOST: u64 = 12
+
+const MR_GD_DUST: u64 = 0
+const MR_GD_BASALT: u64 = 1
+const MR_GD_CLAY: u64 = 2
+const MR_GD_SULPHUR: u64 = 3
+const MR_GD_GYPSUM: u64 = 4
+const MR_GD_BEADS: u64 = 5
+const MR_GD_GREEN: u64 = 6
+const MR_GD_SALT: u64 = 7
+const MR_GD_ICE: u64 = 8
+const MR_GD_QUARTZ: u64 = 9
+const MR_GD_METEOR: u64 = 10
+const MR_GD_GLOW: u64 = 11
+
+-- The table's words: the local date of the last play in days since 1970 (0 for none), the nights' events so far and which were seen, and the day whose morning came.
+const MR_G_DATE: u64 = 0
+const MR_G_NIGHTS: u64 = 1
+const MR_G_NIGHT_SEEN: u64 = 2
+const MR_G_MORNING: u64 = 3
+-- The energy in millionths of a hundredth, the knowledge, and the three hidden values: curiosity, care and the joy of building.
+const MR_G_ENERGY: u64 = 4
+const MR_G_KNOW: u64 = 5
+const MR_G_LEAN: u64 = 6
+-- As bits: the kinds ever found, the goods analysed, the building materials known and those already built with, the keepsakes on the shelf and the rover's upgrades.
+const MR_G_SEEN: u64 = 9
+const MR_G_KNOWN: u64 = 10
+const MR_G_MATS: u64 = 11
+const MR_G_USED: u64 = 12
+const MR_G_SHELF: u64 = 13
+const MR_G_UPS: u64 = 14
+-- The pieces brought to the lab, the jobs done, and the templates of the last two mornings as bits.
+const MR_G_BROUGHT: u64 = 15
+const MR_G_JOBS_DONE: u64 = 16
+const MR_G_SET_1: u64 = 17
+const MR_G_SET_2: u64 = 18
+-- The story job that is next and the day from which it hangs on the board.
+const MR_G_TALE: u64 = 19
+const MR_G_TALE_FROM: u64 = 20
+-- The event with a choice: from which hour in thousandths it may come today, the day of the last one, which were seen, and how many.
+const MR_G_EV_HOUR: u64 = 21
+const MR_G_EV_DAY: u64 = 22
+const MR_G_EV_SEEN: u64 = 23
+const MR_G_EV_N: u64 = 24
+-- The days the greenhouse's plant has grown, the day the station was finished (0 before), the hints read in the book as bits, and the rover's name, eight letters in a word.
+const MR_G_PLANT: u64 = 25
+const MR_G_FINISHED: u64 = 26
+const MR_G_HINTS: u64 = 27
+const MR_G_NAME: u64 = 28
+-- What one likes to do, for the rover's character later: metres driven and walked, pieces picked, scans, photographs, caves, sights and answers.
+const MR_G_DID: u64 = 30
+-- The book: for each good the partners tried as bits, for each building material the heats tried, and the pieces of each good in the store.
+const MR_G_TRIED: u64 = 38
+const MR_G_HEATS: u64 = 50
+const MR_G_STORE: u64 = 62
+const MR_G_CARGO_N: u64 = 74
+const MR_G_CARGO: u64 = 75
+-- The station: for each part the building material and 1, 0 for none, and for each module the day it was finished.
+const MR_G_PARTS: u64 = MR_G_CARGO + MR_CARGO_MOST
+const MR_G_BUILT: u64 = MR_G_PARTS + MR_PARTS_N
+-- The morning's jobs, and for each find the first day it lies there again.
+const MR_G_JOBS: u64 = MR_G_BUILT + MR_MODS
+const MR_G_TAKEN: u64 = MR_G_JOBS + MR_JOBS * MR_JOB_WORDS
+-- What the second format held; behind it stands what the screens remember: the goal shown (0 the story, 1 to 3 a job, 4 none), the short hints given and the answers to the events, two bits each, and the parts of the land seen, a bit for each of MR_MAP_SIDE x MR_MAP_SIDE squares.
+const MR_G_WORDS_2: u64 = MR_G_TAKEN + MR_FINDS
+const MR_G_GOAL: u64 = MR_G_WORDS_2
+const MR_G_TAUGHT: u64 = MR_G_GOAL + 1
+const MR_G_ANSWERS: u64 = MR_G_GOAL + 2
+const MR_G_MAP: u64 = MR_G_GOAL + 3
+const MR_MAP_SIDE: u64 = 32
+-- What the third format held; behind it stands the fourth's: the cave the figure is in and 1, the wonders seen as bits, the first day each thing of the caves lies there again, the sign of the others that a day shows and 1 with its day, the signs noticed as bits, the pattern at the place of the stones and the day a stone was laid there last, the day of the feast, the wish of a day after it with how far it is and its day, the wishes done, how often something far off was noticed, and what a night left at the door, its event and 1, with its day.
+const MR_G_WORDS_3: u64 = MR_G_MAP + MR_MAP_SIDE * MR_MAP_SIDE / 64
+const MR_G_CAVE: u64 = MR_G_WORDS_3
+const MR_G_WONDERS: u64 = MR_G_CAVE + 1
+const MR_G_DEEP: u64 = MR_G_CAVE + 2
+const MR_G_SIGN: u64 = MR_G_DEEP + 3 * MR_DEEP_FINDS
+const MR_G_SIGN_DAY: u64 = MR_G_SIGN + 1
+const MR_G_SIGNS_SEEN: u64 = MR_G_SIGN + 2
+const MR_G_STONES: u64 = MR_G_SIGN + 3
+const MR_G_STONES_DAY: u64 = MR_G_SIGN + 4
+const MR_G_FEAST: u64 = MR_G_SIGN + 5
+const MR_G_WISH: u64 = MR_G_SIGN + 6
+const MR_G_WISH_AT: u64 = MR_G_SIGN + 7
+const MR_G_WISH_DAY: u64 = MR_G_SIGN + 8
+const MR_G_WISHES: u64 = MR_G_SIGN + 9
+const MR_G_HEARD: u64 = MR_G_SIGN + 10
+const MR_G_LEFT: u64 = MR_G_SIGN + 11
+const MR_G_LEFT_DAY: u64 = MR_G_SIGN + 12
+const MR_G_WORDS: u64 = MR_G_SIGN + 13
+
+const MR_DID_DRIVE: u64 = 0
+const MR_DID_WALK: u64 = 1
+const MR_DID_PICK: u64 = 2
+const MR_DID_SCAN: u64 = 3
+const MR_DID_PHOTO: u64 = 4
+const MR_DID_CAVE: u64 = 5
+const MR_DID_LOOK: u64 = 6
+const MR_DID_ANSWER: u64 = 7
+
+const MR_L_CURIOUS: u64 = 0
+const MR_L_CARE: u64 = 1
+const MR_L_BUILD: u64 = 2
+
+-- A job's words: its template, the good or the motif, how many, how far it is, whether it is done, its region, and up to four places in millimetres.
+const MR_J_KIND: u64 = 0
+const MR_J_WHAT: u64 = 1
+const MR_J_MANY: u64 = 2
+const MR_J_STEP: u64 = 3
+const MR_J_DONE: u64 = 4
+const MR_J_REGION: u64 = 5
+const MR_J_X: u64 = 6
+const MR_J_Z: u64 = 10
+
+-- A day that never comes, for a keepsake taken for good.
+const MR_NEVER: u64 = 1000000000
+const MR_FULL: u64 = 100000000
+const MR_PERCENT: u64 = 1000000
+-- The most pieces of a good the store holds.
+const MR_STORE_MOST: u64 = 999
+
+-- What a gift gives: nothing, knowledge, energy in hundredths, pieces of a good, or pieces by chance of goods found before.
+const MR_E_NONE: u64 = 0
+const MR_E_KNOW: u64 = 1
+const MR_E_ENERGY: u64 = 2
+const MR_E_GOOD: u64 = 3
+const MR_E_MIXED: u64 = 4
+
+static mr_g : [u64; MR_G_WORDS]
+
+-- The stream of chance number n of a seed for its part k, as a day or a night, apart from every stream without parts.
+proc mr_stream_of(r: @MrRng, seed: u64, n: u64, k: u64) in any
+    mr_stream(r, seed, n | (k + 1) << 16)
+end
+
+proc mr_bit(word: u64, k: u64) -> bool in any
+    return (mr_g[word] >> k) & 1 != 0
+end
+
+proc mr_bit_set(word: u64, k: u64) in any
+    mr_g[word] <- mr_g[word] | (1 as u64) << k
+end
+
+proc mr_bits(v: u64) -> u64 in any
+    var n: u64 = 0
+    var left = v
+    while left != 0 do
+        left &= left - 1
+        n += 1
+    end
+    return n
+end
+
+proc mr_leastu(a: u64, b: u64) -> u64 in any
+    if a < b then return a end
+    return b
+end
+
+proc mr_mostu(a: u64, b: u64) -> u64 in any
+    if a > b then return a end
+    return b
+end
+
+-- The energy in hundredths of a full store.
+proc mr_energy() -> f64 in any
+    return mr_g[MR_G_ENERGY] as f64 / MR_PERCENT as f64
+end
+
+proc mr_know_add(n: u64) in any
+    mr_g[MR_G_KNOW] <- mr_leastu(mr_g[MR_G_KNOW] + n, 9999)
+end
+
+-- Moves a hidden value up; the three only grow, so no answer takes anything away.
+proc mr_lean_add(which: u64, n: u64) in any
+    mr_g[MR_G_LEAN + which] <- mr_leastu(mr_g[MR_G_LEAN + which] + n, 9999)
+end
+
+-- Which hidden value leads by an eighth of all: 0 curiosity, 1 care, 2 the joy of building, 3 when they are even; the feast at the end and the first encounter will ask it.
+proc mr_lean() -> u64 in any
+    a = mr_g[MR_G_LEAN]
+    b = mr_g[MR_G_LEAN + 1]
+    c = mr_g[MR_G_LEAN + 2]
+    lead = (a + b + c) / 8 + 1
+    if a >= b + lead and a >= c + lead then return MR_L_CURIOUS end
+    if b >= a + lead and b >= c + lead then return MR_L_CARE end
+    if c >= a + lead and c >= b + lead then return MR_L_BUILD end
+    return 3
+end
+
+proc mr_store_add(good: u64, n: u64) in any
+    mr_g[MR_G_STORE + good] <- mr_leastu(mr_g[MR_G_STORE + good] + n, MR_STORE_MOST)
+    mr_bit_set(MR_G_SEEN, good)
+end
+
+-- A good by chance among those found before; red dust before the first find.
+proc mr_good_seen(r: @MrRng) -> u64 in any
+    for i in 0 .. 64 do
+        k = mr_next(r) % MR_GOODS
+        if mr_bit(MR_G_SEEN, k) then return k end
+    end
+    return MR_GD_DUST
+end
+
+-- Hands out a gift of n: r decides only which goods a mixed one holds.
+proc mr_give(what: u64, good: u64, n: u64, r: @MrRng) in any
+    match what
+    case MR_E_KNOW then mr_know_add(n)
+    case MR_E_ENERGY then mr_g[MR_G_ENERGY] <- mr_leastu(mr_g[MR_G_ENERGY] + n * MR_PERCENT, 2 * MR_FULL)
+    case MR_E_GOOD then mr_store_add(good, n)
+    case MR_E_MIXED then
+        for i in 0 .. n do mr_store_add(mr_good_seen(r), 1) end
+    else
+    end
+end
+
+-- The first word of job k of the board.
+proc mr_task(k: u64) -> @u64 in any
+    return &mr_g[MR_G_JOBS + k * MR_JOB_WORDS]
+end
+
+proc mr_job_x(j: @u64, i: u64) -> f64 in any
+    return j[MR_J_X + i] as f64 / 1000.0
+end
+
+proc mr_job_z(j: @u64, i: u64) -> f64 in any
+    return j[MR_J_Z + i] as f64 / 1000.0
+end
+
+-- The largest number word k of a saved table may hold, so that nothing a file says leads outside a list.
+proc mr_g_most(k: u64) -> u64 in any
+    match k
+    case MR_G_DATE then return 1000000
+    case MR_G_MORNING, MR_G_TALE_FROM, MR_G_EV_DAY, MR_G_FINISHED then return MR_NEVER
+    case MR_G_NIGHT_SEEN then return 0xFFFFF
+    case MR_G_ENERGY then return 2 * MR_FULL
+    case MR_G_SEEN then return 0x7FFFFFFFFF
+    case MR_G_KNOWN, MR_G_MATS, MR_G_USED, MR_G_HINTS, MR_G_SET_1, MR_G_SET_2 then return 0xFFF
+    case MR_G_SHELF then return 0x7FFFFFF
+    case MR_G_UPS then return 0x3F
+    case MR_G_TALE then return MR_TALES
+    case MR_G_EV_HOUR then return 24000
+    case MR_G_EV_SEEN then return 0xFFFF
+    case MR_G_NAME, MR_G_NAME + 1 then return MR_NONE
+    case MR_G_TRIED .. MR_G_HEATS then return 0xFFF
+    case MR_G_HEATS .. MR_G_STORE then return 7
+    case MR_G_STORE .. MR_G_CARGO_N then return MR_STORE_MOST
+    case MR_G_CARGO_N then return MR_CARGO_MOST
+    case MR_G_CARGO .. MR_G_PARTS then return MR_KINDS - 1
+    case MR_G_PARTS .. MR_G_BUILT then return MR_MATS
+    case MR_G_BUILT .. MR_G_JOBS then return MR_NEVER
+    case MR_G_JOBS .. MR_G_TAKEN then return mr_job_most((k - MR_G_JOBS) % MR_JOB_WORDS)
+    case MR_G_TAKEN .. MR_G_WORDS_2 then return MR_NEVER
+    case MR_G_GOAL then return 4
+    case MR_G_MAP .. MR_G_WORDS_3 then return MR_NONE
+    case MR_G_CAVE then return 3
+    case MR_G_WONDERS then return 7
+    case MR_G_DEEP .. MR_G_SIGN then return MR_NEVER
+    case MR_G_SIGN then return MR_SIGNS
+    case MR_G_SIGN_DAY, MR_G_STONES_DAY, MR_G_FEAST, MR_G_WISH_DAY, MR_G_LEFT_DAY then return MR_NEVER
+    case MR_G_SIGNS_SEEN then return 0xFFF
+    case MR_G_STONES then return MR_PATTERNS - 1
+    case MR_G_WISH then return MR_WISHES
+    case MR_G_WISH_AT then return 99999
+    case MR_G_LEFT then return MR_NIGHTS
+    else return 0xFFFFFFFF
+    end
+    return 0
+end
+
+proc mr_job_most(k: u64) -> u64 in any
+    match k
+    case MR_J_KIND then return MR_JOB_KINDS - 1
+    case MR_J_WHAT then return MR_GOODS - 1
+    case MR_J_MANY, MR_J_STEP then return 99
+    case MR_J_DONE then return 1
+    case MR_J_REGION then return MR_REGIONS - 1
+    else return (MR_SPAN * 1000.0) as u64
+    end
+    return 0
+end
+
+-- The rover's name as it was typed, up to MR_NAME_MOST letters of the font into p; their number, 0 while it has none.
+proc mr_name_get(p: @u8) -> u64 in any
+    for i in 0 .. MR_NAME_MOST do
+        c = (mr_g[MR_G_NAME + i / 8] >> (i % 8 * 8)) as u8
+        if c < 32 or (c > 126 and c < 161) then return i end
+        p[i] <- c
+    end
+    return MR_NAME_MOST
+end
+
+-- Names the rover with the n letters at p, cut to MR_NAME_MOST.
+proc mr_name_set(p: @u8, n: u64) in any
+    mr_g[MR_G_NAME] <- 0
+    mr_g[MR_G_NAME + 1] <- 0
+    for i in 0 .. mr_leastu(n, MR_NAME_MOST) do mr_g[MR_G_NAME + i / 8] <- mr_g[MR_G_NAME + i / 8] | (p[i] as u64) << (i % 8 * 8) end
+end

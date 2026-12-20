@@ -1,0 +1,130 @@
+-- TamX Mars' ways: which points of the grid the rover reaches from the base and back, and how steep it has to climb for it; finds, jobs and story places lie only where it gets, so that nothing asked for is out of reach.
+
+use "stay.tmxl"
+
+-- The rises the rover climbs from the start, with grip wheels (35 degrees) and with the climbing gear (40 degrees), and the share of them a way may ask for, so that the rover never crawls.
+const MR_CLIMB_GRIP: f64 = 0.700
+const MR_CLIMB_GEAR: f64 = 0.839
+const MR_EASY: f64 = 0.92
+const MR_LEVELS_WAY: u64 = 3
+const MR_WAY_ROCK: u8 = 0xFF
+
+-- For each point 1 to 3 for the climb its way needs, 0 where none leads, MR_WAY_ROCK inside a rock or a thing of the base.
+static mr_way : [u8; MR_NN]
+static mr_way_q : [u32; MR_NN]
+
+-- The rise a climb of level 1 to 3 holds on.
+proc mr_climb_of(level: u64) -> f64 in any
+    if level >= 3 then return MR_CLIMB_GEAR end
+    if level == 2 then return MR_CLIMB_GRIP end
+    return MR_CLIMB
+end
+
+-- The point of the grid nearest to (x, z).
+proc mr_point_at(x: f64, z: f64) -> u64 in any
+    i = (mr_clampf(x, 0.0, MR_SPAN) / MR_CELL + 0.5) as u64
+    j = (mr_clampf(z, 0.0, MR_SPAN) / MR_CELL + 0.5) as u64
+    return j * MR_N + i
+end
+
+-- Marks every point within r metres of (x, z) as closed.
+proc mr_way_close(x: f64, z: f64, r: f64) in any
+    n = (r / MR_CELL) as i64 + 1
+    at = mr_point_at(x, z)
+    for b in -n ..= n do
+        for a in -n ..= n do
+            i = (at % MR_N) as i64 + a
+            j = (at / MR_N) as i64 + b
+            if i < 0 or j < 0 or i >= MR_N as i64 or j >= MR_N as i64 then continue end
+            if not mr_far(i as f64 * MR_CELL, j as f64 * MR_CELL, x, z, r) then mr_way[(j * MR_N as i64 + i) as u64] <- MR_WAY_ROCK end
+        end
+    end
+end
+
+-- Spreads a level over every point that a way of at most climb joins to those reached before.
+proc mr_way_flood(w: @MrWorld, level: u8, climb: f64) in any
+    var tail: u64 = 0
+    for k in 0 .. MR_NN do
+        if mr_way[k] != 0 and mr_way[k] != MR_WAY_ROCK then
+            mr_way_q[tail] <- k as u32
+            tail += 1
+        end
+    end
+    most = (climb * MR_CELL) as f32
+    lo = (MR_MARGIN / MR_CELL) as u64 + 2
+    hi = MR_N - 1 - lo
+    var head: u64 = 0
+    while head < tail do
+        k = mr_way_q[head] as u64
+        head += 1
+        i = k % MR_N
+        j = k / MR_N
+        for d in 0 .. 4 do
+            var n = k
+            match d
+            case 0 then
+                if i >= hi then continue end
+                n <- k + 1
+            case 1 then
+                if i <= lo then continue end
+                n <- k - 1
+            case 2 then
+                if j >= hi then continue end
+                n <- k + MR_N
+            else
+                if j <= lo then continue end
+                n <- k - MR_N
+            end
+            if mr_way[n] != 0 then continue end
+            rise = w.h[n] - w.h[k]
+            if rise > most or rise < -most then continue end
+            mr_way[n] <- level
+            mr_way_q[tail] <- n as u32
+            tail += 1
+        end
+    end
+end
+
+-- Finds the ways of a world whose base stands already.
+proc mr_ways_make(w: @MrWorld) in any
+    for k in 0 .. MR_NN do mr_way[k] <- 0 end
+    for i in 0 .. w.rocks do
+        k = &w.rock[i]
+        if k.size as f64 >= MR_HARD then mr_way_close(k.x as f64, k.z as f64, mr_rock_radius(k) + 1.2) end
+    end
+    for i in 0 .. mr_solids do mr_way_close(mr_solid[i].x, mr_solid[i].z, mr_solid[i].r + 1.2) end
+    mr_way[mr_point_at(w.base_x, w.base_z - 12.0)] <- 1
+    for l in 1 ..= MR_LEVELS_WAY do mr_way_flood(w, l as u8, mr_climb_of(l) * MR_EASY) end
+end
+
+-- The climb the way to the point nearest to (x, z) needs, 1 to 3, or 0 where none leads.
+proc mr_way_at(x: f64, z: f64) -> u64 in any
+    v = mr_way[mr_point_at(x, z)]
+    if v == MR_WAY_ROCK then return 0 end
+    return v as u64
+end
+
+-- Whether something can lie or be set up at (x, z): on gentle ground at a way of at most level, and clear of rocks by r metres.
+proc mr_way_fits(w: @MrWorld, x: f64, z: f64, level: u64, r: f64) -> bool in any
+    v = mr_way_at(x, z)
+    if v == 0 or v > level then return false end
+    var gx = 0.0
+    var gz = 0.0
+    mr_rise(w, x, z, &gx, &gz)
+    if gx * gx + gz * gz > 0.16 then return false end
+    return not mr_push_out(w, x, z, mr_ground(w, x, z), r, 0.0)
+end
+
+-- A place by chance in a region at a way of at most level, at least off metres from the base, into x and z; false when a thousand tries find none.
+proc mr_place_in(w: @MrWorld, r: @MrRng, reg: u64, level: u64, off: f64, x: @f64, z: @f64) -> bool in any
+    for i in 0 .. 3000 do
+        px = mr_range(r, MR_MARGIN + 20.0, MR_SPAN - MR_MARGIN - 20.0)
+        pz = mr_range(r, MR_MARGIN + 20.0, MR_SPAN - MR_MARGIN - 20.0)
+        if mr_region_at(w, px, pz) != reg or not mr_far(px, pz, w.base_x, w.base_z, off) then continue end
+        if not mr_way_fits(w, px, pz, level, 0.9) then continue end
+        x^ <- px
+        z^ <- pz
+        return true
+    end
+    return false
+end

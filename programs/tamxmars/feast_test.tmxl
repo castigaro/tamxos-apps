@@ -1,0 +1,506 @@
+-- Host test of what TamX Mars hints at and how its station is finished: 1 no sign on the first days but the first on the third, each kind at times, at a place one gets to, noticed once; 2 the place of the stones answers one stone a night and ends with its last pattern; 3 the far tone and the far light, rare, at their hours and never near; 4 what a night left at the door; 5 the feast in all four versions: laid when the last house stands, only at dusk, every card in both languages, and the stay goes on after it; 6 a wish for every day after it, never yesterday's, all of them fulfilled by doing what they say; 7 a hundred days after the feast on which the board is never empty, and all of it saved and loaded; 8 the pictures of all this within their triangles.
+
+use "act.tmxl"
+use "bot.tmxl"
+
+static t_rng : MrRng
+static t_in : MrInput
+static t_count : [u64; 32]
+static t_px : [u32; 655360]
+static t_zb : [u32; 655360]
+static t_file : [u8; 8192]
+static t_rec : MrSave
+static t_g : [u64; MR_G_WORDS]
+
+-- A failure: the test's number and a place in it.
+proc t_fail(test: u64, at: u64) -> u64 in any
+    return test * 1000 + at
+end
+
+proc t_enter(s: u64) in any
+    w = &mr_world
+    mr_world_make(w, s)
+    mr_world_fill(w)
+    mr_houses_use(s)
+    mr_start(w)
+    mr_stay_new(w, 20000)
+    mr_stream(&t_rng, s, 980)
+    mr_stay_on <- true
+    mr_say_clear()
+    mr_page_open(MR_PG_PLAY)
+end
+
+proc t_stand(x: f64, z: f64) in any
+    w = &mr_world
+    mr_mode <- MR_M_FOOT
+    mr_walker_place(w, x, z, 0.0)
+    mr_eye_place(w, 0.0)
+    mr_spark_k <- MR_NONE
+end
+
+-- One tick as the window plays it.
+proc t_tick() in any
+    w = &mr_world
+    mr_time_step(MR_DT, 1.0)
+    mr_ev_n <- 0
+    mr_ti_n <- 0
+    if t_in.use_it and mr_do_use(w) then t_in.use_it <- false end
+    if mr_page == MR_PG_PLAY then
+        mr_step(w, &t_in)
+        mr_rules_step(w, MR_DT)
+    else
+        mr_page_step(w, MR_DT)
+    end
+    t_in.use_it <- false
+end
+
+proc t_use() in any
+    t_in.use_it <- true
+    t_tick()
+end
+
+-- Whether a tiding of a kind is among those of the last tick.
+proc t_told(kind: u64) -> bool in any
+    for i in 0 .. mr_ti_n do
+        if mr_ti_kind[i] == kind then return true end
+    end
+    return false
+end
+
+-- 1: sixty mornings in six worlds.
+proc t_signs() -> u64 in any
+    w = &mr_world
+    for k in 0 .. 32 do t_count[k] <- 0 end
+    for s in 1 ..= 6 do
+        t_enter(s)
+        var signs: u64 = 0
+        for d in 1 ..= 60 do
+            mr_day <- d
+            mr_morning(w)
+            k = mr_sign_now()
+            if d < MR_SIGN_FIRST and k != MR_NONE then return t_fail(1, 1) end
+            if d == MR_SIGN_FIRST and k != MR_SG_PRINTS then return t_fail(1, 2) end
+            if k == MR_NONE then continue end
+            if k >= MR_SG_LAID then return t_fail(1, 3) end
+            signs += 1
+            t_count[k] += 1
+            x = mr_sign_x
+            z = mr_sign_z
+            -- The same place however often it is asked, and one where a figure can stand.
+            mr_sign_use(w)
+            if mr_sign_x != x or mr_sign_z != z then return t_fail(1, 4) end
+            mr_rover_place(w, w.base_x + 60.0, w.base_z - 70.0, 0.0)
+            mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, 0.0)
+            if mr_far(mr_out_x, mr_out_z, x, z, MR_SIGN_CLOSE - 0.5) then return t_fail(1, 10 + k) end
+            if mr_far(x, z, w.base_x, w.base_z, 200.0) or (k >= MR_SG_NEAR and not mr_far(x, z, w.base_x, w.base_z, 45.0)) then return t_fail(1, 5) end
+            t_stand(mr_out_x, mr_out_z)
+            if not mr_sign_here() then return t_fail(1, 20 + k) end
+            know = mr_g[MR_G_KNOW]
+            new = not mr_bit(MR_G_SIGNS_SEEN, k)
+            mr_walker_place(w, mr_me.x, mr_me.z, mr_atan2(x - mr_me.x, z - mr_me.z + 0.001))
+            if mr_here(w) == MR_H_SIGN then
+                if mr_hint(w) != MR_W_HINT_LOOK then return t_fail(1, 6) end
+                if not mr_do_use(w) then return t_fail(1, 7) end
+            else
+                mr_sign_note(k)
+            end
+            if not mr_bit(MR_G_SIGNS_SEEN, k) or (mr_g[MR_G_KNOW] > know) != new then return t_fail(1, 8) end
+        end
+        -- Now and then, not every day.
+        if signs < 15 or signs > 45 then return t_fail(1, 100 + signs) end
+        if mr_bits(mr_g[MR_G_SIGNS_SEEN]) != MR_SG_LAID then return t_fail(1, 9) end
+        if not mr_g_sound(&mr_g[0]) then return t_fail(1, 30) end
+    end
+    for k in 0 .. MR_SG_LAID do
+        if t_count[k] < 6 then return t_fail(1, 40 + k) end
+    end
+    return 0
+end
+
+-- 2: a stone a day; without one nothing changes.
+proc t_stones() -> u64 in any
+    w = &mr_world
+    t_enter(3)
+    for d in 1 .. MR_STONES_FIRST do
+        mr_day <- d
+        mr_morning(w)
+        if mr_g[MR_G_STONES] != 0 then return t_fail(2, 1) end
+    end
+    x = w.base_x + MR_STONES_X
+    z = w.base_z + MR_STONES_Z
+    t_stand(x, z)
+    if mr_here(w) == MR_H_STONES then return t_fail(2, 2) end
+    var want: u64 = 1
+    for d in MR_STONES_FIRST .. 60 do
+        mr_day <- d
+        mr_ti_n <- 0
+        mr_morning(w)
+        if mr_g[MR_G_STONES] != want then return t_fail(2, 10 + d) end
+        if mr_sign_now() != MR_NONE and not mr_far(mr_sign_x, mr_sign_z, x, z, 6.0) then continue end
+        if d % 3 == 0 then continue end
+        mr_g[MR_G_EV_DAY] <- d
+        t_stand(x, z - 0.6)
+        if mr_here(w) != MR_H_STONES then return t_fail(2, 3) end
+        if (mr_hint(w) == MR_W_HINT_STONE) != mr_stones_open() or mr_stones_open() != (want + 1 < MR_PATTERNS) then return t_fail(2, 4) end
+        care = mr_g[MR_G_LEAN + 1]
+        t_use()
+        if mr_page != MR_PG_PLAY then return t_fail(2, 5) end
+        if want + 1 < MR_PATTERNS then
+            if mr_g[MR_G_LEAN + 1] != care + 1 or mr_g[MR_G_STONES_DAY] != d then return t_fail(2, 6) end
+            want += 1
+        end
+        -- Only one a day.
+        t_use()
+        if mr_g[MR_G_LEAN + 1] > care + 1 then return t_fail(2, 7) end
+    end
+    if want != MR_PATTERNS - 1 or mr_stones_open() then return t_fail(2, 8) end
+    return 0
+end
+
+-- 3: the tone answers the scanner at most once a day and some seconds later, the light blinks on a hill far off and goes out when one comes near.
+proc t_far() -> u64 in any
+    w = &mr_world
+    var tones: u64 = 0
+    var lights: u64 = 0
+    var seen: u64 = 0
+    for s in 1 ..= 4 do
+        t_enter(s)
+        for d in 1 ..= 40 do
+            mr_day <- d
+            mr_morning(w)
+            mr_weather <- MR_WE_CLEAR
+            mr_g[MR_G_EV_DAY] <- d
+            mr_hour <- 15.0
+            t_stand(w.base_x + 100.0, w.base_z - 60.0)
+            for n in 0 .. 3 do
+                mr_scan_here(w)
+                var at: u64 = 0
+                for i in 0 .. 420 do
+                    t_tick()
+                    if mr_tone_now then
+                        if at != 0 or i < 150 then return t_fail(3, 1) end
+                        at <- i
+                    end
+                end
+                if at != 0 then
+                    tones += 1
+                    if d < MR_TONE_DAY or n > 0 and mr_tone_day != d then return t_fail(3, 2) end
+                end
+            end
+            mr_hour <- 19.5
+            var lit = false
+            for i in 0 .. 900 do
+                t_tick()
+                if mr_light_now() > 0.5 then lit <- true end
+                if mr_far_t > 0.0 then
+                    if mr_far(mr_me.x, mr_me.z, mr_far_x, mr_far_z, 440.0) or not mr_far(mr_me.x, mr_me.z, mr_far_x, mr_far_z, 240.0) then return t_fail(3, 3) end
+                    if d < MR_SIGN_FIRST then return t_fail(3, 4) end
+                end
+            end
+            if not lit then continue end
+            lights += 1
+            if mr_bit(MR_G_SIGNS_SEEN, MR_SG_LIGHT) then seen += 1 end
+            -- Looking for it finds nothing.
+            if lights % 2 == 0 and mr_far_t > 0.0 then
+                t_stand(mr_far_x + 100.0, mr_far_z)
+                t_tick()
+                if mr_far_t != 0.0 then return t_fail(3, 5) end
+            end
+        end
+        if not mr_bit(MR_G_SIGNS_SEEN, MR_SG_TONE) then return t_fail(3, 6) end
+    end
+    if tones < 30 or tones > 120 then return t_fail(3, 100 + tones) end
+    if lights < 25 or lights > 100 or seen < 10 then return t_fail(3, 300 + lights) end
+    return 0
+end
+
+-- 4: a night's event is there to see on its day and gone on the next.
+proc t_nights() -> u64 in any
+    w = &mr_world
+    t_enter(5)
+    for n in 0 .. 40 do
+        mr_day <- 10 + n
+        mr_morning(w)
+        k = mr_night_pass(w, 20001 + n)
+        if k == MR_NONE or mr_left_now() != k then return t_fail(4, 1) end
+        if k == 2 and mr_sign_now() != MR_SG_PRINTS then return t_fail(4, 2) end
+        if k == 12 and mr_sign_now() != MR_SG_RING then return t_fail(4, 3) end
+        if mr_night_pass(w, 20001 + n) != MR_NONE then return t_fail(4, 4) end
+        mr_day += 1
+        if mr_left_now() != MR_NONE then return t_fail(4, 5) end
+    end
+    return 0
+end
+
+-- Builds the whole station of what fits.
+proc t_build_all(first: u64) in any
+    w = &mr_world
+    mr_g[MR_G_KNOW] <- 500
+    mr_g[MR_G_MATS] <- 0xFFF
+    for g in 0 .. MR_GOODS do mr_g[MR_G_STORE + g] <- 900 end
+    for m in first .. MR_MODS do
+        for p in 0 .. 3 do mr_build_part(w, m, p, (m * 3 + p) % MR_MATS) end
+    end
+end
+
+-- Gives the hidden value lean the lead, 3 for none.
+proc t_lead(lean: u64) in any
+    for i in 0 .. 3 do mr_g[MR_G_LEAN + i] <- 40 end
+    if lean < 3 then mr_g[MR_G_LEAN + lean] <- 120 end
+end
+
+-- 5: the feast, four times.
+proc t_feasts() -> u64 in any
+    w = &mr_world
+    for lean in 0 .. 4 do
+        t_enter(10 + lean)
+        mr_day <- 30
+        mr_morning(w)
+        mr_weather <- MR_WE_CLEAR
+        mr_g[MR_G_TALE] <- MR_TALES - 1
+        mr_g[MR_G_TALE_FROM] <- 30
+        t_lead(lean)
+        x = w.base_x + MR_TABLE_X
+        z = w.base_z + MR_TABLE_Z - 2.0
+        if mr_feast_due() or mr_feast_by(w) then return t_fail(5, 1) end
+        t_build_all(0)
+        if not mr_feast_due() or mr_g[MR_G_TALE] != MR_TALES then return t_fail(5, 2) end
+        t_lead(lean)
+        if mr_goal_now() != MR_GOAL_TALE then return t_fail(5, 3) end
+        mr_goal_look(w)
+        if not mr_goal_on or mr_goal_x != x or mr_job_title(MR_GOAL_TALE) != MR_W_FEAST_NAME then return t_fail(5, 4) end
+        mr_rover_place(w, w.base_x + 12.0, w.base_z - 24.0, 0.0)
+        mr_g[MR_G_SIGN] <- 0
+        t_stand(x, z)
+        mr_hour <- 14.0
+        if mr_here(w) != MR_H_TABLE or mr_hint(w) != MR_W_HINT_TONIGHT then return t_fail(5, 5) end
+        t_use()
+        if mr_page != MR_PG_PLAY or mr_g[MR_G_FEAST] != 0 then return t_fail(5, 6) end
+        mr_hour <- 18.2
+        if mr_hint(w) != MR_W_HINT_SIT then return t_fail(5, 7) end
+        t_use()
+        if mr_page != MR_PG_FEAST or mr_feast_lean != lean then return t_fail(5, 8) end
+        -- Getting up before the end keeps the table laid.
+        mr_write_on(&t_px[0], 1024, 640)
+        mr_show <- false
+        mr_page_make(w)
+        mr_page_escape()
+        if mr_page != MR_PG_PLAY or not mr_feast_due() then return t_fail(5, 9) end
+        t_use()
+        for c in 0 .. MR_FEAST_CARDS do
+            if mr_page != MR_PG_FEAST or mr_feast_card != c then return t_fail(5, 10 + c) end
+            k = mr_feast_word(c)
+            own = k >= MR_W_FEAST and k < MR_W_FEAST_ALL
+            if own and (k - MR_W_FEAST) / 4 != lean then return t_fail(5, 20 + c) end
+            if c + 1 == MR_FEAST_CARDS and k != MR_W_CREDIT then return t_fail(5, 30) end
+            for i in 0 .. 60 * 8 do t_tick() end
+            mr_page_make(w)
+            if not mr_picked(MR_A_CARD, 0) then return t_fail(5, 31) end
+            mr_page_key(w, MR_K_ENTER, true)
+        end
+        if mr_page != MR_PG_PLAY or mr_g[MR_G_FEAST] != 30 or mr_feast_due() or mr_hour < 20.0 then return t_fail(5, 32) end
+        -- The next morning is a morning like the others, with a wish on the board.
+        mr_sleep_pass(w)
+        if mr_day != 31 or mr_wish_now() == MR_NONE or mr_bits(mr_g[MR_G_SET_1]) != 3 then return t_fail(5, 33) end
+        mr_hour <- 12.0
+        if mr_lanterns() != 0.0 then return t_fail(5, 35) end
+        mr_hour <- 20.0
+        if mr_lanterns() < 0.9 then return t_fail(5, 34) end
+    end
+    mr_show <- true
+    return 0
+end
+
+-- Stands still for secs seconds, with the clock held.
+proc t_rest(secs: f64) in any
+    hour = mr_hour
+    for i in 0 .. (secs * 60.0) as u64 do
+        t_tick()
+        mr_hour <- hour
+    end
+end
+
+-- 6: the days from 31 on until every wish has been fulfilled twice.
+proc t_wishes() -> u64 in any
+    w = &mr_world
+    t_enter(12)
+    mr_g[MR_G_UPS] <- 0x3F
+    mr_ups_use()
+    mr_day <- 30
+    mr_g[MR_G_TALE] <- MR_TALES
+    t_build_all(0)
+    mr_feast_begin()
+    mr_feast_close()
+    for k in 0 .. MR_WISHES do t_count[k] <- 0 end
+    var was = MR_NONE
+    for d in 31 .. 72 do
+        mr_day <- d
+        mr_g[MR_G_ENERGY] <- MR_FULL
+        mr_morning(w)
+        k = mr_wish_now()
+        if k >= MR_WISHES or k == was then return t_fail(6, 1) end
+        if mr_weather == MR_WE_STORM and k != MR_WS_DEEP and k != MR_WS_COAT then return t_fail(6, 2) end
+        was <- k
+        t_count[k] += 1
+        mr_weather <- MR_WE_CLEAR
+        mr_g[MR_G_EV_DAY] <- d
+        mr_rover_place(w, w.base_x + 12.0, w.base_z - 24.0, 0.0)
+        done = mr_g[MR_G_WISHES]
+        var x = 0.0
+        var z = 0.0
+        led = mr_wish_place(w, &x, &z)
+        t_stand(w.base_x, w.base_z - 20.0)
+        t_rest(1.0)
+        match k
+        case MR_WS_SUNSET then
+            if not led then return t_fail(6, 10) end
+            mr_hour <- 14.0
+            t_stand(x, z)
+            t_rest(8.0)
+            if mr_g[MR_G_WISHES] != done then return t_fail(6, 11) end
+            mr_hour <- 18.6
+            t_rest(8.0)
+        case MR_WS_DEEP then
+            p = mr_day % MR_PITS
+            if not led or x != mr_mouth_x[p] then return t_fail(6, 12) end
+            mr_cave_enter(w, p)
+            if not mr_wish_place(w, &x, &z) or x != mr_wonder_x then return t_fail(6, 13) end
+            t_stand(x, z)
+            for i in 0 .. MR_DEEP_FINDS do mr_g[mr_find_word(MR_FINDS + i)] <- 99999 end
+            t_use()
+            mr_cave_leave(w)
+        case MR_WS_TOWN then
+            if not led then return t_fail(6, 14) end
+            t_stand(x, z)
+            mr_hour <- 20.0
+            t_rest(10.0)
+        case MR_WS_FOUNTAIN then
+            if not led then return t_fail(6, 15) end
+            mr_hour <- 8.0
+            t_stand(x, z)
+            t_rest(7.0)
+        case MR_WS_WALK then
+            if led then return t_fail(6, 16) end
+            t_stand(w.cx[MR_R_PLAIN] + 60.0, w.cz[MR_R_PLAIN])
+            for i in 0 .. 60 * 220 do
+                t_in.ahead <- 1.0
+                t_in.side <- 0.4
+                t_in.run <- true
+                t_tick()
+                mr_g[MR_G_ENERGY] <- MR_FULL
+                if mr_g[MR_G_WISHES] != done then break end
+            end
+            t_in.ahead <- 0.0
+            t_in.side <- 0.0
+        case MR_WS_COAT then
+            m = d % MR_MODS
+            mr_build_part(w, m, 0, mr_part(m, 0) % MR_MATS)
+        case MR_WS_BASKET then
+            for i in 0 .. 6 do mr_g[MR_G_CARGO + i] <- i end
+            mr_g[MR_G_CARGO_N] <- 5
+            mr_lab_unload(w)
+            if mr_g[MR_G_WISHES] != done then return t_fail(6, 17) end
+            mr_g[MR_G_CARGO_N] <- 1
+            mr_lab_unload(w)
+        else
+            t_stand(w.cx[MR_R_DUNES], w.cz[MR_R_DUNES])
+            mr_hour <- 12.0
+            t_rest(20.0)
+            if mr_g[MR_G_WISHES] != done then return t_fail(6, 18) end
+            t_rest(12.0)
+        end
+        if mr_g[MR_G_WISHES] != done + 1 or mr_wish_now() != MR_NONE then return t_fail(6, 20 + k) end
+        if mr_job_title(MR_GOAL_TALE) != MR_W_STORY or not mr_g_sound(&mr_g[0]) then return t_fail(6, 19) end
+    end
+    for k in 0 .. MR_WISHES do
+        if t_count[k] < 2 then return t_fail(6, 30 + k) end
+    end
+    return 0
+end
+
+-- 7: the bot plays on for a hundred days after the feast; each brings jobs, a wish and something told, and the stay stays one that can be saved.
+proc t_endless() -> u64 in any
+    w = &mr_world
+    t_enter(14)
+    mr_bot_begin(w, 14, false)
+    mr_bot_pace <- 1.6
+    mr_g[MR_G_UPS] <- 0x3F
+    mr_ups_use()
+    mr_g[MR_G_TALE] <- MR_TALES
+    mr_day <- 30
+    t_build_all(0)
+    mr_sleep_pass(w)
+    var events: u64 = 0
+    for d in 0 .. 100 do
+        day = mr_day
+        jobs = mr_g[MR_G_JOBS_DONE]
+        had = mr_g[MR_G_EV_N]
+        if d > 1 and mr_wish_now() == MR_NONE then return t_fail(7, 1) end
+        mr_bot_day(w)
+        if mr_day <= day then return t_fail(7, 2) end
+        if mr_g[MR_G_JOBS_DONE] == jobs and mr_g[MR_G_EV_N] == had and mr_bot_weather != MR_WE_STORM and d % 7 == 3 then return t_fail(7, 3) end
+        events += mr_g[MR_G_EV_N] - had
+        mr_save_take(w, 1, d, 20000, &t_rec)
+        n = mr_save_write(&t_rec, &mr_g[0], &t_file[0])
+        if mr_save_read(&t_file[0], n, &t_rec, &t_g[0]) != MR_SV_GOOD then return t_fail(7, 4) end
+    end
+    if mr_g[MR_G_FEAST] == 0 or events < 60 then return t_fail(7, 100 + events) end
+    return 0
+end
+
+-- 8: every sign, every pattern, every night's gift and the feast in its four lights, seen from near and from the hills.
+proc t_pictures() -> u64 in any
+    w = &mr_world
+    mr_shapes_init()
+    mr_stars_init()
+    t_enter(2)
+    mr_day <- 20
+    t_build_all(0)
+    for n in 0 .. 48 do
+        mr_g[MR_G_SIGN] <- n % MR_SG_LAID + 1
+        mr_g[MR_G_SIGN_DAY] <- 20
+        mr_g[MR_G_STONES] <- n % MR_PATTERNS
+        mr_g[MR_G_STONES_DAY] <- 20 * (n & 1)
+        mr_g[MR_G_LEFT] <- n % MR_NIGHTS + 1
+        mr_g[MR_G_LEFT_DAY] <- 20
+        mr_sign_use(w)
+        t_lead(n % 4)
+        mr_feast_begin()
+        mr_hour <- 17.0 + (n % 7) as f64
+        mr_weather <- n % MR_WEATHERS
+        mr_feast_seat(w)
+        mr_far_t <- 0.4
+        mr_far_x <- w.base_x + 200.0
+        mr_far_z <- w.base_z + 200.0
+        mr_far_y <- w.base_y + 20.0
+        if n % 3 == 0 then
+            mr_feast_eye(w, n as f64, n & 1 == 1)
+        elif n % 3 == 1 then
+            t_stand(mr_sign_x - 2.0, mr_sign_z - 5.0)
+        else
+            t_stand(w.base_x + mr_sin(n as f64) * 85.0, w.base_z + mr_cos(n as f64) * 85.0)
+            mr_eye_place(w, mr_atan2(w.base_x - mr_me.x, w.base_z - mr_me.z))
+        end
+        e = &mr_eye
+        mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, 1024, 640)
+        mr_scene(w, n, true)
+        if mr_tris >= 13000 or mr_spots >= MR_SPOTS then return t_fail(8, n) end
+        mr_raster_all(&t_px[0], &t_zb[0])
+        if mr_bins_lost != 0 then return t_fail(8, 100 + n) end
+    end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    mr_words_init()
+    mr_prefs_default(&mr_prefs)
+    var e = t_signs()
+    if e == 0 then e <- t_stones() end
+    if e == 0 then e <- t_far() end
+    if e == 0 then e <- t_nights() end
+    if e == 0 then e <- t_feasts() end
+    if e == 0 then e <- t_wishes() end
+    if e == 0 then e <- t_endless() end
+    if e == 0 then e <- t_pictures() end
+    return e
+end

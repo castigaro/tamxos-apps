@@ -1,0 +1,1420 @@
+-- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes, opens, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, M shows the map, Tab the notebook, Esc the menu, F11 switches the full screen, and T held down lets the hours fly; on a phone the left half walks, the right half looks and buttons stand for the keys. The start words: bench measures the picture without a window into the log, with a number the farther regions and the caves, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved ones.
+
+use "/lib/sys.tmxl"
+use "/lib/ui/ui.tmxl"
+use "/lib/ui/keys.tmxl"
+use "act.tmxl"
+use "touch.tmxl"
+use "bot.tmxl"
+
+const MR_START_W: u64 = 1024
+const MR_START_H: u64 = 640
+const MR_MIN_W: u64 = 480
+const MR_MIN_H: u64 = 320
+const MR_TICK_MS: f64 = 1000.0 / 60.0
+-- The pixels of one stripe of the flush, so that the sound is fed between them.
+const MR_FLUSH_PIXELS: u64 = 262144
+-- The most pixels the scene is drawn in; a larger window takes three quarters or half of its size and the rest by growing.
+const MR_INNER_MOST: u64 = 2304000
+-- After this many frames the inner resolution goes down when they took longer than MR_SLOW_MS on average, or up when less than MR_QUICK_MS.
+const MR_JUDGE: u64 = 60
+const MR_SLOW_MS: u64 = 33
+const MR_QUICK_MS: u64 = 14
+const MR_KEEP_EVERY_MS: u64 = 180000
+-- The hour the title shows.
+const MR_TITLE_HOUR: f64 = 18.50
+-- A night's sleep in seconds: the light goes, the dark with the new day's name, the light comes.
+const MR_SLEEP_OUT: f64 = 1.0
+const MR_SLEEP_DARK: f64 = 1.8
+const MR_SLEEP_IN: f64 = 1.6
+
+static mr_req : WinReq
+static mr_ev : Event
+static mr_win_grant : UiPixels
+static mr_depth_grant : UiPixels
+static mr_inner_grant : UiPixels
+-- The window's pixels, the depths and the pixels of a smaller inner picture.
+static mr_win : @u32
+static mr_depth : @u32
+static mr_small : @u32
+static mr_w : u64
+static mr_h : u64
+static mr_max_w : u64
+static mr_max_h : u64
+static mr_quart : u64
+static mr_judge_n : u64
+static mr_judge_ms : u64
+static mr_quit : bool
+static mr_keys : [bool; 512]
+static mr_mdx : i64
+static mr_mdy : i64
+static mr_use_key : bool
+static mr_call_key : bool
+static mr_scan_key : bool
+static mr_in : MrInput
+static mr_old_pose : [f64; 28]
+static mr_new_pose : [f64; 28]
+static mr_mid_pose : [f64; 28]
+static mr_title_t : f64
+static mr_sleep_t : f64
+static mr_slept : bool
+-- Whether the dark is the way home without energy instead of a night.
+static mr_homeward : bool
+static mr_played : f64
+static mr_keep_at : u64
+static mr_built : bool
+static mr_file : FileReq
+static mr_file_buf : [u8; 65600]
+static mr_save_rec : MrSave
+-- The table of the saved world as it was read, so that looking at a file changes no stay.
+static mr_save_g : [u64; MR_G_WORDS]
+static mr_slot : u64
+-- The page the keys, the mouse and the log last followed, whether letters come instead of keys, their decoder, and whether the window's size was chosen by a first touch or F11.
+static mr_page_had : u64 = 99
+static mr_letters : bool
+static mr_typing : UiKeys
+static mr_typed_key : UiKey
+static mr_full_chosen : bool
+static mr_args : [u8; 128]
+static mr_go_bench : bool
+static mr_go_blind : bool
+static mr_go_seed : bool
+static mr_go_number : u64
+-- The trial of the two ways to draw with threads: which runs, 0 the crew, 1 fresh threads, 2 over, its frames, and the microseconds a frame took each way.
+static mr_try : u64
+static mr_try_n : u64
+static mr_try_ms : u64
+static mr_try_us : [u64; 2]
+-- What the frames since the last line in the log took.
+static mr_fps_n : u64
+static mr_fps_since : u64
+static mr_ms_tick : u64
+static mr_ms_scene : u64
+static mr_ms_raster : u64
+static mr_ms_flush : u64
+static mr_ms_most : u64
+
+proc mr_log(text: str, v: u64) in any
+    sys_print(text)
+    sys_print_dec(v)
+end
+
+-- Reads a file of the working directory into mr_file_buf; its bytes, SYS_FAIL when there is none.
+proc mr_file_read(name: str) -> u64 in any
+    mr_file.path <- &name.bytes[0]
+    mr_file.path_len <- name.len
+    mr_file.offset <- 0
+    mr_file.buf <- &mr_file_buf[0]
+    mr_file.len <- 65600
+    return sys_read(&mr_file)
+end
+
+proc mr_prefs_load() in any
+    mr_prefs_default(&mr_prefs)
+    n = mr_file_read(MR_PREFS_NAME)
+    if n != SYS_FAIL then mr_prefs_read(&mr_file_buf[0], n, &mr_prefs) end
+    mr_prefs_use()
+end
+
+-- Hands the settings to the sound and the words.
+proc mr_prefs_use() in any
+    mr_music_vol <- mr_prefs.music
+    if mr_prefs.tune == 0 then mr_music_vol <- 0 end
+    mr_fx_vol <- mr_prefs.effects
+    if mr_prefs.lang <= MR_GERMAN then mr_lang <- mr_prefs.lang end
+end
+
+-- Today's local date in days, 0 while the clock shows none.
+proc mr_today() -> u64 in any
+    return mr_date_of(sys_time(TIME_LOCAL))
+end
+
+proc mr_prefs_keep() in any
+    mr_prefs_use()
+    n = mr_prefs_write(&mr_prefs, &mr_file_buf[0])
+    if not sys_save(&MR_PREFS_NAME.bytes[0], MR_PREFS_NAME.len, &mr_file_buf[0], n) then sys_print("tamxmars: settings not saved\n") end
+    mr_feed()
+end
+
+-- Looks at the file of a slot and notes what it holds: a good world, none, a damaged one or one of a newer format; a file that cannot be read for another reason than being absent counts as damaged, so that nothing writes over it.
+proc mr_slot_look(slot: u64) -> u64 in any
+    n = mr_file_read(mr_save_name(slot))
+    var kept = MR_SV_NONE
+    if n == SYS_FAIL then
+        if sys_errno() != SYS_E_NOT_FOUND then kept <- MR_SV_DAMAGED end
+    else
+        kept <- mr_save_read(&mr_file_buf[0], n, &mr_save_rec, &mr_save_g[0])
+    end
+    mr_slot_note(slot, kept, &mr_save_rec, &mr_save_g[0])
+    return kept
+end
+
+-- Looks where the saves lie and at all three slots, a line in the log for the folder and for each slot that holds something.
+proc mr_slots_look() in any
+    n = sys_cwd(&mr_folder[0], 60)
+    mr_folder_n <- 0
+    if n <= 60 then mr_folder_n <- n end
+    sys_print("tamxmars: saves in /")
+    for i in 0 .. mr_folder_n do
+        -- The font holds no letters beyond these.
+        if mr_folder[i] < ' ' or mr_folder[i] > '~' then mr_folder[i] <- '?' end
+    end
+    sys.write(&mr_folder[0], mr_folder_n)
+    sys_print("\n")
+    for k in 0 .. MR_SLOTS do
+        kept = mr_slot_look(k)
+        if kept == MR_SV_NONE then continue end
+        mr_log("tamxmars: slot ", k + 1)
+        match kept
+        case MR_SV_GOOD then
+            mr_log(" holds world ", mr_save_rec.seed)
+            mr_log(" day ", mr_save_rec.day)
+        case MR_SV_NEWER then sys_print(" is newer")
+        else sys_print(" is damaged")
+        end
+        sys_print("\n")
+    end
+end
+
+-- Saves the stay unless it is only a visit; a damaged file or a newer one is never written over, since every stay beside one is a visit.
+proc mr_keep() -> bool in any
+    mr_keep_at <- sys_uptime_ms()
+    if mr_visit then return false end
+    mr_save_take(&mr_world, mr_prefs.suit, mr_played as u64, mr_today(), &mr_save_rec)
+    n = mr_save_write(&mr_save_rec, &mr_g[0], &mr_file_buf[0])
+    name = mr_save_name(mr_slot)
+    -- A slow disk must not silence the music, so the sound is fed right before and after.
+    mr_feed()
+    ok = sys_save(&name.bytes[0], name.len, &mr_file_buf[0], n)
+    mr_feed()
+    if ok then
+        mr_slot_note(mr_slot, MR_SV_GOOD, &mr_save_rec, &mr_g[0])
+        mr_log("tamxmars: saved day ", mr_day)
+        mr_log_place()
+    else
+        mr_log("tamxmars: not saved, error ", sys_errno())
+        sys_print("\n")
+    end
+    return ok
+end
+
+-- The end of a log line: where the figure and the rover are, whether it rides, the hour in minutes, the energy and the cargo.
+proc mr_log_place() in any
+    mr_log(" at ", mr_me.x as u64)
+    mr_log(" ", mr_me.z as u64)
+    mr_log(" rover ", mr_rv.x as u64)
+    mr_log(" ", mr_rv.z as u64)
+    mr_log(" mode ", mr_mode)
+    mr_log(" minute ", (mr_hour * 60.0) as u64)
+    mr_log(" energy ", mr_energy() as u64)
+    mr_log(" cargo ", mr_g[MR_G_CARGO_N])
+    sys_print("\n")
+end
+
+-- Takes the mouse for looking about or gives it back for the menus.
+proc mr_take_mouse(on: bool) in any
+    mr_mdx <- 0
+    mr_mdy <- 0
+    if on == mr_mouse_on then return end
+    sys_mouse_raw(on)
+    mr_mouse_on <- on
+end
+
+proc mr_keys_clear() in any
+    for i in 0 .. 512 do mr_keys[i] <- false end
+    mr_use_key <- false
+    mr_call_key <- false
+    mr_scan_key <- false
+end
+
+-- What the log calls the pages.
+proc mr_page_name_of(p: u64) -> str in any
+    match p
+    case MR_PG_PLAY then return "play"
+    case MR_PG_LANG then return "language"
+    case MR_PG_TITLE then return "title"
+    case MR_PG_SLOTS then return "worlds"
+    case MR_PG_SETTINGS then return "settings"
+    case MR_PG_NAME then return "name"
+    case MR_PG_AWAY then return "delete"
+    case MR_PG_KEYS then return "keys"
+    case MR_PG_PAUSE then return "menu"
+    case MR_PG_MORNING then return "morning"
+    case MR_PG_BOARD then return "board"
+    case MR_PG_LAB then return "lab"
+    case MR_PG_BUILD then return "build"
+    case MR_PG_EVENT then return "event"
+    case MR_PG_FEAST then return "feast"
+    else return "notebook"
+    end
+    return ""
+end
+
+-- Follows a page that opened or closed: the keys start afresh, the mouse looks about only over the land, and letters come instead of keys while a name is typed.
+proc mr_page_follow() in any
+    if mr_page == mr_page_had then return end
+    seated = mr_page_had == MR_PG_FEAST
+    if (mr_page_had == MR_PG_BUILD or seated) and mr_stay_on then mr_eye_place(&mr_world, mr_eye.want_yaw) end
+    if mr_page == MR_PG_FEAST then
+        mr_feast_seat(&mr_world)
+        mr_feast_sky()
+        mr_light <- 0.0
+        mr_eye.want_yaw <- 0.0
+    end
+    if seated then mr_keep() end
+    if mr_page_had == MR_PG_BUILD or seated or mr_page == MR_PG_FEAST then mr_pose_fresh() end
+    mr_page_had <- mr_page
+    mr_keys_clear()
+    mr_fingers_clear()
+    mr_take_mouse(mr_page == MR_PG_PLAY and mr_stay_on and not mr_touch_on)
+    want = mr_page == MR_PG_NAME
+    if want != mr_letters then
+        mr_letters <- want
+        sys_keys_raw(not want)
+        ui_keys_reset(&mr_typing)
+    end
+    sys_print("tamxmars: page ")
+    sys_print(mr_page_name_of(mr_page))
+    sys_print("\n")
+end
+
+-- The sky over the feast: shooting stars for the curious, an aurora for the careful, else a clear night.
+proc mr_feast_sky() in any
+    match mr_feast_lean
+    case MR_L_CURIOUS then mr_weather <- MR_WE_STARS
+    case MR_L_CARE then mr_weather <- MR_WE_AURORA
+    else mr_weather <- MR_WE_CLEAR
+    end
+end
+
+-- Builds the world of a seed unless it stands already, behind a dark frame that says so.
+proc mr_build(seed: u64) in any
+    if mr_built and mr_world.seed == seed then return end
+    for i in 0 .. mr_w * mr_h do mr_win[i] <- 0x1A1420 end
+    mr_write_on(mr_win, mr_w, mr_h)
+    u = mr_ui_of(mr_w, mr_h)
+    mr_write_mid((mr_w / 2) as i64, (mr_h / 2) as i64, MR_W_SHAPING, mr_fit(mr_word_len(MR_W_SHAPING), u, mr_w, 90), MR_C_CHOSEN, 256)
+    mr_flush_fed()
+    t = sys_uptime_ms()
+    -- The sound is fed between the parts, so that the music does not stop while a world grows.
+    mr_world_plan(&mr_world, seed)
+    for k in 0 .. MR_PARTS do
+        mr_world_part(&mr_world, k)
+        mr_feed()
+    end
+    mr_world_end(&mr_world)
+    mr_feed()
+    mr_world_fill(&mr_world)
+    mr_houses_use(seed)
+    mr_feed()
+    for k in 0 .. 4 do
+        mr_looks_rows(&mr_world, k * MR_N / 4, (k + 1) * MR_N / 4)
+        mr_feed()
+    end
+    mr_built <- true
+    mr_log("tamxmars: world ", seed)
+    mr_log(" built in ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+end
+
+proc mr_pose_fresh() in any
+    mr_pose_take(&mr_old_pose[0])
+    mr_pose_take(&mr_new_pose[0])
+end
+
+-- The title before the world played last, with the station as it stands there, or before one of chance, at the blue end of a clear day.
+proc mr_to_title() in any
+    mr_stay_on <- false
+    var seed = mr_world.seed
+    k = mr_slot_last()
+    if k < MR_SLOTS then
+        mr_slot_look(k)
+        seed <- mr_save_rec.seed
+    elif not mr_built then
+        seed <- mr_chance()
+    end
+    mr_build(seed)
+    if k < MR_SLOTS then
+        mr_save_give(&mr_world, &mr_save_rec, &mr_save_g[0])
+        mr_cave_leave(&mr_world)
+    else
+        mr_start(&mr_world)
+        mr_stay_new(&mr_world, 0)
+    end
+    mr_weather <- MR_WE_CLEAR
+    mr_spark_k <- MR_NONE
+    mr_hour <- MR_TITLE_HOUR
+    mr_light <- 0.0
+    mr_title_t <- 0.0
+    mr_fx_hum(0.0, 0.0)
+    mr_say_clear()
+    if mr_prefs.lang > MR_GERMAN then mr_page_open(MR_PG_LANG) else mr_page_open(MR_PG_TITLE) end
+    mr_title_eye()
+    mr_pose_fresh()
+end
+
+-- A seed that no player chose.
+proc mr_chance() -> u64 in any
+    return mr_stir(sys_time(TIME_UTC) * 1000 + sys_uptime_ms()) >> 16
+end
+
+-- Enters the stay that stands in the numbers, in the dark that grows light.
+proc mr_play_begin(what: str) in any
+    mr_light <- 0.0
+    mr_sleep_t <- 0.0
+    mr_region <- MR_REGIONS
+    mr_region_t <- 0.0
+    mr_region_new <- 0.0
+    mr_photo_t <- 0.0
+    mr_flash_t <- 0.0
+    mr_snap_next <- false
+    mr_spark_k <- MR_NONE
+    mr_ov_a <- MR_NONE
+    mr_ov_b <- MR_NONE
+    mr_bd_look <- 0.0
+    mr_probe.on <- false
+    mr_mo_night <- MR_NONE
+    mr_news <- 0
+    mr_say_clear()
+    mr_stay_on <- true
+    mr_keep_at <- sys_uptime_ms()
+    mr_pose_fresh()
+    mr_page_open(MR_PG_PLAY)
+    sys_print(what)
+    mr_log_place()
+end
+
+-- What hangs on the board in gold today, told as a message: the story's job, the feast or a wish.
+proc mr_tell_tale() in any
+    t = mr_tale_now(mr_day)
+    k = mr_wish_now()
+    if t != MR_NONE then
+        mr_say_big_one(MR_W_TALE + t, MR_W_TALE_TEXT + t)
+    elif mr_feast_due() then
+        mr_say_big_one(MR_NONE, MR_W_FEAST_SOON)
+    elif k != MR_NONE then
+        mr_say_big_one(MR_W_WISH + k, MR_W_WISH_TEXT + k)
+    end
+end
+
+-- Goes on with the world of a slot: what happened in the night comes first, and a rover still without a name gets one.
+proc mr_go_on(slot: u64) in any
+    mr_slot <- slot
+    if mr_slot_look(slot) != MR_SV_GOOD then
+        mr_page_open(MR_PG_SLOTS)
+        return
+    end
+    mr_build(mr_save_rec.seed)
+    mr_save_give(&mr_world, &mr_save_rec, &mr_save_g[0])
+    mr_feed()
+    mr_visit <- false
+    mr_played <- mr_save_rec.played as f64
+    mr_prefs.suit <- mr_save_rec.suit % MR_SUITS
+    mr_prefs.slot <- slot
+    mr_prefs_new <- true
+    mr_play_begin("tamxmars: go on")
+    k = mr_night_pass(&mr_world, mr_today())
+    if k != MR_NONE then
+        mr_mo_night <- k
+        mr_page_open(MR_PG_MORNING)
+        mr_log("tamxmars: in the night ", k)
+        sys_print("\n")
+    end
+    var name: [u8; 12]
+    if mr_name_get(&name[0]) == 0 then
+        if k != MR_NONE then mr_say_big_one(MR_NONE, MR_W_NIGHT + k) end
+        mr_name_open(slot, true)
+    end
+end
+
+-- Begins the stay on a new world in a slot with the name typed for its rover; with the word seed it is only a visit.
+proc mr_go_new(slot: u64, seed: u64) in any
+    mr_build(seed)
+    mr_start(&mr_world)
+    mr_stay_new(&mr_world, mr_today())
+    mr_feed()
+    mr_name_set(&mr_typed[0], mr_typed_n)
+    mr_visit <- mr_go_seed or mr_slot_at[slot].kept != MR_SV_NONE
+    mr_slot <- slot
+    mr_played <- 0.0
+    mr_play_begin("tamxmars: new world")
+    if mr_visit then
+        mr_say(MR_W_NO_SAVES)
+    else
+        mr_prefs.slot <- slot
+        mr_prefs_new <- true
+        mr_keep()
+    end
+    mr_page_open(MR_PG_MORNING)
+    mr_tell_tale()
+end
+
+-- Deletes the world of a slot, which the player was asked about.
+proc mr_slot_delete(slot: u64) in any
+    name = mr_save_name(slot)
+    if not sys_remove(&name.bytes[0], name.len) then mr_log("tamxmars: not deleted, error ", sys_errno()) else mr_log("tamxmars: deleted slot ", slot + 1) end
+    sys_print("\n")
+    mr_slot_look(slot)
+end
+
+-- Does what a page wished for.
+proc mr_wish_do() in any
+    if mr_prefs_new then
+        mr_prefs_new <- false
+        mr_prefs_keep()
+    end
+    what = mr_wish
+    arg = mr_wish_arg
+    if what == MR_WI_NONE then return end
+    mr_wish <- MR_WI_NONE
+    match what
+    case MR_WI_QUIT then mr_quit <- true
+    case MR_WI_LOAD then mr_go_on(arg)
+    case MR_WI_NEW then mr_go_new(arg, mr_chance())
+    case MR_WI_DELETE then mr_slot_delete(arg)
+    case MR_WI_SAVE then
+        if mr_visit then
+            mr_say(MR_W_NO_SAVES)
+        elif mr_keep() then
+            mr_say(MR_W_SAVED)
+            mr_fx_play(MR_FX_KEPT, 100, 150, 128)
+        else
+            mr_say(MR_W_NOT_SAVED)
+        end
+    case MR_WI_LEAVE then
+        mr_keep()
+        mr_to_title()
+    case MR_WI_SLEEP then
+        mr_sleep()
+        sys_print("tamxmars: sleep\n")
+    else
+    end
+end
+
+proc mr_pause() in any
+    mr_low_t <- 0.0
+    mr_page_open(MR_PG_PAUSE)
+end
+
+-- A key went down or up.
+proc mr_on_key(code: u64, down: bool) in any
+    fresh = down and not mr_keys[code & 511]
+    mr_keys[code & 511] <- down
+    if fresh and code == MR_K_F11 then
+        mr_full_chosen <- true
+        if sys_fullscreen_toggle() then sys_print("tamxmars: full screen on\n") else sys_print("tamxmars: full screen off\n") end
+        return
+    end
+    if mr_page != MR_PG_PLAY then
+        if fresh or not down then mr_page_key(&mr_world, code, down) end
+        return
+    end
+    if not fresh or mr_sleep_t > 0.0 then return end
+    match code
+    case MR_K_ESC then mr_pause()
+    case MR_K_E then mr_use_key <- true
+    case MR_K_R then mr_call_key <- true
+    case MR_K_F then mr_scan_key <- true
+    case MR_K_M then
+        mr_notes_open(MR_NO_MAP)
+        mr_page_sound()
+    case MR_K_TAB then
+        mr_notes_open(mr_note_tab)
+        mr_page_sound()
+    else
+    end
+end
+
+-- A byte typed while a name is asked for.
+proc mr_on_letter(b: u8) in any
+    if ui_keys_feed(&mr_typing, b, &mr_typed_key) then mr_letter_key() end
+end
+
+proc mr_letter_key() in any
+    k = &mr_typed_key
+    match k.code
+    case UI_KEY_CHAR then
+        if not k.ctrl then mr_name_letter(k.ch) end
+    case UI_KEY_BACKSPACE then mr_name_letter(8)
+    case UI_KEY_ENTER then
+        if mr_page_t < MR_PAGE_WAIT then return end
+        if mr_typed_n > 0 then mr_act(&mr_world, MR_A_BEGIN, 0, true) else mr_field_press(&mr_world, mr_field_picked(), true) end
+    case UI_KEY_ESC then mr_page_key(&mr_world, MR_K_ESC, true)
+    case UI_KEY_UP then mr_page_key(&mr_world, MR_K_UP, true)
+    case UI_KEY_DOWN then mr_page_key(&mr_world, MR_K_DOWN, true)
+    case UI_KEY_LEFT then mr_page_key(&mr_world, MR_K_LEFT, true)
+    case UI_KEY_RIGHT then mr_page_key(&mr_world, MR_K_RIGHT, true)
+    case UI_KEY_TAB then mr_field_press(&mr_world, mr_field_picked(), true)
+    else
+    end
+end
+
+-- A press of the pointer: what stands under it on a page, or the wish to look about.
+proc mr_press(x: u64, y: u64) in any
+    if mr_page == MR_PG_PLAY then
+        if not mr_touch_on then mr_take_mouse(true) end
+        return
+    end
+    mr_page_press(&mr_world, x, y)
+end
+
+-- A finger of the web desktop: the first press of a start only puts the game on the whole screen, unless F11 chose; over the land it walks, looks or presses a button, on a page it presses and slides like the pointer.
+proc mr_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
+    if not mr_touch_on then
+        mr_touch_on <- true
+        mr_take_mouse(false)
+        sys_print("tamxmars: fingers\n")
+    end
+    if phase == TOUCH_DOWN and not mr_full_chosen then
+        mr_full_chosen <- true
+        if sys_fullscreen(true) then
+            sys_print("tamxmars: full screen on\n")
+            return
+        end
+    end
+    if mr_page != MR_PG_PLAY then
+        if phase == TOUCH_DOWN and x >= 0 and y >= 0 then mr_page_press(&mr_world, x as u64, y as u64) end
+        if phase == TOUCH_MOVE then mr_page_point(x, y, true) end
+        if phase == TOUCH_UP then mr_page_release() end
+        return
+    end
+    if mr_sleep_t > 0.0 then return end
+    match mr_finger(n, phase, x, y, mr_w, mr_h)
+    case MR_B_USE then mr_use_key <- true
+    case MR_B_SCAN then mr_scan_key <- true
+    case MR_B_CALL then mr_call_key <- true
+    case MR_B_BOOK then
+        mr_notes_open(mr_note_tab)
+        mr_page_sound()
+    case MR_B_MENU then mr_pause()
+    else
+    end
+end
+
+-- The smallest window, width << 32 | height: MR_MIN_W x MR_MIN_H, or the desktop's room where that is smaller, as on a phone.
+proc mr_min_size() -> u64 in any
+    var w = MR_MIN_W
+    var h = MR_MIN_H
+    room = sys_win_room()
+    if room != 0 then
+        if room >> 32 < w then w <- room >> 32 end
+        if room & 0xFFFFFFFF < h then h <- room & 0xFFFFFFFF end
+    end
+    return w << 32 | h
+end
+
+-- The finest inner resolution a window of w x h pixels takes, in quarters of its size.
+proc mr_quart_most(w: u64, h: u64) -> u64 in any
+    if w * h <= MR_INNER_MOST then return 4 end
+    if mr_inner(w, 3) * mr_inner(h, 3) <= MR_INNER_MOST then return 3 end
+    return 2
+end
+
+-- Takes a new size from the desktop: the frame is drawn at it before the window takes it.
+proc mr_resize(w: u64, h: u64) in any
+    least = mr_min_size()
+    if w < least >> 32 or h < least & 0xFFFFFFFF or w > mr_max_w or h > mr_max_h then return end
+    mr_w <- w
+    mr_h <- h
+    mr_quart <- mr_quart_most(w, h)
+    mr_judge_n <- 0
+    mr_judge_ms <- 0
+    mr_feed()
+    mr_draw()
+    mr_feed()
+    sys_resize(w, h)
+    mr_flush_fed()
+end
+
+-- One event of the window; false when it was closed.
+proc mr_event_take() -> bool in any
+    e = &mr_ev
+    match e.kind
+    case EV_CLOSE then return false
+    case EV_RESIZE then mr_resize(e.a, e.b)
+    case EV_FOCUS then
+        if e.a == 0 then
+            mr_keys_clear()
+            mr_fingers_clear()
+            mr_page_release()
+            if mr_page == MR_PG_PLAY and mr_stay_on and mr_sleep_t <= 0.0 then mr_pause() end
+        end
+    case EV_KEYCODE then mr_on_key(e.a, e.b != 0)
+    case EV_KEY then
+        if mr_letters then mr_on_letter(e.a as u8) end
+    case EV_MOUSERAW then
+        mr_mdx += e.a as i64
+        mr_mdy += e.b as i64
+    case EV_MOVE then
+        if mr_page != MR_PG_PLAY then mr_page_point(e.a as i64, e.b as i64, false) end
+    case EV_DOWN then mr_press(e.a, e.b)
+    case EV_UP then mr_page_release()
+    case EV_TOUCH then mr_on_touch(e.a & 0xFF, (e.a >> 8) & 0xFF, e.b as i64, e.c as i64)
+    else
+    end
+    return true
+end
+
+-- The piece that suits the place and the hour.
+proc mr_mood() -> u64 in any
+    if mr_stay_on and mr_cave_now != 0 then return MR_T_CAVE end
+    if mr_stay_on and mr_page == MR_PG_LAB then return MR_T_LAB end
+    if mr_page == MR_PG_FEAST then return MR_T_DUSK end
+    if mr_hour < 5.2 or mr_hour > 21.2 then return MR_T_NIGHT end
+    if mr_hour < 5.5 or mr_hour > 18.6 then return MR_T_DUSK end
+    return MR_T_DAY
+end
+
+proc mr_feed() in any
+    mr_sound_pump(sys_uptime_ms(), mr_mood())
+end
+
+-- Sends the frame in stripes and feeds the sound between them, since one long flush of a big window outlasts the mixer's lead.
+proc mr_flush_fed() in any
+    var rows = MR_FLUSH_PIXELS / mr_w
+    if rows < 16 then rows <- 16 end
+    var y: u64 = 0
+    while y < mr_h do
+        var n = rows
+        if y + n > mr_h then n <- mr_h - y end
+        sys_flush(0, y, mr_w, n)
+        mr_feed()
+        y += n
+    end
+end
+
+-- Draws the frame: the scene at the inner resolution, grown to the window, darker while the light goes, and the writing over it.
+proc mr_draw() in any
+    iw = mr_inner(mr_w, mr_quart)
+    ih = mr_inner(mr_h, mr_quart)
+    e = &mr_eye
+    mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, iw, ih)
+    t0 = sys_uptime_ms()
+    mr_crew_wake()
+    -- A photograph is taken without the one who takes it.
+    mr_scene(&mr_world, mr_prefs.suit, mr_stay_on and not mr_snap_next)
+    t1 = sys_uptime_ms()
+    var px = mr_win
+    if mr_quart < 4 then px <- mr_small end
+    mr_raster_all(px, mr_depth)
+    mr_grow(mr_win, mr_w, mr_h, mr_quart, (mr_light * mr_page_light() * 256.0) as u64)
+    mr_crew_rest()
+    mr_write_on(mr_win, mr_w, mr_h)
+    if mr_sleep_t > MR_SLEEP_IN and mr_sleep_t < MR_SLEEP_IN + MR_SLEEP_DARK then
+        mr_draw_night()
+    elif mr_page == MR_PG_PLAY then
+        mr_snap_take()
+        mr_draw_hud(&mr_world)
+        if mr_fg_walk != MR_NO_FINGER then mr_draw_stick() end
+    else
+        if mr_page == MR_PG_PAUSE and mr_h > 300 then
+            mr_draw_clock()
+            mr_draw_gauge()
+            mr_draw_compass(&mr_world)
+        end
+        mr_page_make(&mr_world)
+    end
+    t2 = sys_uptime_ms()
+    mr_ms_scene += t1 - t0
+    mr_ms_raster += t2 - t1
+end
+
+-- The finger that walks: a soft round where it began and a smaller one under it.
+proc mr_draw_stick() in any
+    r = mr_button_size(mr_w, mr_h) as f64 * MR_STICK
+    mr_dot(mr_fg_x0, mr_fg_y0, r, 0xF6ECDC, 46.0)
+    dx = mr_fg_x - mr_fg_x0
+    dy = mr_fg_y - mr_fg_y0
+    k = mr_minf(1.0, r * MR_STICK_RUN / (float.sqrt(dx * dx + dy * dy) + 0.01))
+    mr_dot(mr_fg_x0 + dx * k, mr_fg_y0 + dy * k, r * 0.46, 0xF6ECDC, 110.0)
+end
+
+-- The dark of a night slept through: only the new day's name; on the way home only the message.
+proc mr_draw_night() in any
+    if mr_homeward then
+        mr_draw_say((mr_h * 45 / 100) as i64)
+        return
+    end
+    u = mr_ui_of(mr_w, mr_h)
+    s = 2 * u
+    t = mr_sleep_t - MR_SLEEP_IN
+    a = mr_ease(t, MR_SLEEP_DARK)
+    x = mr_write((mr_w / 2) as i64 - (22 * s) as i64, (mr_h * 45 / 100) as i64, MR_W_DAY, s, 0xFFE9CF, a)
+    mr_num(x, (mr_h * 45 / 100) as i64, mr_day, false, s, 0xFFE9CF, a)
+end
+
+-- Goes to sleep at the dome's door.
+proc mr_sleep() in any
+    mr_say_clear()
+    mr_sleep_t <- MR_SLEEP_OUT + MR_SLEEP_DARK + MR_SLEEP_IN
+    mr_slept <- false
+    mr_homeward <- false
+    mr_fx_play(MR_FX_REST, 100, 150, 128)
+end
+
+-- The energy is out: the same dark, and the rover takes the figure home in it.
+proc mr_go_home() in any
+    mr_sleep()
+    mr_homeward <- true
+    mr_say_big_one(MR_NONE, MR_W_TIRED)
+    sys_print("tamxmars: out of energy, the rover drives home\n")
+end
+
+-- The night's part of a tick: the light goes, in the dark the morning comes and the stay is saved, or the rover is home, the light returns.
+proc mr_sleep_step() in any
+    mr_sleep_t -= MR_DT
+    if mr_say_t > 0.0 then mr_say_t -= MR_DT end
+    if mr_sleep_t > MR_SLEEP_IN + MR_SLEEP_DARK then
+        mr_light <- mr_soft((mr_sleep_t - MR_SLEEP_IN - MR_SLEEP_DARK) / MR_SLEEP_OUT)
+    elif mr_sleep_t > MR_SLEEP_IN then
+        mr_light <- 0.0
+        if not mr_slept then
+            mr_slept <- true
+            mr_marks <- 0
+            mr_ti_n <- 0
+            if mr_homeward then
+                mr_home_pass(&mr_world)
+            else
+                mr_sleep_pass(&mr_world)
+                -- Before the door, with the rising sun ahead.
+                mr_wake_place(&mr_world)
+            end
+            mr_spark_k <- MR_NONE
+            mr_pose_fresh()
+            mr_keep()
+            mr_tidings()
+            mr_ti_n <- 0
+        end
+    elif mr_homeward then
+        mr_light <- mr_soft(1.0 - mr_sleep_t / MR_SLEEP_IN)
+    else
+        -- The light comes back behind the morning's card.
+        mr_sleep_t <- 0.0
+        mr_light <- 0.0
+        mr_mo_night <- MR_NONE
+        mr_page_open(MR_PG_MORNING)
+        mr_tell_tale()
+    end
+end
+
+proc mr_key(code: u64) -> f64 in any
+    if mr_keys[code] then return 1.0 end
+    return 0.0
+end
+
+-- The player's wishes for a tick from the keys and the mouse's travel since the last.
+proc mr_wishes() in any
+    i = &mr_in
+    i.ahead <- mr_clampf(mr_key(MR_K_W) + mr_key(MR_K_UP) - mr_key(MR_K_S) - mr_key(MR_K_DOWN) + mr_fg_ahead, -1.0, 1.0)
+    i.side <- mr_clampf(mr_key(MR_K_D) + mr_key(MR_K_RIGHT) - mr_key(MR_K_A) - mr_key(MR_K_LEFT) + mr_fg_side, -1.0, 1.0)
+    i.run <- mr_keys[MR_K_SHIFT] or mr_keys[MR_K_SHIFT_R] or mr_fg_run
+    i.jump <- mr_keys[MR_K_SPACE] or mr_fg_jump != MR_NO_FINGER
+    i.use_it <- mr_use_key
+    i.call <- mr_call_key
+    k = mr_prefs.mouse as f64 * 0.0006
+    i.look_x <- mr_mdx as f64 * k + mr_fg_turn_x
+    i.look_y <- -(mr_mdy as f64) * k + mr_fg_turn_y
+    mr_fg_turn_x <- 0.0
+    mr_fg_turn_y <- 0.0
+    mr_use_key <- false
+    mr_call_key <- false
+    mr_mdx <- 0
+    mr_mdy <- 0
+end
+
+-- Answers what the movement told: its sounds and its lines in the log.
+proc mr_answer() in any
+    for i in 0 .. mr_ev_n do
+        v = mr_ev_v[i]
+        match mr_ev_kind[i]
+        case MR_EV_STEP then mr_fx_step(v)
+        case MR_EV_JUMP then
+            mr_fx_play(MR_FX_JUMP, 100, 90, 128)
+            sys_print("tamxmars: jump\n")
+        case MR_EV_LAND then
+            if v > 0.8 then mr_fx_play(MR_FX_LAND, 100, (50.0 + mr_minf(v, 6.0) * 20.0) as u64, 128) end
+        case MR_EV_IN then
+            mr_fx_play(MR_FX_SEAT, 100, 150, 128)
+            sys_print("tamxmars: in the rover\n")
+        case MR_EV_OUT then
+            mr_fx_play(MR_FX_SEAT, 88, 150, 128)
+            sys_print("tamxmars: out of the rover\n")
+        case MR_EV_CALL then
+            mr_fx_play(MR_FX_COME, 100, 130, 128)
+            sys_print("tamxmars: call\n")
+        case MR_EV_COME then
+            mr_fx_play(MR_FX_HERE, 100, 140, 128)
+            sys_print("tamxmars: the rover is here\n")
+        case MR_EV_LOST then mr_say(MR_W_LOST)
+        case MR_EV_BUMP, MR_EV_DROP then mr_fx_play(MR_FX_BUMP, 100, (60.0 + mr_minf(v, 14.0) * 9.0) as u64, 128)
+        case MR_EV_FREE then
+            mr_fx_play(MR_FX_COME, 80, 120, 128)
+            sys_print("tamxmars: the rover frees itself\n")
+        else
+        end
+    end
+end
+
+-- Shows what the rules told, with a sound and a line in the log.
+proc mr_tidings() in any
+    for i in 0 .. mr_ti_n do
+        v = mr_ti_v[i]
+        match mr_ti_kind[i]
+        case MR_TI_TAKEN then
+            mr_say_with(MR_W_FOUND, MR_W_KIND + v, 0)
+            mr_fx_play(MR_FX_TAKE, 96 + v % 5 * 3, 150, 128)
+            mr_log("tamxmars: took ", v)
+            sys_print("\n")
+        case MR_TI_FULL then mr_say(MR_W_FULL)
+        case MR_TI_DARK then mr_say(MR_W_DARK)
+        case MR_TI_STORED then
+            mr_fx_play(MR_FX_KEPT, 100, 130, 128)
+            mr_log("tamxmars: stored ", v)
+            sys_print("\n")
+        case MR_TI_KEEP then mr_say_with(MR_W_KEEP, MR_W_KIND + v, 0)
+        case MR_TI_STEP then
+            mr_say(MR_W_STEP)
+            mr_fx_play(MR_FX_SNAP, 100, 130, 128)
+        case MR_TI_JOB then
+            kind = mr_task(v)[MR_J_KIND]
+            mr_say_big_one(MR_W_JOB + kind, MR_W_JOB_DONE + kind)
+            mr_fx_play(MR_FX_KEPT, 110, 130, 128)
+            mr_log("tamxmars: job done ", kind)
+            sys_print("\n")
+        case MR_TI_TALE then
+            mr_say_big_one(MR_W_TALE + v, MR_W_TALE_DONE + v)
+            mr_fx_play(MR_FX_KNOWN, 80, 140, 128)
+            mr_log("tamxmars: story ", v)
+            sys_print("\n")
+        case MR_TI_STRAIN then mr_say_big_one(MR_W_REGION + v, MR_W_STRAIN + v - MR_R_DELTA)
+        case MR_TI_SCAN then
+            if v == 0 then mr_say(MR_W_SCAN_NONE) else mr_say_with(MR_W_SCAN, MR_NONE, v) end
+            mr_fx_play(MR_FX_PULSE, 100, 150, 128)
+            mr_log("tamxmars: scan ", v)
+            sys_print("\n")
+        case MR_TI_PROBE then mr_say_big_one(MR_NONE, MR_W_PROBE)
+        case MR_TI_EVENT then
+            mr_fx_play(MR_FX_SPARK, 100, 130, 128)
+            mr_log("tamxmars: event ", v)
+            sys_print("\n")
+        case MR_TI_LOW then mr_say_big_one(MR_NONE, MR_W_LOW)
+        case MR_TI_MORNING then
+            if mr_sleep_t <= 0.0 then mr_say_big_one(MR_W_WEATHER + v, MR_W_WEATHER_NOTE + v) end
+            mr_log("tamxmars: morning weather ", v)
+            sys_print("\n")
+        case MR_TI_STATION then
+            mr_say_big_one(MR_W_STATION, MR_W_FINISHED)
+            mr_say_big_one(MR_NONE, MR_W_FEAST_SOON)
+        case MR_TI_STONES then mr_say_big_one(MR_NONE, MR_W_STONES_NEW)
+        case MR_TI_SIGN then
+            -- What is far off is noticed as it happens, a tone while it still sounds.
+            mr_say_big_one(MR_NONE, MR_W_SIGN + v)
+        case MR_TI_WONDER then mr_fx_play(MR_FX_KNOWN, 84, 130, 128)
+        case MR_TI_WISH then
+            mr_say_big_one(MR_W_WISH + v, MR_W_WISH_DONE + v)
+            mr_fx_play(MR_FX_KNOWN, 92, 130, 128)
+            mr_log("tamxmars: wish ", v)
+            sys_print("\n")
+        else
+        end
+    end
+end
+
+-- The figure went into a cave or came out of one.
+proc mr_threshold() in any
+    if mr_cave_now != 0 then mr_log("tamxmars: in the cave ", mr_cave_now) else sys_print("tamxmars: out of the cave") end
+    sys_print("\n")
+    mr_pose_fresh()
+    for i in 0 .. MR_DUSTS do mr_dust[i].age <- mr_dust[i].life end
+end
+
+-- The single sounds of a place: a dune that hums under a foot or a wheel, the tone from far out, what the caves answer.
+proc mr_small_sounds() in any
+    now = sys_uptime_ms()
+    if mr_tone_now then mr_fx_play(MR_FX_FAR, 100, 120, mr_tone_pan) end
+    if mr_cave_now != 0 then
+        if mr_wonder_tone != 0 then mr_fx_play(MR_FX_GLASS, mr_wonder_tone, 90, 128) end
+        if mr_room_kind == MR_CV_LAKE then mr_drops(now) end
+        return
+    end
+    if mr_region_at(&mr_world, mr_me.x, mr_me.z) != MR_R_DUNES then return end
+    var gx = 0.0
+    var gz = 0.0
+    mr_rise(&mr_world, mr_me.x, mr_me.z, &gx, &gz)
+    v = mr_absf(mr_me.vx) + mr_absf(mr_me.vz) + mr_absf(mr_rv.v)
+    if gx * gx + gz * gz > 0.07 and v > 2.5 then mr_dune_hum(now, 130) end
+end
+
+-- One tick of a page over a stay: the land behind it stands still but for what sways, the lab and the building go on.
+proc mr_tick_page() in any
+    mr_light <- mr_toward(mr_light, 1.0, MR_DT)
+    mr_fx_hum(0.0, 0.0)
+    if mr_page == MR_PG_PAUSE then mr_say_step(MR_DT) end
+    mr_page_step(&mr_world, MR_DT)
+    mr_goal_look(&mr_world)
+    if mr_page == MR_PG_BUILD then
+        mr_build_eye(&mr_world)
+        mr_pose_take(&mr_new_pose[0])
+    end
+    if mr_page == MR_PG_FEAST then
+        mr_feast_eye(&mr_world, mr_bd_turn, mr_oh > mr_ow)
+        mr_pose_take(&mr_new_pose[0])
+    end
+    mr_tidings()
+    mr_ti_n <- 0
+end
+
+-- One tick of the game: the movement while one plays, the circling camera behind the title, and a still picture behind a page.
+proc mr_tick() in any
+    mr_sway += MR_DT
+    for i in 0 .. MR_POSE do mr_old_pose[i] <- mr_new_pose[i] end
+    if not mr_stay_on then
+        mr_page_step(&mr_world, MR_DT)
+        mr_light <- mr_toward(mr_light, 1.0, 0.5 * MR_DT)
+        mr_title_t += MR_DT
+        mr_title_eye()
+        mr_ev_n <- 0
+        mr_dust_step(&mr_world)
+        mr_pose_take(&mr_new_pose[0])
+        return
+    end
+    if mr_page != MR_PG_PLAY then
+        mr_tick_page()
+        return
+    end
+    mr_wishes()
+    if mr_sleep_t > 0.0 then
+        mr_sleep_step()
+        mr_pose_take(&mr_new_pose[0])
+        return
+    end
+    mr_light <- mr_toward(mr_light, 1.0, 0.8 * MR_DT)
+    mr_played += MR_DT
+    var pace = 1.0
+    if mr_keys[MR_K_T] then pace <- 45.0 end
+    mr_time_step(MR_DT, pace)
+    mr_ev_n <- 0
+    if mr_scan_key then mr_scan_here(&mr_world) end
+    mr_scan_key <- false
+    below = mr_cave_now
+    if mr_in.use_it and mr_do_use(&mr_world) then mr_in.use_it <- false end
+    if mr_in.call and mr_cave_now != 0 then
+        mr_rope(&mr_world)
+        mr_in.call <- false
+    end
+    if mr_cave_now != below then mr_threshold() end
+    if mr_page == MR_PG_PLAY then
+        mr_step(&mr_world, &mr_in)
+        mr_rules_step(&mr_world, MR_DT)
+        mr_answer()
+    end
+    mr_tidings()
+    mr_ti_n <- 0
+    if mr_tired() then
+        mr_go_home()
+        mr_pose_take(&mr_new_pose[0])
+        return
+    end
+    dx = mr_rv.x - mr_me.x
+    dz = mr_rv.z - mr_me.z
+    var near = mr_clampf(1.0 - float.sqrt(dx * dx + dz * dz) / 60.0, 0.0, 1.0)
+    if mr_cave_now != 0 then near <- 0.0 end
+    mr_fx_hum(mr_rv.v, near)
+    mr_small_sounds()
+    waited = mr_spark_k
+    mr_screens_step(&mr_world, MR_DT)
+    if mr_spark_k != MR_NONE and waited == MR_NONE then
+        mr_log("tamxmars: it glimmers at ", mr_spark_x as u64)
+        mr_log(" ", mr_spark_z as u64)
+        sys_print("\n")
+    end
+    mr_dust_step(&mr_world)
+    mr_pose_take(&mr_new_pose[0])
+end
+
+-- The camera of the title: a slow circle around the base, a little above the ground, and wider and higher once houses stand, so that it looks over their roofs.
+proc mr_title_eye() in any
+    w = &mr_world
+    e = &mr_eye
+    a = 2.05 + mr_title_t * 0.014
+    houses = mr_minf(mr_parts_done() as f64 / 6.0, 1.0)
+    off = mr_lerpf(38.0, 54.0, houses)
+    e.x <- w.base_x + 4.0 + mr_sin(a) * off
+    e.z <- w.base_z + 4.0 + mr_cos(a) * off
+    e.y <- mr_maxf(mr_ground(w, e.x, e.z), w.base_y) + mr_lerpf(5.0, 9.5, houses) + mr_sin(mr_title_t * 0.11) * 1.2
+    -- A little aside, so that the base stands beside the menu and not behind it.
+    e.yaw <- mr_wrap(a + MR_PI - 0.22)
+    e.pitch <- 0.03 - 0.06 * houses
+end
+
+-- Judges the last frames' time: when they were too slow the inner resolution goes down by a quarter, at half of the window the land gets coarser too, and when they were quick both come back one after the other.
+proc mr_judge(ms: u64) in any
+    mr_judge_n += 1
+    mr_judge_ms += ms
+    if mr_judge_n < MR_JUDGE then return end
+    mean = mr_judge_ms / mr_judge_n
+    mr_judge_n <- 0
+    mr_judge_ms <- 0
+    if mean > MR_SLOW_MS and mr_quart > 2 then
+        mr_quart -= 1
+    elif mean > MR_SLOW_MS and not mr_coarse then
+        mr_coarse <- true
+    elif mean < MR_QUICK_MS and mr_coarse then
+        mr_coarse <- false
+    elif mean < MR_QUICK_MS and mr_quart < mr_quart_most(mr_w, mr_h) then
+        mr_quart += 1
+    else
+        return
+    end
+    mr_log("tamxmars: inner quarters ", mr_quart)
+    if mr_coarse then sys_print(" coarse") end
+    mr_log(" after ms ", mean)
+    sys_print("\n")
+end
+
+-- The trial at the start: a second and a half drawn by the crew, as long by fresh threads, each after a few frames to settle, and the quicker way stays; ms is what the last frame took.
+proc mr_trial(ms: u64) in any
+    if mr_try > 1 then return end
+    if mr_crew_n == 0 then
+        mr_try <- 2
+        return
+    end
+    mr_try_n += 1
+    if mr_try_n <= 10 then return end
+    mr_try_ms += ms
+    if mr_try_ms < 1500 then return end
+    mr_try_us[mr_try] <- mr_try_ms * 1000 / (mr_try_n - 10)
+    mr_try_n <- 0
+    mr_try_ms <- 0
+    mr_try += 1
+    mr_crew_on <- mr_try == 2 and mr_try_us[0] <= mr_try_us[1]
+    if mr_try < 2 then return end
+    mr_log("tamxmars: frame us crew ", mr_try_us[0])
+    mr_log(" fresh ", mr_try_us[1])
+    if mr_crew_on then sys_print(", the crew draws\n") else sys_print(", fresh threads draw\n") end
+end
+
+-- Every five seconds a line in the log: the frames a second, what a frame's parts took, the window, the inner quarters and the sound's longest gap.
+proc mr_report(now: u64) in any
+    if now - mr_fps_since < 5000 or mr_fps_n == 0 then return end
+    n = mr_fps_n
+    mr_log("tamxmars: fps ", n * 1000 / (now - mr_fps_since))
+    mr_log(" tick ", mr_ms_tick / n)
+    mr_log(" scene ", mr_ms_scene / n)
+    mr_log(" raster ", mr_ms_raster / n)
+    mr_log(" flush ", mr_ms_flush / n)
+    mr_log(" most ", mr_ms_most)
+    mr_log(" size ", mr_w)
+    mr_log("x", mr_h)
+    mr_log(" quarters ", mr_quart)
+    mr_log(" crew ", mr_crew_on as u64)
+    mr_log(" tris ", mr_tris)
+    mr_log(" sound gap ", mr_pump_gap)
+    mr_log_place()
+    mr_pump_gap <- 0
+    mr_fps_n <- 0
+    mr_fps_since <- now
+    mr_ms_tick <- 0
+    mr_ms_scene <- 0
+    mr_ms_raster <- 0
+    mr_ms_flush <- 0
+    mr_ms_most <- 0
+end
+
+-- Reads the start words: bench, blind, or seed with a number.
+proc mr_words() in any
+    n = sys_args(&mr_args[0], 128)
+    var at: u64 = 0
+    while at < n do
+        while at < n and mr_args[at] == ' ' do at += 1 end
+        from = at
+        while at < n and mr_args[at] != ' ' do at += 1 end
+        len = at - from
+        if mr_word_is(from, len, "bench") then mr_go_bench <- true end
+        if mr_word_is(from, len, "blind") then mr_go_blind <- true end
+        if mr_word_is(from, len, "seed") then mr_go_seed <- true end
+        if len > 0 and mr_args[from] >= '0' and mr_args[from] <= '9' then
+            var v: u64 = 0
+            for i in from .. at do
+                if mr_args[i] >= '0' and mr_args[i] <= '9' then v <- v * 10 + (mr_args[i] - '0') as u64 end
+            end
+            mr_go_number <- v
+        end
+    end
+end
+
+proc mr_word_is(from: u64, len: u64, s: str) -> bool in any
+    if len != s.len then return false end
+    for i in 0 .. len do
+        if mr_args[from + i] != s.bytes[i] then return false end
+    end
+    return true
+end
+
+-- One view of the bench: 30 frames of a camera that turns, first only their scenes, then whole with the crew and with fresh threads, whose last pictures have to be the same; the line names the place, the size, the triangles and the microseconds of a scene and of a whole frame both ways.
+proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, quart: u64) in any
+    w = mr_inner(MR_START_W, quart)
+    h = mr_inner(MR_START_H, quart)
+    mr_hour <- hour
+    mr_mode <- MR_M_FOOT
+    mr_push_out(&mr_world, x, z, mr_ground(&mr_world, x, z), MR_FOOT_R, MR_STEP_UP)
+    mr_walker_place(&mr_world, mr_out_x, mr_out_z, 0.0)
+    var took: [u64; 3]
+    var sum: [u64; 3]
+    var tris: u64 = 0
+    for pass in 0 .. 3 do
+        mr_crew_on <- pass == 1
+        t = sys_uptime_ms()
+        for i in 0 .. 30 do
+            mr_eye_place(&mr_world, i as f64 * MR_TAU / 30.0)
+            mr_camera(mr_eye.x, mr_eye.y, mr_eye.z, mr_eye.yaw, mr_eye.pitch, w, h)
+            if pass > 0 then mr_crew_wake() end
+            mr_scene(&mr_world, 0, true)
+            if pass > 0 then
+                mr_raster_all(mr_win, mr_depth)
+                mr_crew_rest()
+                tris += mr_tris
+            end
+        end
+        took[pass] <- sys_uptime_ms() - t
+        for i in 0 .. w * h do sum[pass] <- (sum[pass] * 31 + mr_win[i] as u64) & 0xFFFFFFFFFFFF end
+    end
+    sys_print("tamxmars: bench ")
+    sys_print(name)
+    mr_log(" ", w)
+    mr_log("x", h)
+    mr_log(" tris ", tris / 60)
+    mr_log(" scene us ", took[0] * 1000 / 30)
+    mr_log(" frame us crew ", took[1] * 1000 / 30)
+    mr_log(" fresh ", took[2] * 1000 / 30)
+    if sum[1] != sum[2] then sys_print(" PICTURES DIFFER") end
+    sys_print("\n")
+end
+
+-- The farther half of the bench: each region near its great landmark and each cave in its hall.
+proc mr_bench_far() in any
+    w = &mr_world
+    mr_world_fill(w)
+    mr_looks_paint(w)
+    mr_start(w)
+    mr_stay_new(w, 0)
+    mr_g[MR_G_UPS] <- 0x3F
+    mr_bench_view("base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 4)
+    var x = 0.0
+    var z = 0.0
+    for k in MR_R_DUNES .. MR_REGIONS do
+        x <- w.cx[k]
+        z <- w.cz[k]
+        mr_sight_place(k, MR_SI_GREAT, 14.0, &x, &z)
+        var name = "dunes"
+        match k
+        case MR_R_DELTA then name <- "delta"
+        case MR_R_RIDGES then name <- "ridges"
+        case MR_R_LAVA then name <- "lava"
+        case MR_R_ICE then name <- "ice"
+        else x <- w.cx[k]
+        end
+        mr_bench_view(name, 16.0, x, z, 4)
+    end
+    for k in 0 .. MR_PITS do
+        mr_cave_enter(w, k)
+        mr_bench_view("cave", 12.0, mr_wonder_x, mr_wonder_z, 4)
+        mr_cave_leave(w)
+    end
+end
+
+-- The word bench: builds a world and draws three places without a window, at half of the window's size with coarse and with fine land and then at larger ones, while fourteen seconds have not passed.
+proc mr_bench() -> u64 in any
+    mr_win <- ui_take_pixels(&mr_win_grant, MR_START_W, MR_START_H)
+    mr_depth <- ui_take_pixels(&mr_depth_grant, MR_START_W, MR_START_H)
+    if mr_win == 0 or mr_depth == 0 then
+        sys_print("tamxmars: no memory\n")
+        return 1
+    end
+    t = sys_uptime_ms()
+    mr_log("tamxmars: bench cores ", sys_cores())
+    mr_world_make(&mr_world, 1)
+    mr_log(" world ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    w = &mr_world
+    mr_start(w)
+    mr_crew_start()
+    if mr_go_number != 0 then
+        mr_bench_far()
+        mr_crew_end()
+        mr_log("tamxmars: bench done ms ", sys_uptime_ms() - t)
+        sys_print("\n")
+        return 0
+    end
+    mr_coarse <- true
+    mr_bench_view("coarse base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2)
+    mr_bench_view("coarse night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2)
+    mr_coarse <- false
+    for i in 0 .. 9 do
+        if sys_uptime_ms() - t > 14000 then break end
+        match i % 3
+        case 0 then mr_bench_view("base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2 + i / 3)
+        case 1 then mr_bench_view("dunes", 16.0, w.cx[MR_R_DUNES], w.cz[MR_R_DUNES], 2 + i / 3)
+        else mr_bench_view("night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2 + i / 3)
+        end
+    end
+    mr_crew_end()
+    mr_log("tamxmars: bench done ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    return 0
+end
+
+-- The word blind: the bot plays three Mars days in world 1 at full speed, a line for each, and the sum of everything at the end, the same on every machine.
+proc mr_blind() -> u64 in any
+    t = sys_uptime_ms()
+    mr_world_make(&mr_world, 1)
+    mr_world_fill(&mr_world)
+    mr_log("tamxmars: blind world ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    mr_bot_begin(&mr_world, 1, true)
+    for d in 0 .. MR_BLIND_DAYS do
+        mr_blind_day(&mr_world, d)
+        mr_log("tamxmars: blind day ", d + 1)
+        mr_log(" weather ", mr_bot_weather)
+        mr_log(" taken ", mr_g[MR_G_DID + MR_DID_PICK])
+        mr_log(" jobs ", mr_g[MR_G_JOBS_DONE])
+        mr_log(" know ", mr_g[MR_G_KNOW])
+        mr_log(" materials ", mr_bits(mr_g[MR_G_MATS]))
+        mr_log(" parts ", mr_parts_done())
+        mr_log(" upgrades ", mr_bits(mr_g[MR_G_UPS]))
+        mr_log(" driven ", mr_g[MR_G_DID + MR_DID_DRIVE])
+        mr_log(" walked ", mr_g[MR_G_DID + MR_DID_WALK])
+        mr_log(" least energy ", mr_bot_least)
+        mr_log(" ticks ", mr_bot_ticks)
+        mr_log(" helped ", mr_bot_helped)
+        sys_print("\n")
+    end
+    mr_log("tamxmars: blind done sum ", mr_bot_sum())
+    mr_log(" ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    return 0
+end
+
+-- Opens the window with its pixels, the depths and the inner picture; 0, or the program's result when something is missing.
+proc mr_open() -> u64 in any
+    sys_font(&mr_font[0], SYS_FONT_BYTES)
+    area = ui_win_area(MR_START_W, MR_START_H)
+    mr_max_w <- area >> 32
+    mr_max_h <- area & 0xFFFFFFFF
+    screen = sys_screen_size()
+    if screen >> 32 > mr_max_w then mr_max_w <- screen >> 32 end
+    if screen & 0xFFFFFFFF > mr_max_h then mr_max_h <- screen & 0xFFFFFFFF end
+    if mr_max_w > 4096 then mr_max_w <- 4096 end
+    if mr_max_h > 2560 then mr_max_h <- 2560 end
+    var inner = mr_max_w * mr_max_h
+    if inner > MR_INNER_MOST then inner <- MR_INNER_MOST end
+    mr_win <- ui_take_pixels(&mr_win_grant, mr_max_w, mr_max_h)
+    mr_depth <- ui_take_pixels(&mr_depth_grant, inner, 1)
+    mr_small <- ui_take_pixels(&mr_inner_grant, inner, 1)
+    if mr_win == 0 or mr_depth == 0 or mr_small == 0 then
+        sys_print("tamxmars: no memory\n")
+        return 1
+    end
+    least = mr_min_size()
+    fit = ui_win_fit(MR_START_W, MR_START_H, least >> 32, least & 0xFFFFFFFF)
+    mr_w <- fit >> 32
+    mr_h <- fit & 0xFFFFFFFF
+    mr_quart <- mr_quart_most(mr_w, mr_h)
+    title = "TamX Mars"
+    mr_req.pixels <- mr_win
+    mr_req.width <- mr_w
+    mr_req.height <- mr_h
+    mr_req.title <- &title.bytes[0]
+    mr_req.title_len <- title.len
+    if not sys_window(&mr_req) then
+        sys_print("tamxmars: no window; start it on a desktop, or with the word bench\n")
+        return 2
+    end
+    sys_resizable(mr_max_w, mr_max_h)
+    if not sys_keys_raw(true) then
+        sys_print("tamxmars: no raw keys\n")
+        return 3
+    end
+    sys_touch_raw(true)
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    mr_words()
+    mr_shapes_init()
+    mr_stars_init()
+    mr_stream(&mr_dust_rng, 0xD057, 3)
+    mr_words_init()
+    if mr_go_blind then return mr_blind() end
+    if mr_go_bench then return mr_bench() end
+    bad = mr_open()
+    if bad != 0 then return bad end
+    mr_crew_start()
+    mr_pics_make()
+    mr_prefs_load()
+    if mr_sound_init(sys_uptime_ms()) then sys_print("tamxmars: sound on\n") else sys_print("tamxmars: sound off\n") end
+    mr_log("tamxmars: ready ", mr_w)
+    mr_log("x", mr_h)
+    sys_print("\n")
+    mr_slots_look()
+    if mr_go_seed then
+        if mr_prefs.lang > MR_GERMAN then mr_prefs.lang <- MR_ENGLISH end
+        mr_go_new(0, mr_go_number)
+    else
+        mr_to_title()
+    end
+    mr_go_seed <- false
+    var last = sys_uptime_ms()
+    var acc = 0.0
+    mr_fps_since <- last
+    loop
+        while sys_event(&mr_ev, false) do
+            if not mr_event_take() then mr_quit <- true end
+        end
+        -- An escape alone is known once nothing follows it.
+        if mr_letters and ui_keys_flush(&mr_typing, &mr_typed_key) then mr_letter_key() end
+        mr_wish_do()
+        mr_page_follow()
+        if mr_quit then
+            if mr_stay_on then mr_keep() end
+            mr_crew_end()
+            mr_sound_stop()
+            sys_print("tamxmars: bye\n")
+            return 0
+        end
+        now = sys_uptime_ms()
+        acc += (now - last) as f64
+        last <- now
+        if acc > 200.0 then acc <- 200.0 end
+        while acc >= MR_TICK_MS do
+            mr_tick()
+            acc -= MR_TICK_MS
+        end
+        if mr_cave_now == 0 then mr_gusts(now) end
+        mr_wish_do()
+        mr_page_follow()
+        if mr_stay_on and mr_page == MR_PG_PLAY and mr_sleep_t <= 0.0 and now - mr_keep_at > MR_KEEP_EVERY_MS then mr_keep() end
+        t1 = sys_uptime_ms()
+        mr_feed()
+        -- The frame shows a moment between the last two ticks.
+        mr_pose_mix(&mr_old_pose[0], &mr_new_pose[0], acc / MR_TICK_MS, &mr_mid_pose[0])
+        mr_pose_take(&mr_new_pose[0])
+        mr_pose_give(&mr_mid_pose[0])
+        mr_draw()
+        mr_pose_give(&mr_new_pose[0])
+        t2 = sys_uptime_ms()
+        mr_feed()
+        mr_flush_fed()
+        t3 = sys_uptime_ms()
+        mr_ms_tick += t1 - now
+        mr_ms_flush += t3 - t2
+        if t3 - now > mr_ms_most then mr_ms_most <- t3 - now end
+        mr_fps_n += 1
+        mr_trial(t3 - now)
+        -- A page lies over the picture, so only the stay itself judges its time once it runs.
+        if mr_page == MR_PG_PLAY or not mr_stay_on then mr_judge(t3 - now) end
+        mr_report(t3)
+        if sys_uptime_ms() - now < 10 then sys_sleep(5) else sys_yield() end
+    end
+    return 0
+end

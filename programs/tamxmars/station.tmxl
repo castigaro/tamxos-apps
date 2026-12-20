@@ -1,0 +1,215 @@
+-- TamX Mars' new station: ten modules on prepared places around the base, each with a wall, a roof and a floor of a building material the player chooses, the strength that suits each module, and the small help a finished one gives. It uses no services, so the host tests build it.
+
+use "goods.tmxl"
+
+const MR_S_TOWER: u64 = 16
+
+const MR_MO_DOME: u64 = 0
+const MR_MO_GREEN: u64 = 1
+const MR_MO_SHOP: u64 = 2
+const MR_MO_GARAGE: u64 = 3
+const MR_MO_WELL: u64 = 4
+const MR_MO_STARS: u64 = 5
+const MR_MO_MUSIC: u64 = 6
+const MR_MO_MAST: u64 = 7
+const MR_MO_TOWER: u64 = 8
+const MR_MO_GUEST: u64 = 9
+
+const MR_PA_WALL: u64 = 0
+const MR_PA_ROOF: u64 = 1
+const MR_PA_FLOOR: u64 = 2
+
+-- The ring of prepared places around the base: its metres and the room each place keeps free.
+const MR_RING_FAR: f64 = 38.0
+const MR_PLACE_R: f64 = 5.0
+-- The board beside the dome's door, from the middle of the base, and how near one reads it.
+const MR_BOARD_X: f64 = -5.2
+const MR_BOARD_Z: f64 = 1.9
+const MR_BOARD_NEAR: f64 = 2.5
+const MR_KNOW_USED: u64 = 1
+const MR_KNOW_BUILT: u64 = 2
+const MR_SPIES: u64 = 4
+
+-- What a morning brought from the station, as bits: the plant blooms, the well gave ice, the stars told something, the tower saw finds.
+const MR_NW_PLANT: u64 = 1
+const MR_NW_WELL: u64 = 2
+const MR_NW_STARS: u64 = 4
+const MR_NW_TOWER: u64 = 8
+
+-- The knowledge a module asks for, the place on the ring from the east round by the north, the strength that suits it, and its round from above and its height.
+static mr_mod_know : [u64; 10] = [8, 40, 18, 28, 55, 130, 110, 72, 90, 155]
+static mr_mod_spot : [u64; 10] = [6, 9, 0, 8, 5, 3, 4, 2, 1, 7]
+static mr_mod_likes : [u64; 10] = [0, 1, 2, 2, 0, 3, 3, 2, 1, 0]
+static mr_mod_r : [u64; 10] = [50, 50, 48, 46, 26, 44, 44, 20, 28, 48]
+static mr_mod_h : [u64; 10] = [42, 40, 38, 34, 24, 48, 36, 140, 100, 38]
+-- The pairs of goods a module's wall takes; a roof and a floor take one less, so that a single cargo is enough for the first house.
+static mr_mod_pairs : [u64; 10] = [2, 3, 4, 4, 5, 6, 6, 5, 6, 7]
+-- The finds the lookout tower names this morning.
+static mr_spied : [u64; MR_SPIES]
+static mr_spied_n : u64
+static mr_news : u64
+
+-- The middle of module m's place.
+proc mr_mod_x(w: @MrWorld, m: u64) -> f64 in any
+    return w.base_x + mr_cos((mr_mod_spot[m] as f64 * 36.0 + 18.0) * MR_PI / 180.0) * MR_RING_FAR
+end
+
+proc mr_mod_z(w: @MrWorld, m: u64) -> f64 in any
+    return w.base_z + mr_sin((mr_mod_spot[m] as f64 * 36.0 + 18.0) * MR_PI / 180.0) * MR_RING_FAR
+end
+
+-- The building material of a part and 1, 0 while it is missing.
+proc mr_part(m: u64, part: u64) -> u64 in any
+    return mr_g[MR_G_PARTS + m * 3 + part]
+end
+
+proc mr_stands(m: u64) -> bool in any
+    return mr_g[MR_G_BUILT + m] != 0
+end
+
+-- The parts that stand, of MR_PARTS_N.
+proc mr_parts_done() -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. MR_PARTS_N do
+        if mr_g[MR_G_PARTS + i] != 0 then n += 1 end
+    end
+    return n
+end
+
+-- How many parts of module m are of a material whose strength suits it.
+proc mr_suits(m: u64) -> u64 in any
+    var n: u64 = 0
+    for p in 0 .. 3 do
+        k = mr_part(m, p)
+        if k != 0 and mr_mat_strength[k - 1] == mr_mod_likes[m] then n += 1 end
+    end
+    return n
+end
+
+-- Whether the knowledge for module m is there.
+proc mr_mod_open(m: u64) -> bool in any
+    return mr_g[MR_G_KNOW] >= mr_mod_know[m]
+end
+
+-- The pairs of goods a part of module m takes now; the workshop saves one on walls, a firm one on every part.
+proc mr_part_cost(m: u64, part: u64) -> u64 in any
+    var n = mr_mod_pairs[m]
+    if part != MR_PA_WALL then n -= 1 end
+    if n > 1 and mr_stands(MR_MO_SHOP) and (part == MR_PA_WALL or mr_suits(MR_MO_SHOP) >= 2) then return n - 1 end
+    return n
+end
+
+-- Whether a part can be built now of a building material; a part that stands may be rebuilt of another one.
+proc mr_part_can(m: u64, part: u64, mat: u64) -> bool in any
+    if m >= MR_MODS or part > 2 or mat >= MR_MATS then return false end
+    if not mr_mod_open(m) or not mr_bit(MR_G_MATS, mat) or mr_part(m, part) == mat + 1 then return false end
+    n = mr_part_cost(m, part)
+    return mr_g[MR_G_STORE + mr_pair_a[mat]] >= n and mr_g[MR_G_STORE + mr_pair_b[mat]] >= n
+end
+
+-- Builds a part on a day; a material built with for the first time and a module finished both teach something.
+proc mr_part_build(w: @MrWorld, m: u64, part: u64, mat: u64, day: u64) -> bool in any
+    if not mr_part_can(m, part, mat) then return false end
+    n = mr_part_cost(m, part)
+    mr_g[MR_G_STORE + mr_pair_a[mat]] -= n
+    mr_g[MR_G_STORE + mr_pair_b[mat]] -= n
+    mr_g[MR_G_PARTS + m * 3 + part] <- mat + 1
+    if not mr_bit(MR_G_USED, mat) then
+        mr_bit_set(MR_G_USED, mat)
+        mr_know_add(MR_KNOW_USED)
+    end
+    mr_lean_add(MR_L_BUILD, 1)
+    mr_station_solids(w)
+    if mr_stands(m) or mr_part(m, 0) == 0 or mr_part(m, 1) == 0 or mr_part(m, 2) == 0 then return true end
+    mr_g[MR_G_BUILT + m] <- day
+    mr_know_add(MR_KNOW_BUILT)
+    var all = true
+    for k in 0 .. MR_MODS do
+        if not mr_stands(k) then all <- false end
+    end
+    if all then mr_g[MR_G_FINISHED] <- day end
+    return true
+end
+
+-- Puts the base and every module that has its walls into the list of solid things.
+proc mr_station_solids(w: @MrWorld) in any
+    mr_base_make(w)
+    mr_solid_add(w, MR_BOARD_X, MR_BOARD_Z, 0.8, 2.0, false)
+    for m in 0 .. MR_MODS do
+        if mr_part(m, MR_PA_WALL) != 0 then mr_solid_add(w, mr_mod_x(w, m) - w.base_x, mr_mod_z(w, m) - w.base_z, mr_mod_r[m] as f64 / 10.0, mr_mod_h[m] as f64 / 10.0, m != MR_MO_MAST) end
+    end
+end
+
+-- The energy a night's sleep gives: the dome to live in adds to a full store, a warm one more.
+proc mr_energy_full() -> u64 in any
+    if not mr_stands(MR_MO_DOME) then return MR_FULL end
+    return MR_FULL + (4 + 2 * mr_suits(MR_MO_DOME)) * MR_PERCENT
+end
+
+-- The hundredths of energy the base gives back a second by day; the garage adds to it, a firm one more.
+proc mr_charge_rate() -> f64 in any
+    if not mr_stands(MR_MO_GARAGE) then return 0.35 end
+    return 0.45 + 0.05 * mr_suits(MR_MO_GARAGE) as f64
+end
+
+-- The scanner's reach in metres: the radio mast widens it, a firm one more.
+proc mr_scan_reach() -> f64 in any
+    if not mr_stands(MR_MO_MAST) then return MR_SCAN end
+    return MR_SCAN + 10.0 + 10.0 * mr_suits(MR_MO_MAST) as f64
+end
+
+-- The share of energy everything takes: well rested by the music room a little less, in a beautiful one the least.
+proc mr_drain_share() -> f64 in any
+    if not mr_stands(MR_MO_MUSIC) then return 1.0 end
+    return 0.97 - 0.03 * mr_suits(MR_MO_MUSIC) as f64
+end
+
+-- The mornings the greenhouse's plant takes to bloom: six, in a bright house as few as three.
+proc mr_plant_days() -> u64 in any
+    return 6 - mr_suits(MR_MO_GREEN)
+end
+
+-- What the tower sees on a day: a few finds that lie there in regions the rover is ready for, keepsakes and rare ones before the others; a bright tower sees more.
+proc mr_tower_look(w: @MrWorld, day: u64) in any
+    mr_spied_n <- 0
+    if not mr_stands(MR_MO_TOWER) then return end
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_TOWER, day)
+    for t in 0 .. 400 do
+        if mr_spied_n > mr_suits(MR_MO_TOWER) then break end
+        i = mr_next(&r) % MR_FINDS
+        k = mr_find[i].kind
+        rare = k >= MR_GOODS or k == MR_GD_METEOR or k == MR_GD_GLOW
+        if not mr_find_there(i, day) or (t < 300 and not rare) or not mr_region_open(mr_region_at(w, mr_find[i].x, mr_find[i].z)) then continue end
+        var twice = false
+        for q in 0 .. mr_spied_n do
+            if mr_spied[q] == i then twice <- true end
+        end
+        if twice then continue end
+        mr_spied[mr_spied_n] <- i
+        mr_spied_n += 1
+    end
+end
+
+-- The station's part of a morning: water from the well, the plant, the stars of a clear night and the tower's view; starry says whether the night was one of aurora or shooting stars.
+proc mr_station_morning(w: @MrWorld, day: u64, starry: bool) in any
+    mr_news <- 0
+    if mr_stands(MR_MO_WELL) then
+        mr_store_add(MR_GD_ICE, 1 + mr_suits(MR_MO_WELL) / 2)
+        mr_news |= MR_NW_WELL
+    end
+    if mr_stands(MR_MO_GREEN) then
+        mr_g[MR_G_PLANT] += 1
+        if mr_g[MR_G_PLANT] >= mr_plant_days() then
+            mr_g[MR_G_PLANT] <- 0
+            mr_know_add(1)
+            mr_news |= MR_NW_PLANT
+        end
+    end
+    if mr_stands(MR_MO_STARS) and starry then
+        mr_know_add(1 + mr_suits(MR_MO_STARS))
+        mr_news |= MR_NW_STARS
+    end
+    mr_tower_look(w, day)
+    if mr_spied_n > 0 then mr_news |= MR_NW_TOWER end
+end

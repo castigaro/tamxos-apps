@@ -1,4 +1,4 @@
-﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends, plays a match blind from SSH with the word blind, plays a blind duel of two bots over the loop, joins a blind host from its window's menu and hosts a blind guest in its window, and with -Peer plays a blind duel against a host on another machine; their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
+﻿# Installs the programs on tamxos-next as their pages say, with a shortcut for tam, and plays them on its local screen through QMP: a throwaway user logs in and opens a shell window, TamX Invaders starts a run, fires, turns, thrusts, pauses, goes back to the title and ends, TamX Puck starts a match against Glimm, hits the puck with QEMU's mouse, pauses, gives up and ends, plays a match blind from SSH with the word blind, plays a blind duel of two bots over the loop, joins a blind host from its window's menu and hosts a blind guest in its window, and with -Peer plays a blind duel against a host on another machine, TamX Mars asks for the language and the rover's name, walks, sleeps until day 2, calls the rover, drives, saves, leaves and goes on, takes a find on a visit to another world and plays its bot's three days blind; their logs are read over SSH; then TamXOs' small linux guest stands in for the gpu set, Chat's llm.tmxl reports its missing model server and Video plays test pictures blind.
 param(
     [string]$ServerHost = "",
     [string]$RemoteAlias = "",
@@ -243,8 +243,10 @@ $created = $false
 $loggedIn = $false
 $madeShortcut = $false
 $madePuckShortcut = $false
+$madeMarsShortcut = $false
 $game = "TamX Invaders"
 $puck = "TamX Puck"
+$mars = "TamX Mars"
 $guestId = "0"
 
 try {
@@ -430,13 +432,92 @@ try {
         Show-Net "guest" $glog
     }
 
-    # 11: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
+    # 11: TamX Mars is installed as its page says, with tam's shortcut and its picture unless tam has it already.
+    $folder = Join-Path $AppsRoot "programs\tamxmars"
+    $scpOut = (& scp -O -r -P $Port @common $folder "${target}:/programs/" 2>&1 | Out-String)
+    Check ($LASTEXITCODE -eq 0) "scp copied programs/tamxmars to /programs/ on $Container" $scpOut
+    $listing = Remote "ls /programs/tamxmars"
+    Check ($listing -match "main\.tmxl" -and $listing -match "icon\.ppm") "/programs/tamxmars holds main.tmxl and icon.ppm" $listing
+    $had = (Remote "shortcut") -match "(?m)^$([regex]::Escape($mars)): "
+    if (-not $had) {
+        $added = Remote "shortcut add `"$mars`" start /programs/tamxmars"
+        $madeMarsShortcut = $added -match "added $([regex]::Escape($mars)): "
+        Check $madeMarsShortcut "tam added the shortcut $mars" $added
+        $icon = Remote "shortcut icon `"$mars`" /programs/tamxmars/icon.ppm"
+        Check ($icon -match "icon /programs/tamxmars/icon\.ppm") "tam gave $mars its picture" $icon
+    }
+
+    # 12: TamX Mars starts from the shell in the throwaway user's home and asks for the language; Down and Enter choose German, Enter begins a world, the second name is taken for the rover, and after the first morning W goes straight to the dome's door, where E sleeps until day 2. A log keeps its last 4 KiB, so it is read after every few steps.
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxmars" $true) + (Pause 8))
+    Check $start.Ok "QMP typed start /programs/tamxmars" $start.Output
+    $pidM = Find-Process "tamxmars"
+    Check ($pidM -ne "") "ps shows tamxmars running as $name" (Remote "ps")
+    $q = Invoke-Qmp ((Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("right")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 4) + (Key-Steps @("ret")) + (Pause 1))
+    Check $q.Ok "QMP chose the language, began a world and named the rover" $q.Output
+    $log = Remote "log $pidM"
+    Check (In-Order $log @("tamxmars: ready", "tamxmars: saves in /home/$name", "tamxmars: page language", "tamxmars: page title", "tamxmars: page name", "tamxmars: new world", "tamxmars: saved day 1 ", "tamxmars: page morning", "tamxmars: page play")) "tamxmars logged ready, its folder, the language, the title, the name, the new world, saved, and the first morning in order" $log
+    $q = Invoke-Qmp ((Hold-Steps "w" 2.8) + (Pause 0.5) + (Key-Steps @("e")) + (Pause 9) + (Key-Steps @("ret")) + (Pause 1))
+    Check $q.Ok "QMP walked to the dome's door and slept" $q.Output
+    $log = Remote "log $pidM"
+    Check (In-Order $log @("tamxmars: sleep", "tamxmars: saved day 2 ")) "the night passed and day 2 was saved" $log
+
+    # 13: R calls the rover, which comes by itself, E gets in, W drives, E gets out; the menu saves, its last entry goes back to the title, Enter goes on where the world was left, and the title's last entry ends the game.
+    $q = Invoke-Qmp ((Key-Steps @("r")) + (Pause 0.3))
+    $log = Wait-Log $pidM "tamxmars: the rover is here" 40
+    Check (In-Order $log @("tamxmars: call", "tamxmars: the rover is here")) "the rover came when it was called" $log
+    $q = Invoke-Qmp ((Key-Steps @("e")) + (Pause 1.5) + (Hold-Steps "w" 2.5) + (Pause 1.5) + (Key-Steps @("e")) + (Pause 2))
+    Check $q.Ok "QMP got in, drove and got out" $q.Output
+    $log = Remote "log $pidM"
+    Check (In-Order $log @("tamxmars: the rover is here", "tamxmars: in the rover", "tamxmars: out of the rover")) "tamxmars logged getting in and out" $log
+    foreach ($m in [regex]::Matches($log, "tamxmars: fps [^\r\n]*")) { Write-Output $m.Value }
+    $gaps = @([regex]::Matches($log, "sound gap (\d+)") | ForEach-Object { [int]$_.Groups[1].Value })
+    Check ($gaps.Count -gt 0 -and ($gaps | Measure-Object -Maximum).Maximum -le 60) "TamX Mars fed the sound at least every 60 ms, also while its world grows (largest gap $(($gaps | Measure-Object -Maximum).Maximum) ms)" $log
+    $q = Invoke-Qmp ((Key-Steps @("esc")) + (Pause 0.6) + (Key-Steps @("down")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 1) + (Key-Steps @("esc")) + (Pause 0.6) + (Key-Steps @("esc")) + (Pause 0.6) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 3))
+    Check $q.Ok "QMP saved from the menu and went back to the title" $q.Output
+    $log = Remote "log $pidM"
+    $left = ""
+    foreach ($m in [regex]::Matches($log, "tamxmars: saved day 2 at (\d+ \d+ rover \d+ \d+)")) { $left = $m.Groups[1].Value }
+    Check ($left -ne "" -and (In-Order $log @("tamxmars: page menu", "tamxmars: saved day 2 ", "tamxmars: page title"))) "the world was saved at $left and the title came back" $log
+    $q = Invoke-Qmp ((Key-Steps @("ret")) + (Pause 3) + (Key-Steps @("esc")) + (Pause 0.6) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 3) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $q.Ok "QMP went on with the world, left it again and quit" $q.Output
+    $log = Remote "log $pidM"
+    $back = ""
+    foreach ($m in [regex]::Matches($log, "tamxmars: go on at (\d+ \d+ rover \d+ \d+)")) { $back = $m.Groups[1].Value }
+    Check ($left -ne "" -and $back -eq $left) "the world went on where it was left: $back" $log
+    Check (In-Order $log @("tamxmars: go on", "tamxmars: page title", "tamxmars: bye")) "tamxmars logged going on, the title and bye in order" $log
+    $done = Ends-Done $pidM
+    Check $done.Ok "ps shows tamxmars done with 0" $done.Output
+    $kept = Remote "ls /home/$name"
+    Check ($kept -match "tamxmars-1\.save" -and $kept -match "tamxmars\.cfg") "the world and the settings lie in the home" $kept
+
+    # 14: The word seed visits world 373, where a find lies straight behind the first steps: S walks backwards to it and E takes it on the way; the visit is not saved over the world that is there.
+    $start = Invoke-Qmp ((Type-Steps "start /programs/tamxmars seed 373" $true) + (Pause 8) + (Key-Steps @("ret")) + (Pause 1))
+    Check $start.Ok "QMP typed start /programs/tamxmars seed 373" $start.Output
+    $pidS = Find-Process "tamxmars"
+    $grab = @((Qmp-Line ([ordered]@{ execute = "input-send-event"; arguments = [ordered]@{ events = @([ordered]@{ type = "key"; data = [ordered]@{ down = $true; key = [ordered]@{ type = "qcode"; data = "s" } } }) } })), "sleep 11.4")
+    for ($i = 0; $i -lt 6; $i++) { $grab += (Key-Steps @("e")) + (Pause 0.2) }
+    $grab += (Hold-Steps "s" 0.1)
+    $q = Invoke-Qmp ($grab + (Pause 1) + (Key-Steps @("esc")) + (Pause 0.6) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 3) + (Key-Steps @("up")) + (Pause 0.3) + (Key-Steps @("ret")) + (Pause 2))
+    Check $q.Ok "QMP walked to the find, took it, left and quit" $q.Output
+    $log = Remote "log $pidS"
+    Check (In-Order $log @("tamxmars: world 373 ", "tamxmars: new world", "tamxmars: took ", "tamxmars: page title", "tamxmars: bye")) "world 373 was visited and a find taken" $log
+    Check ($log -notmatch "tamxmars: saved") "the visit was not saved" $log
+
+    # 15: Started from SSH with the word blind, TamX Mars' bot plays three Mars days without a window to the sum stay_test.tmxl holds for the developer machine.
+    $sum = (Select-String -Path (Join-Path $AppsRoot "programs\tamxmars\stay_test.tmxl") -Pattern '^const T_BLIND: u64 = (\d+)').Matches[0].Groups[1].Value
+    $blindId = Started (Remote "start /programs/tamxmars blind")
+    Check ($blindId -ne "0") "tamxmars started blind" ""
+    $log = Wait-Log $blindId "tamxmars: blind done sum" 120
+    Check ($log -match "tamxmars: blind done sum $sum ") "the blind stay ended with the sum $sum" $log
+    foreach ($m in [regex]::Matches($log, "tamxmars: blind [^\r\n]*")) { Write-Output $m.Value }
+
+    # 16: Chat, Video and Videos are installed as their pages say: their folders go to /programs/.
     foreach ($p in @("chat", "video", "videos")) {
         $scpOut = (& scp -O -r -P $Port @common (Join-Path $AppsRoot "programs\$p") "${target}:/programs/" 2>&1 | Out-String)
         Check ($LASTEXITCODE -eq 0) "scp copied programs/$p to /programs/ on $Container" $scpOut
     }
 
-    # 12: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
+    # 17: TamXOs' small linux guest stands in for the gpu set, which needs a graphics card: it is built on the server from the checkout's docker/guest, reaches /vm/linux/ through this machine and boots to its daemon.
     $guestDir = Join-Path $TamxosDir "docker\guest"
     $null = Server "mkdir -p /tmp/tamxos-guest-build"
     & scp -q (Join-Path $guestDir "Dockerfile") (Join-Path $guestDir "make-guest.sh") (Join-Path $guestDir "tamxd.c") "${RemoteAlias}:/tmp/tamxos-guest-build/"
@@ -460,13 +541,13 @@ try {
     } while ($console -notmatch "tamxd: listening on vsock port 5000" -and (Get-Date) -lt $deadline)
     Check ($console -match "tamxd: listening on vsock port 5000") "the guest's daemon listens" (Tail-Lines $console 10)
 
-    # 13: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
+    # 18: Chat's llm.tmxl finds the guest by its name and, since it runs no model server, logs the daemon's refusal.
     $llmId = Started (Remote "start /programs/chat/llm.tmxl linux qwen2.5:0.5b hello")
     Check ($llmId -ne "0") "llm.tmxl started for the guest linux" ""
     $log = Wait-Log $llmId "llm: (error|no guest|status)" 30
     Check ($log -match "llm: error: cannot connect") "llm.tmxl found the guest and logged the missing model server" $log
 
-    # 14: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
+    # 19: Video asks for 60 test pictures of 320x180 at 30 per second and plays them blind, every picture shown or dropped in about two seconds.
     $videoId = Started (Remote "start /programs/video test:60 linux 320x180")
     Check ($videoId -ne "0") "video started for the guest linux" ""
     $log = Wait-Log $videoId "video: \d+x\d+ \d+/\d+ fps|video: no guest|video: no shared|video: bad ring|video: error" 60
@@ -491,6 +572,10 @@ try {
         # userdel keeps the home, so the throwaway user's goes with it.
         Remote "rm -r /home/$name" | Out-Null
         Check ($gone -match "removed user $name") "userdel removed $name" $gone
+    }
+    if ($madeMarsShortcut) {
+        $rm = Remote "shortcut rm `"$mars`""
+        Check ($rm -match "removed $([regex]::Escape($mars))") "tam's shortcut $mars went again" $rm
     }
     if ($madePuckShortcut) {
         $rm = Remote "shortcut rm `"$puck`""

@@ -1,0 +1,542 @@
+-- TamX Mars' way from a key, the pointer or a finger to what a page does: the page shown is laid out, its field found and its act done, and the lens, the oven and the building page go on with the time. It uses no services; what needs one is wished for in mr_wish.
+
+use "lab.tmxl"
+
+-- Scan codes of set 1, the arrows with 0x100 for their E0 prefix.
+const MR_K_ESC: u64 = 0x01
+const MR_K_BACK: u64 = 0x0E
+const MR_K_TAB: u64 = 0x0F
+const MR_K_W: u64 = 0x11
+const MR_K_E: u64 = 0x12
+const MR_K_R: u64 = 0x13
+const MR_K_T: u64 = 0x14
+const MR_K_ENTER: u64 = 0x1C
+const MR_K_A: u64 = 0x1E
+const MR_K_S: u64 = 0x1F
+const MR_K_D: u64 = 0x20
+const MR_K_F: u64 = 0x21
+const MR_K_SHIFT: u64 = 0x2A
+const MR_K_M: u64 = 0x32
+const MR_K_SHIFT_R: u64 = 0x36
+const MR_K_SPACE: u64 = 0x39
+const MR_K_F11: u64 = 0x57
+const MR_K_PAD_ENTER: u64 = 0x11C
+const MR_K_UP: u64 = 0x148
+const MR_K_LEFT: u64 = 0x14B
+const MR_K_RIGHT: u64 = 0x14D
+const MR_K_DOWN: u64 = 0x150
+-- The seconds a page stands before E, Space and Enter press something on it, so that the press that opened it does not go on.
+const MR_PAGE_WAIT: f64 = 0.25
+-- The hundredths of the lens a second the keys slide, and how softly a layer left close to its place goes there by itself.
+const MR_LENS_SPEED: f64 = 24.0
+const MR_LENS_PULL: f64 = 4.5
+
+static mr_page_t : f64
+static mr_page_was : u64
+-- The seconds a house just finished is looked at.
+static mr_bd_look : f64
+
+-- How much of its light the picture keeps behind a large page.
+proc mr_page_light() -> f64 in any
+    if mr_stay_on and (mr_page == MR_PG_MORNING or mr_page == MR_PG_BOARD or mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) then return 0.66 end
+    return 1.0
+end
+
+-- Lays out the page shown and draws it unless mr_show is off; its fields stay for the keys, the pointer and the fingers.
+proc mr_page_make(w: @MrWorld) in any
+    mr_fields_begin()
+    match mr_page
+    case MR_PG_LANG then mr_page_lang()
+    case MR_PG_TITLE then mr_page_title()
+    case MR_PG_SLOTS then mr_page_slots()
+    case MR_PG_SETTINGS then mr_page_settings()
+    case MR_PG_NAME then mr_page_name()
+    case MR_PG_AWAY then mr_page_away()
+    case MR_PG_KEYS then mr_page_keys()
+    case MR_PG_PAUSE then mr_page_pause()
+    case MR_PG_MORNING then mr_page_morning()
+    case MR_PG_BOARD then
+        mr_sheet_begin(440, 200)
+        mr_head_plain(MR_W_BOARD)
+        mr_tab_jobs()
+    case MR_PG_LAB then
+        mr_sheet_begin(460, 280)
+        mr_head(&mr_lab_sign[0], &mr_lab_word[0], MR_LB_TABS, mr_lab_tab)
+        match mr_lab_tab
+        case MR_LB_LENS then mr_tab_lens()
+        case MR_LB_OVEN then mr_tab_oven()
+        case MR_LB_BOOK then mr_tab_book()
+        case MR_LB_ROVER then mr_tab_rover()
+        else mr_tab_shelf()
+        end
+    case MR_PG_NOTES then
+        mr_sheet_begin(460, 280)
+        mr_head(&mr_note_sign[0], &mr_note_word[0], MR_NO_TABS, mr_note_tab)
+        match mr_note_tab
+        case MR_NO_MAP then mr_tab_map(w)
+        case MR_NO_JOBS then mr_tab_jobs()
+        case MR_NO_GOODS then mr_tab_goods()
+        case MR_NO_BOOK then mr_tab_book()
+        case MR_NO_SHELF then mr_tab_shelf()
+        else mr_tab_seen()
+        end
+    case MR_PG_BUILD then
+        if mr_bd_look > 0.0 then mr_page_look() else mr_page_build() end
+    case MR_PG_EVENT then mr_page_event()
+    case MR_PG_FEAST then mr_page_feast()
+    else
+    end
+    if mr_page != MR_PG_PLAY then mr_pick_hold() end
+    -- Which keys turn the pages, at the window's foot where there is room under the sheet.
+    u = mr_u_now()
+    if mr_show and not mr_touch_on and (mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) and mr_help_room(mr_ow, mr_oh, u) > 20 and mr_sht.y + mr_sht.h + 14 < mr_oh then mr_write_mid((mr_ow / 2) as i64, mr_oh as i64 - 12, MR_W_PRESS_KEYS, 1, MR_C_TEXT, 220) end
+end
+
+-- A house just finished, seen without the page over it.
+proc mr_page_look() in any
+    u = mr_u_now()
+    h = mr_row_h(u)
+    n = mr_line_set(MR_W_HOUSE_UP, MR_W_MOD + mr_bd_m, 0)
+    wide = mr_leastu((n + 4) * 8 * u, mr_ow - 8)
+    x = (mr_ow - wide) / 2
+    y = mr_oh - 2 * h - 14 * u
+    mr_plate(x, y - 2 * u, wide, 16 * u, 2 * u, MR_C_SHEET, 200)
+    mr_line_one(x + 4 * u, y, wide - 8 * u, 12 * u, u, MR_C_CHOSEN, MR_MID)
+    bw = mr_leastu(130 * u, mr_ow - 8)
+    mr_button_word((mr_ow - bw) / 2, mr_oh - h - 4 * u, bw, h, MR_A_CLOSE, 0, true, MR_W_GO_ON)
+end
+
+-- Changes a setting up or down.
+proc mr_set_value(which: u64, up: bool) in any
+    f = &mr_prefs
+    match which
+    case MR_SE_LANG then
+        if f.lang == MR_ENGLISH then f.lang <- MR_GERMAN else f.lang <- MR_ENGLISH end
+        mr_lang <- f.lang
+    case MR_SE_SUIT then
+        if up then f.suit <- (f.suit + 1) % MR_SUITS else f.suit <- (f.suit + MR_SUITS - 1) % MR_SUITS end
+    case MR_SE_VOLUME then f.music <- mr_step_to(f.music, 0, up)
+    case MR_SE_EFFECTS then f.effects <- mr_step_to(f.effects, 0, up)
+    else f.mouse <- mr_step_to(f.mouse, 1, up)
+    end
+    mr_prefs_new <- true
+end
+
+proc mr_step_to(v: u64, least: u64, up: bool) -> u64 in any
+    if up and v < MR_VOL_MAX then return v + 1 end
+    if not up and v > least then return v - 1 end
+    return v
+end
+
+-- Puts a good into the oven, or takes it out again.
+proc mr_oven_take(g: u64) in any
+    if mr_ov_t > 0.0 then return end
+    mr_ov_said <- MR_NONE
+    if mr_ov_a == g then
+        mr_ov_a <- mr_ov_b
+        mr_ov_b <- MR_NONE
+    elif mr_ov_b == g then
+        mr_ov_b <- MR_NONE
+    elif mr_ov_a == MR_NONE then
+        mr_ov_a <- g
+    else
+        mr_ov_b <- g
+    end
+end
+
+-- Builds the part chosen of the material chosen; the next part that is missing comes up, and a finished house is looked at.
+proc mr_build_now(w: @MrWorld) in any
+    m = mr_bd_m
+    had = mr_stands(m)
+    if mr_bd_mat == MR_NONE or not mr_build_part(w, m, mr_bd_p, mr_bd_mat) then return end
+    mr_fx_play(MR_FX_BUILD, 100, 170, 128)
+    mr_try_m <- MR_NONE
+    if mr_stands(m) and not had then
+        mr_bd_look <- 1.0
+        mr_fx_play(MR_FX_KNOWN, 90, 170, 128)
+        mr_pick_to(MR_A_CLOSE, 0)
+        return
+    end
+    for p in 0 .. 3 reverse do
+        if mr_part(m, p) == 0 then mr_bd_p <- p end
+    end
+    mr_build_try()
+end
+
+-- Chooses something of a list on the page shown.
+proc mr_item_take(i: u64) in any
+    var tab = MR_NO_JOBS
+    if mr_page == MR_PG_LAB then
+        match mr_lab_tab
+        case MR_LB_BOOK then tab <- MR_NO_BOOK
+        case MR_LB_ROVER then
+            mr_it_up <- i
+            return
+        else tab <- MR_NO_SHELF
+        end
+    elif mr_page == MR_PG_NOTES then
+        tab <- mr_note_tab
+    end
+    match tab
+    case MR_NO_GOODS then mr_it_good <- i
+    case MR_NO_BOOK then mr_it_mat <- i
+    case MR_NO_SHELF then mr_it_keep <- i
+    case MR_NO_MAP then
+        mr_it_job <- i
+        mr_goal_set(i)
+    else mr_it_job <- i
+    end
+end
+
+-- Opens tab i of the lab or the notebook.
+proc mr_tab_open(w: @MrWorld, i: u64) in any
+    if mr_page == MR_PG_LAB then
+        mr_lab_tab <- i % MR_LB_TABS
+        mr_ov_said <- MR_NONE
+        if mr_lab_tab == MR_LB_LENS then mr_lens_begin(w) end
+    else
+        mr_note_tab <- i % MR_NO_TABS
+        if mr_note_tab == MR_NO_MAP then mr_chart_make(w) end
+    end
+    mr_lens_left <- false
+    mr_lens_right <- false
+    mr_pick_to(MR_A_TAB, i)
+    mr_page_sound()
+end
+
+-- Begins to name the rover of a new world in a slot, or of the one that runs.
+proc mr_name_open(slot: u64, late: bool) in any
+    mr_page_slot <- slot
+    mr_name_late <- late
+    mr_typed_n <- 0
+    mr_typed_lent <- false
+    mr_page_open(MR_PG_NAME)
+    mr_pick_to(MR_A_NAME, 0)
+end
+
+-- Goes back from a page as Esc does.
+proc mr_page_escape() in any
+    match mr_page
+    case MR_PG_LANG, MR_PG_TITLE, MR_PG_PLAY then return
+    case MR_PG_SETTINGS, MR_PG_KEYS then mr_page_open(mr_page_back)
+    case MR_PG_SLOTS then mr_page_open(MR_PG_TITLE)
+    case MR_PG_AWAY then mr_page_open(MR_PG_SLOTS)
+    case MR_PG_NAME then
+        if mr_name_late then mr_page_close() else mr_page_open(MR_PG_SLOTS) end
+    else mr_page_close()
+    end
+    mr_bd_look <- 0.0
+    mr_press_sound()
+end
+
+-- Does what a field does; up says which way a setting goes.
+proc mr_act(w: @MrWorld, act: u64, arg: u64, up: bool) in any
+    match act
+    case MR_A_PAGE then
+        mr_page_back <- mr_page
+        mr_page_open(arg)
+        mr_press_sound()
+    case MR_A_BACK, MR_A_RESUME then
+        mr_page_escape()
+    case MR_A_CLOSE then
+        mr_page_close()
+        mr_bd_look <- 0.0
+        mr_page_sound()
+    case MR_A_CONTINUE then
+        mr_press_sound()
+        if mr_slot_last() < MR_SLOTS then mr_wish_for(MR_WI_LOAD, mr_slot_last()) end
+    case MR_A_QUIT then mr_wish_for(MR_WI_QUIT, 0)
+    case MR_A_SLOT then
+        mr_press_sound()
+        if mr_slot_at[arg].kept == MR_SV_GOOD then mr_wish_for(MR_WI_LOAD, arg) end
+        if mr_slot_at[arg].kept == MR_SV_NONE then mr_name_open(arg, false) end
+    case MR_A_AWAY then
+        mr_page_slot <- arg
+        mr_page_open(MR_PG_AWAY)
+        mr_press_sound()
+    case MR_A_AWAY_YES then
+        mr_wish_for(MR_WI_DELETE, mr_page_slot)
+        mr_page_open(MR_PG_SLOTS)
+        mr_fx_play(MR_FX_MISS, 90, 140, 128)
+    case MR_A_SET then
+        mr_set_value(arg, up)
+        mr_press_sound()
+    case MR_A_SAVE then mr_wish_for(MR_WI_SAVE, 0)
+    case MR_A_LEAVE then mr_wish_for(MR_WI_LEAVE, 0)
+    case MR_A_TUNE then
+        mr_prefs.tune <- 1 - mr_prefs.tune
+        mr_prefs_new <- true
+        mr_press_sound()
+    case MR_A_LANG then
+        mr_prefs.lang <- arg
+        mr_lang <- arg
+        mr_prefs_new <- true
+        mr_page_open(MR_PG_TITLE)
+        mr_press_sound()
+    case MR_A_SUIT then
+        mr_prefs.suit <- arg
+        mr_prefs_new <- true
+        mr_press_sound()
+    case MR_A_NAME then
+        mr_typed_n <- mr_leastu(mr_word_len(MR_W_NAME_1 + arg), MR_NAME_MOST)
+        for i in 0 .. mr_typed_n do mr_typed[i] <- mr_word(MR_W_NAME_1 + arg)[i] end
+        mr_typed_lent <- true
+        mr_press_sound()
+    case MR_A_BEGIN then
+        if mr_name_late then
+            mr_name_set(&mr_typed[0], mr_typed_n)
+            mr_page_close()
+        else
+            mr_wish_for(MR_WI_NEW, mr_page_slot)
+        end
+        mr_fx_play(MR_FX_HERE, 100, 130, 128)
+    case MR_A_TAB then mr_tab_open(w, arg)
+    case MR_A_ITEM then
+        mr_item_take(arg)
+        mr_fx_play(MR_FX_SLIDE, 120, 110, 128)
+    case MR_A_GOAL then
+        mr_goal_set(arg)
+        mr_press_sound()
+    case MR_A_LENS then
+        if arg == MR_NONE then
+            mr_lens_got <- MR_NONE
+            mr_lens_begin(w)
+        elif mr_g[MR_G_STORE + arg] > 0 then
+            mr_lens_got <- MR_NONE
+            mr_probe_begin(w.seed, arg)
+        end
+        mr_press_sound()
+    case MR_A_GOOD then
+        mr_oven_take(arg)
+        mr_fx_play(MR_FX_SLIDE, 100, 130, 128)
+    case MR_A_HEAT then
+        mr_ov_heat <- arg
+        mr_ov_said <- MR_NONE
+        mr_press_sound()
+    case MR_A_BAKE then
+        mr_ov_said <- MR_NONE
+        mr_ov_t <- MR_OVEN_SECS
+        mr_fx_play(MR_FX_OVEN, 92 + mr_ov_heat * 10, 190, 128)
+    case MR_A_FIT then
+        if mr_up_build(arg) then
+            mr_look(w)
+            mr_fx_play(MR_FX_BUILD, 125, 140, 128)
+            mr_fx_play(MR_FX_HERE, 100, 120, 128)
+        end
+    case MR_A_PART then
+        mr_bd_p <- arg
+        mr_build_try()
+        mr_fx_play(MR_FX_SLIDE, 100, 120, 128)
+    case MR_A_MAT then
+        mr_bd_mat <- arg
+        mr_build_try()
+        mr_fx_play(MR_FX_SLIDE, 120, 120, 128)
+    case MR_A_BUILD then mr_build_now(w)
+    case MR_A_ANSWER then
+        if mr_ev_now == MR_NONE then return end
+        mr_ans_k <- mr_ev_now
+        mr_ans <- arg
+        mr_ev_answer(w, arg, mr_day)
+        mr_spark_k <- MR_NONE
+        mr_pick_to(MR_A_GO_ON, 0)
+        mr_fx_play(MR_FX_KNOWN, 100, 130, 128)
+    case MR_A_GO_ON then
+        mr_page_close()
+        mr_page_sound()
+    case MR_A_CARD then
+        mr_page_sound()
+        if mr_feast_card + 1 < MR_FEAST_CARDS then
+            mr_feast_card += 1
+            return
+        end
+        mr_feast_close()
+        mr_page_close()
+        mr_say_big_one(MR_NONE, MR_W_FEAST_AFTER)
+        mr_fx_play(MR_FX_KNOWN, 90, 150, 128)
+    case MR_A_FLIP then
+        if arg == 0 and mr_it_seen > 0 then mr_it_seen -= 1 end
+        if arg == 1 and mr_it_seen + 1 < mr_seen_count() then mr_it_seen += 1 end
+        mr_page_sound()
+    else
+    end
+end
+
+-- Presses the field i when it can be pressed.
+proc mr_field_press(w: @MrWorld, i: u64, up: bool) in any
+    if i >= mr_flds then return end
+    f = &mr_fld[i]
+    if not f.on then return end
+    act = f.act
+    arg = f.arg
+    mr_pick_to(act, arg)
+    mr_act(w, act, arg, up)
+end
+
+-- A press of the pointer or a finger at (x, y): a field, for a setting its lower or its higher half, or the lens, which it takes hold of.
+proc mr_page_press(w: @MrWorld, x: u64, y: u64) in any
+    i = mr_field_at(x, y)
+    if i == MR_NONE then return end
+    f = &mr_fld[i]
+    if f.act == MR_A_GLASS then
+        mr_lens_drag <- true
+        mr_lens_x <- x as i64
+        mr_pick_to(MR_A_GLASS, 0)
+        return
+    end
+    mr_field_press(w, i, x * 2 >= f.x * 2 + f.w)
+end
+
+-- The pointer moved: it picks what it stands on, or slides the lines it holds.
+proc mr_page_point(x: i64, y: i64, finger: bool) in any
+    if mr_lens_drag then
+        mr_probe_move((x - mr_lens_x) as f64 * 100.0 / mr_lens_w as f64)
+        mr_lens_moved += mr_absf((x - mr_lens_x) as f64 * 100.0 / mr_lens_w as f64)
+        mr_lens_x <- x
+        return
+    end
+    if finger or x < 0 or y < 0 then return end
+    i = mr_field_at(x as u64, y as u64)
+    if i != MR_NONE and mr_fld[i].on then mr_pick_to(mr_fld[i].act, mr_fld[i].arg) end
+end
+
+proc mr_page_release() in any
+    mr_lens_drag <- false
+end
+
+-- A key on a page: the arrows go from field to field and slide the lens, Enter, Space and E press, Tab turns to the next tab, Esc goes back.
+proc mr_page_key(w: @MrWorld, code: u64, down: bool) in any
+    lens = mr_page == MR_PG_LAB and mr_lab_tab == MR_LB_LENS and mr_probe.on
+    left = code == MR_K_LEFT or code == MR_K_A
+    right = code == MR_K_RIGHT or code == MR_K_D
+    if lens and (left or right) then
+        if left then mr_lens_left <- down else mr_lens_right <- down end
+        return
+    end
+    if not down then return end
+    match code
+    case MR_K_ESC then mr_page_escape()
+    case MR_K_ENTER, MR_K_PAD_ENTER, MR_K_SPACE, MR_K_E then
+        if mr_page_t > MR_PAGE_WAIT then mr_field_press(w, mr_field_picked(), true) end
+    case MR_K_TAB then
+        if mr_page == MR_PG_LAB then mr_tab_open(w, mr_lab_tab + 1) end
+        if mr_page == MR_PG_NOTES then mr_tab_open(w, mr_note_tab + 1) end
+    case MR_K_M then
+        if mr_page == MR_PG_NOTES then
+            if mr_note_tab == MR_NO_MAP then mr_page_close() else mr_tab_open(w, MR_NO_MAP) end
+        end
+    else
+        if left or right then
+            if mr_pick_act == MR_A_SET then
+                mr_act(w, MR_A_SET, mr_pick_arg, right)
+                return
+            end
+            if left then mr_pick_move(-1.0, 0.0) else mr_pick_move(1.0, 0.0) end
+        elif code == MR_K_UP or code == MR_K_W then
+            mr_pick_move(0.0, -1.0)
+        elif code == MR_K_DOWN or code == MR_K_S then
+            mr_pick_move(0.0, 1.0)
+        else
+            return
+        end
+        -- Going over a list tells of each thing at once.
+        if mr_pick_act == MR_A_ITEM and not (mr_page == MR_PG_NOTES and mr_note_tab == MR_NO_MAP) then mr_item_take(mr_pick_arg) end
+        if mr_pick_act == MR_A_MAT or mr_pick_act == MR_A_PART or mr_pick_act == MR_A_NAME or mr_pick_act == MR_A_SUIT then mr_act(w, mr_pick_act, mr_pick_arg, true) end
+    end
+end
+
+-- A letter typed for the rover's name, 8 for the one that takes the last away.
+proc mr_name_letter(c: u8) in any
+    if mr_page != MR_PG_NAME then return end
+    if c == 8 then
+        if mr_typed_n > 0 then mr_typed_n -= 1 end
+        mr_typed_lent <- false
+        return
+    end
+    if mr_typed_lent then mr_typed_n <- 0 end
+    mr_typed_lent <- false
+    if c < 32 or (c > 126 and c < 161) or mr_typed_n >= MR_NAME_MOST or (c == 32 and mr_typed_n == 0) then return end
+    mr_typed[mr_typed_n] <- c
+    mr_typed_n += 1
+end
+
+-- The lens: the hand or the keys slide a layer, one left close to its place goes there by itself, and what is understood brings its knowledge.
+proc mr_lens_step(w: @MrWorld, secs: f64) in any
+    if not mr_probe.on then return end
+    p = &mr_probe
+    layer = p.layer
+    var want = 0.0
+    if mr_lens_left then want -= MR_LENS_SPEED end
+    if mr_lens_right then want += MR_LENS_SPEED end
+    mr_lens_speed <- mr_toward(mr_lens_speed, want, 90.0 * secs)
+    if mr_lens_speed != 0.0 then
+        mr_probe_move(mr_lens_speed * secs)
+        mr_lens_moved += mr_absf(mr_lens_speed) * secs
+    end
+    off = p.off[p.layer]
+    if want == 0.0 and not mr_lens_drag and mr_absf(off) < MR_LENS_PULL then mr_probe_move(mr_clampf(-off, -7.0 * secs, 7.0 * secs)) end
+    if mr_lens_moved > 7.0 then
+        mr_lens_moved <- 0.0
+        mr_fx_play(MR_FX_SLIDE, 90 + p.layer * 12, 70, 128)
+    end
+    good = p.good
+    had = mr_g[MR_G_KNOW]
+    new = not mr_bit(MR_G_KNOWN, good)
+    if mr_probe_pass(w, secs) then
+        mr_lens_got <- good
+        mr_lens_gain <- 0
+        if new then mr_lens_gain <- MR_KNOW_GOOD end
+        mr_lens_drag <- false
+        mr_lens_left <- false
+        mr_lens_right <- false
+        mr_lens_speed <- 0.0
+        mr_pick_to(MR_A_LENS, MR_NONE)
+        mr_fx_play(MR_FX_KNOWN, 100, 160, 128)
+    elif p.layer != layer then
+        mr_lens_speed <- 0.0
+        mr_lens_drag <- false
+        mr_fx_play(MR_FX_SNAP, 90 + p.layer * 12, 150, 128)
+    end
+end
+
+-- The oven works, and then it says what came out.
+proc mr_oven_step(w: @MrWorld, secs: f64) in any
+    if mr_ov_t <= 0.0 then return end
+    mr_ov_t -= secs
+    if mr_ov_t > 0.0 then return end
+    a = mr_ov_a
+    b = mr_ov_b
+    mr_ov_said <- mr_bake(w.seed, a, b, mr_ov_heat)
+    mr_ov_mat <- mr_bake_mat
+    mr_look(w)
+    if mr_ov_said == MR_TR_NEW then
+        mr_it_mat <- mr_ov_mat
+        mr_fx_play(MR_FX_KNOWN, 106, 180, 128)
+    else
+        mr_fx_play(MR_FX_MISS, 100, 130, 128)
+    end
+    -- What ran out cannot stay in the oven; a pair that makes nothing is taken out.
+    if mr_ov_said == MR_TR_NEW or mr_ov_said == MR_TR_NOTHING or not mr_sample_ready(b) then mr_ov_b <- MR_NONE end
+    if mr_ov_said == MR_TR_NEW or mr_ov_said == MR_TR_NOTHING or not mr_sample_ready(a) then
+        mr_ov_a <- mr_ov_b
+        mr_ov_b <- MR_NONE
+    end
+end
+
+-- Passes secs seconds of the page shown.
+proc mr_page_step(w: @MrWorld, secs: f64) in any
+    if mr_page != mr_page_was then
+        mr_page_was <- mr_page
+        mr_page_t <- 0.0
+    end
+    mr_page_t += secs
+    if mr_page == MR_PG_LAB then
+        if mr_lab_tab == MR_LB_LENS then mr_lens_step(w, secs) end
+        mr_oven_step(w, secs)
+    end
+    if mr_page == MR_PG_BUILD then mr_bd_turn += secs end
+    if mr_page == MR_PG_FEAST then
+        mr_bd_turn += secs
+        -- The evening goes on while one sits.
+        if mr_hour < MR_FEAST_END then mr_hour += secs * 0.045 end
+    end
+end

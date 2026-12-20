@@ -1,0 +1,951 @@
+-- TamX Mars' triangles: the camera's view, the cut at the near plane, triangles with a depth buffer in stripes on every core, the sky behind them, stars, soft round lights and dust with the same depth test, and the step from the inner resolution to the window; it draws only into the pixels it is given, so mars_test.tmxl can try it on the host.
+
+use "/lib/thread.tmxl"
+use "world.tmxl"
+
+const MR_TRIS: u64 = 16384
+const MR_NEAR_Z: f64 = 0.3
+-- The depth of a point is MR_DEPTH over its distance ahead, so a larger number is nearer.
+const MR_DEPTH: f64 = 1000000000.0
+const MR_STRIP_ROWS: u64 = 32
+-- A frame of at most this many stripes, 4096 rows.
+const MR_STRIPS: u64 = 128
+const MR_CREW: u64 = 15
+-- What a piece of work is: a stripe of the frame, or one of the window grown from it.
+const MR_W_DRAW: u64 = 0
+const MR_W_GROW: u64 = 1
+const MR_BINS: u64 = 65536
+-- How a triangle meets the picture: it covers what lies behind it, darkens what it lies on to a share of 256, or lies over it as a veil.
+const MR_K_SOLID: u32 = 0
+const MR_K_SHADE: u32 = 1
+const MR_K_VEIL: u32 = 2
+-- The sky is worked out every MR_SKY_STEP pixels and run smoothly between.
+const MR_SKY_STEP: u64 = 32
+const MR_SKY_COLS: u64 = 130
+const MR_SKY_ROWS: u64 = 72
+const MR_SPOTS: u64 = 768
+const MR_STARS: u64 = 1200
+-- A round spot: a light added softly, dust mixed in softly, the sun's disc on the sky alone, or a standing light, whose radius is half its height.
+const MR_P_LIGHT: u32 = 0
+const MR_P_DUST: u32 = 1
+const MR_P_DISC: u32 = 2
+const MR_P_BEAM: u32 = 3
+
+-- A triangle on the screen: its corners, one over their distance ahead, its colour, how it meets the picture and the veil's share of 256.
+record MrTri
+    ax    : f64
+    ay    : f64
+    bx    : f64
+    by    : f64
+    cx    : f64
+    cy    : f64
+    ia    : f64
+    ib    : f64
+    ic    : f64
+    color : u32
+    kind  : u32
+    alpha : u64
+end
+
+-- A round spot on the screen: its middle, radius, half its width when it is a standing light, depth, colour, strength of 256 and kind.
+record MrRound
+    x     : f64
+    y     : f64
+    r     : f64
+    wide  : f64
+    z     : u64
+    color : u32
+    kind  : u32
+    a     : u64
+end
+
+-- What the threads draw: the pixels and depths, the triangles with each stripe's list of them, the sky's colours, the stars and the round spots.
+record MrJob
+    px     : @u32
+    zb     : @u32
+    w      : u64
+    h      : u64
+    tri    : @MrTri
+    from   : @u32
+    list   : @u32
+    sky    : @f64
+    stars  : @u64
+    nstars : u64
+    spot   : @MrRound
+    nspots : u64
+    -- The window's pixels with their size, the share of the inner resolution in quarters, and the share of 256 the picture keeps while it fades.
+    out    : @u32
+    ow     : u64
+    oh     : u64
+    quart  : u64
+    keep   : u64
+end
+
+-- The frame being drawn: its size, the focal length and the middle.
+static mr_fw : u64
+static mr_fh : u64
+static mr_focal : f64
+static mr_mid_x : f64
+static mr_mid_y : f64
+-- The camera: its place and its right, up and ahead.
+static mr_cam_x : f64
+static mr_cam_y : f64
+static mr_cam_z : f64
+static mr_rt_x : f64
+static mr_rt_z : f64
+static mr_up_x : f64
+static mr_up_y : f64
+static mr_up_z : f64
+static mr_fd_x : f64
+static mr_fd_y : f64
+static mr_fd_z : f64
+-- A point in the camera's view and on the screen.
+static mr_vx : f64
+static mr_vy : f64
+static mr_vz : f64
+static mr_px : f64
+static mr_py : f64
+static mr_tri : [MrTri; 16384]
+static mr_tris : u64
+static mr_bin_from : [u32; 129]
+static mr_bin : [u32; 65536]
+static mr_bins_lost : u64
+static mr_spot : [MrRound; 768]
+static mr_spots : u64
+static mr_star_at : [u64; 1200]
+static mr_star_n : u64
+-- The sky's colours: three numbers from 0 to 255 for each of MR_SKY_COLS points of a row.
+static mr_sky : [f64; 28080]
+-- What the next triangles are: their kind and a veil's share of 256.
+static mr_kind : u32
+static mr_alpha : u64
+static mr_job : MrJob
+static mr_job_lock : u64 shared
+static mr_job_at : @MrJob guarded by mr_job_lock
+-- Whether the crew that stays draws, or threads started afresh for every job: starting one costs a millisecond on some machines and next to nothing on others.
+static mr_crew_on : bool
+-- The crew that draws: its threads, the call that wakes them, the last call whose work is over, the pieces still to take and still to finish, what they are, and whether the crew ends.
+static mr_crew_ids : [u64; 15]
+static mr_crew_n : u64
+static mr_crew_call : u64 shared
+static mr_crew_over : u64 shared
+static mr_crew_todo : u64 shared
+static mr_crew_left : u64 shared
+static mr_crew_what : u64 shared
+static mr_crew_quit : u64 shared
+-- The order in which colours between two steps are rounded up, so that the sky shows no bands.
+static mr_dither : [u64; 16] = [0, 2048, 512, 2560, 3072, 1024, 3584, 1536, 768, 2816, 256, 2304, 3840, 1792, 3328, 1280]
+
+-- The smallest integer from v up, held to 0 .. hi.
+proc mr_ceil_c(v: f64, hi: u64) -> u64 in any
+    if v <= 0.0 then return 0 end
+    if v >= hi as f64 then return hi end
+    k = v as u64
+    if (k as f64) < v then return k + 1 end
+    return k
+end
+
+-- The colour t of 256 of the way from a to b.
+proc mr_mix(a: u32, b: u32, t: u32) -> u32 in any
+    s = 256 - t
+    rb = ((a & 0xFF00FF) as u64 * s as u64 + (b & 0xFF00FF) as u64 * t as u64) >> 8
+    g = ((a & 0xFF00) as u64 * s as u64 + (b & 0xFF00) as u64 * t as u64) >> 8
+    return ((rb & 0xFF00FF) | (g & 0xFF00)) as u32
+end
+
+-- Adds a of 256 parts of a colour to pixel i, each channel up to its brightest.
+proc mr_px_add(px: @u32, i: u64, color: u32, a: u32) in any
+    p = px[i]
+    var r = ((p >> 16) & 0xFF) + ((((color >> 16) & 0xFF) * a) >> 8)
+    var g = ((p >> 8) & 0xFF) + ((((color >> 8) & 0xFF) * a) >> 8)
+    var b = (p & 0xFF) + (((color & 0xFF) * a) >> 8)
+    if r > 255 then r <- 255 end
+    if g > 255 then g <- 255 end
+    if b > 255 then b <- 255 end
+    px[i] <- (r << 16) | (g << 8) | b
+end
+
+-- Draws the rows y0 to y1 of a triangle: its three edges cut each row to a run, along which the depth goes in whole steps.
+proc mr_tri_rows(j: @MrJob, t: @MrTri, y0: u64, y1: u64) in any
+    w = j.w
+    ax = t.ax
+    ay = t.ay
+    bx = t.bx
+    by = t.by
+    cx = t.cx
+    cy = t.cy
+    var ymin = ay
+    if by < ymin then ymin <- by end
+    if cy < ymin then ymin <- cy end
+    var ymax = ay
+    if by > ymax then ymax <- by end
+    if cy > ymax then ymax <- cy end
+    var rs = mr_ceil_c(ymin - 0.5, j.h)
+    var re = mr_ceil_c(ymax - 0.5, j.h)
+    if rs < y0 then rs <- y0 end
+    if re > y1 then re <- y1 end
+    if rs >= re then return end
+    det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+    if det > -0.005 and det < 0.005 then return end
+    -- The depth as a plane over the screen, and its least and most at the corners.
+    za = t.ia * MR_DEPTH
+    zb1 = t.ib * MR_DEPTH
+    zc = t.ic * MR_DEPTH
+    zx = ((zb1 - za) * (cy - ay) - (zc - za) * (by - ay)) / det
+    zy = ((zc - za) * (bx - ax) - (zb1 - za) * (cx - ax)) / det
+    z0 = za - ax * zx - ay * zy + zx * 0.5
+    var zlo = za
+    if zb1 < zlo then zlo <- zb1 end
+    if zc < zlo then zlo <- zc end
+    var zhi = za
+    if zb1 > zhi then zhi <- zb1 end
+    if zc > zhi then zhi <- zc end
+    dz = (zx as i64) as u64
+    -- Each edge from its upper corner, so that two triangles that share it meet without a gap: where it begins and ends and its slope.
+    var ux = ax
+    var uy = ay
+    var ue = by
+    var um = 0.0
+    if ay < by then
+        um <- (bx - ax) / (by - ay)
+    elif by < ay then
+        ux <- bx
+        uy <- by
+        ue <- ay
+        um <- (ax - bx) / (ay - by)
+    end
+    var vx = bx
+    var vy = by
+    var ve = cy
+    var vm = 0.0
+    if by < cy then
+        vm <- (cx - bx) / (cy - by)
+    elif cy < by then
+        vx <- cx
+        vy <- cy
+        ve <- by
+        vm <- (bx - cx) / (by - cy)
+    end
+    var wx = cx
+    var wy = cy
+    var we = ay
+    var wm = 0.0
+    if cy < ay then
+        wm <- (ax - cx) / (ay - cy)
+    elif ay < cy then
+        wx <- ax
+        wy <- ay
+        we <- cy
+        wm <- (cx - ax) / (cy - ay)
+    end
+    color = t.color
+    kind = t.kind
+    fw = w as f64
+    for row in rs .. re do
+        yc = row as f64 + 0.5
+        var xl = 1.0e18
+        var xr = -1.0e18
+        if uy <= yc and yc < ue then
+            xl <- ux + (yc - uy) * um
+            xr <- xl
+        end
+        if vy <= yc and yc < ve then
+            x = vx + (yc - vy) * vm
+            if x < xl then xl <- x end
+            if x > xr then xr <- x end
+        end
+        if wy <= yc and yc < we then
+            x = wx + (yc - wy) * wm
+            if x < xl then xl <- x end
+            if x > xr then xr <- x end
+        end
+        if xl >= xr then continue end
+        xl <- xl - 0.5
+        xr <- xr - 0.5
+        var xs: u64 = 0
+        if xl > 0.0 then
+            if xl >= fw then continue end
+            xs <- xl as u64
+            if (xs as f64) < xl then xs += 1 end
+        end
+        if xr <= 0.0 then continue end
+        var xe = w
+        if xr < fw then
+            xe <- xr as u64
+            if (xe as f64) < xr then xe += 1 end
+        end
+        if xs >= xe then continue end
+        -- At a sliver's ends the plane may leave the corners' depths; then the run takes the least of them.
+        zs = z0 + zy * yc + zx * xs as f64
+        ze = zs + zx * (xe - 1 - xs) as f64
+        var z: u64 = 0
+        var step = dz
+        if zs < zlo - 2.0 or zs > zhi + 2.0 or ze < zlo - 2.0 or ze > zhi + 2.0 then
+            z <- zlo as u64 + 1
+            step <- 0
+        else
+            z <- zs as u64 + 1
+        end
+        px = &j.px[row * w]
+        zb = &j.zb[row * w]
+        if kind == MR_K_SOLID then
+            for x in xs .. xe do
+                if z > zb[x] as u64 then
+                    zb[x] <- z as u32
+                    px[x] <- color
+                end
+                z += step
+            end
+        elif kind == MR_K_SHADE then
+            keep = color as u64
+            z <- z + (z >> 7) + 8
+            for x in xs .. xe do
+                if z > zb[x] as u64 then
+                    p = px[x] as u64
+                    px[x] <- (((p & 0xFF00FF) * keep >> 8) & 0xFF00FF | ((p & 0xFF00) * keep >> 8) & 0xFF00) as u32
+                end
+                z += step
+            end
+        else
+            a = t.alpha as u32
+            for x in xs .. xe do
+                if z > zb[x] as u64 then px[x] <- mr_mix(px[x], color, a) end
+                z += step
+            end
+        end
+    end
+end
+
+-- Fills rows y0 to y1 with the sky where nothing lies before it: the colours of the grid run along each row in steps, rounded by the dither's order.
+proc mr_sky_rows(j: @MrJob, y0: u64, y1: u64) in any
+    w = j.w
+    for y in y0 .. y1 do
+        zb = &j.zb[y * w]
+        px = &j.px[y * w]
+        gy = y / MR_SKY_STEP
+        fy = (y % MR_SKY_STEP) as f64 / MR_SKY_STEP as f64
+        up = &j.sky[gy * MR_SKY_COLS * 3]
+        dn = &j.sky[(gy + 1) * MR_SKY_COLS * 3]
+        dy = (y & 3) << 2
+        var x: u64 = 0
+        var c: u64 = 0
+        while x < w do
+            var xe = x + MR_SKY_STEP
+            if xe > w then xe <- w end
+            var open = false
+            for i in x .. xe do
+                if zb[i] == 0 then
+                    open <- true
+                    break
+                end
+            end
+            if open then
+                r0 = up[c] + (dn[c] - up[c]) * fy
+                g0 = up[c + 1] + (dn[c + 1] - up[c + 1]) * fy
+                b0 = up[c + 2] + (dn[c + 2] - up[c + 2]) * fy
+                r1 = up[c + 3] + (dn[c + 3] - up[c + 3]) * fy
+                g1 = up[c + 4] + (dn[c + 4] - up[c + 4]) * fy
+                b1 = up[c + 5] + (dn[c + 5] - up[c + 5]) * fy
+                var r = (r0 * 4096.0) as i64
+                var g = (g0 * 4096.0) as i64
+                var b = (b0 * 4096.0) as i64
+                sr = ((r1 - r0) * 128.0) as i64
+                sg = ((g1 - g0) * 128.0) as i64
+                sb = ((b1 - b0) * 128.0) as i64
+                for i in x .. xe do
+                    if zb[i] == 0 then
+                        d = mr_dither[dy | (i & 3)] as i64
+                        px[i] <- (((r + d) >> 12) << 16 | ((g + d) >> 12) << 8 | (b + d) >> 12) as u32
+                    end
+                    r += sr
+                    g += sg
+                    b += sb
+                end
+            end
+            x <- xe
+            c += 3
+        end
+    end
+end
+
+-- Draws the part of a standing light that lies in rows y0 to y1: brightest along its middle and at its foot, gone at its top.
+proc mr_beam_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
+    var ys = mr_ceil_c(s.y - s.r, j.h)
+    var ye = mr_ceil_c(s.y + s.r, j.h)
+    if ys < y0 then ys <- y0 end
+    if ye > y1 then ye <- y1 end
+    xs = mr_ceil_c(s.x - s.wide - 0.5, j.w)
+    xe = mr_ceil_c(s.x + s.wide - 0.5, j.w)
+    if xs >= xe or s.wide < 0.1 then return end
+    -- One minus the square of the distance over half the width, in parts of 2 to the 32, goes along every row by the same steps.
+    k = 1.0 / (s.wide * s.wide)
+    dx = xs as f64 + 0.5 - s.x
+    q0 = ((1.0 - dx * dx * k) * 4294967296.0) as i64
+    d0 = (-(2.0 * dx + 1.0) * k * 4294967296.0) as i64
+    dd = (-2.0 * k * 4294967296.0) as i64
+    crb = (s.color & 0xFF00FF) as u64
+    cg = (s.color & 0xFF00) as u64
+    for y in ys .. ye do
+        up = (y as f64 - s.y + s.r) / (2.0 * s.r)
+        tall = (up * (2.0 - up) * s.a as f64 * 64.0) as u64
+        px = &j.px[y * j.w]
+        zb = &j.zb[y * j.w]
+        var q = q0
+        var d = d0
+        for x in xs .. xe do
+            var m = q >> 20
+            q += d
+            d += dd
+            if m <= 0 or s.z <= zb[x] as u64 then continue end
+            a = m as u64 * tall >> 18
+            if a == 0 then continue end
+            -- Red and blue at once, then green; what runs over a colour's eight bits fills them.
+            p = px[x] as u64
+            var rb = (p & 0xFF00FF) + (crb * a >> 8 & 0xFF00FF)
+            var g = (p & 0xFF00) + (cg * a >> 8 & 0xFF00)
+            o = rb & 0x1000100
+            rb <- (rb | (o - (o >> 8))) & 0xFF00FF
+            if g > 0xFF00 then g <- 0xFF00 end
+            px[x] <- (rb | g) as u32
+        end
+    end
+end
+
+-- Draws the part of a round spot that lies in rows y0 to y1, brightest in its middle; a disc has a firm edge and shows only on the sky.
+proc mr_round_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
+    r = s.r
+    if r < 0.5 then return end
+    var ys = mr_ceil_c(s.y - r - 0.5, j.h)
+    var ye = mr_ceil_c(s.y + r - 0.5, j.h)
+    if ys < y0 then ys <- y0 end
+    if ye > y1 then ye <- y1 end
+    k = 1.0 / (r * r)
+    color = s.color
+    crb = (color & 0xFF00FF) as u64
+    cg = (color & 0xFF00) as u64
+    disc = s.kind == MR_P_DISC
+    light = s.kind == MR_P_LIGHT
+    edge = r * 0.5
+    for y in ys .. ye do
+        dy = y as f64 + 0.5 - s.y
+        left = 1.0 - dy * dy * k
+        if left <= 0.0 then continue end
+        wide = r * float.sqrt(left)
+        xs = mr_ceil_c(s.x - wide - 0.5, j.w)
+        xe = mr_ceil_c(s.x + wide - 0.5, j.w)
+        if xs >= xe then continue end
+        px = &j.px[y * j.w]
+        zb = &j.zb[y * j.w]
+        -- One minus the square of the distance over the radius, in parts of 2 to the 32, goes along the row by a step that itself changes by a constant.
+        dx = xs as f64 + 0.5 - s.x
+        var q = ((left - dx * dx * k) * 4294967296.0) as i64
+        var d = (-(2.0 * dx + 1.0) * k * 4294967296.0) as i64
+        dd = (-2.0 * k * 4294967296.0) as i64
+        for x in xs .. xe do
+            var m = q >> 24
+            q += d
+            d += dd
+            if m <= 0 then continue end
+            if disc then
+                if zb[x] != 0 then continue end
+                var e = m as f64 * edge
+                if e > 256.0 then e <- 256.0 end
+                px[x] <- mr_mix(px[x], color, (e as u64 * s.a >> 8) as u32)
+                continue
+            end
+            if s.z <= zb[x] as u64 then continue end
+            a = (m * m) as u64 * s.a >> 16
+            if a == 0 then continue end
+            p = px[x] as u64
+            if light then
+                var rb = (p & 0xFF00FF) + (crb * a >> 8 & 0xFF00FF)
+                var g = (p & 0xFF00) + (cg * a >> 8 & 0xFF00)
+                o = rb & 0x1000100
+                rb <- (rb | (o - (o >> 8))) & 0xFF00FF
+                if g > 0xFF00 then g <- 0xFF00 end
+                px[x] <- (rb | g) as u32
+            else
+                b = 256 - a
+                rb = ((p & 0xFF00FF) * b + (color & 0xFF00FF) as u64 * a) >> 8
+                g = ((p & 0xFF00) * b + (color & 0xFF00) as u64 * a) >> 8
+                px[x] <- (rb & 0xFF00FF | g & 0xFF00) as u32
+            end
+        end
+    end
+end
+
+-- Draws rows y0 to y1, stripe i of the frame: the triangles in their order, the sky, the stars and the round spots; it uses no static that changes, so threads run it side by side.
+proc mr_stripe(j: @MrJob, i: u64, y0: u64, y1: u64) in any
+    w = j.w
+    for y in y0 .. y1 do
+        zb = &j.zb[y * w]
+        whole = w & ~7
+        for x in 0 .. whole by 8 do
+            zb[x] <- 0
+            zb[x + 1] <- 0
+            zb[x + 2] <- 0
+            zb[x + 3] <- 0
+            zb[x + 4] <- 0
+            zb[x + 5] <- 0
+            zb[x + 6] <- 0
+            zb[x + 7] <- 0
+        end
+        for x in whole .. w do zb[x] <- 0 end
+    end
+    for k in j.from[i] as u64 .. j.from[i + 1] as u64 do
+        mr_tri_rows(j, &j.tri[j.list[k]], y0, y1)
+    end
+    mr_sky_rows(j, y0, y1)
+    for k in 0 .. j.nstars do
+        s = j.stars[k]
+        y = (s >> 16) & 0xFFFF
+        if y < y0 or y >= y1 then continue end
+        at = y * w + (s & 0xFFFF)
+        if j.zb[at] == 0 then mr_px_add(j.px, at, (s >> 40) as u32, ((s >> 32) & 0xFF) as u32) end
+    end
+    for k in 0 .. j.nspots do
+        s = &j.spot[k]
+        if s.y + s.r <= y0 as f64 or s.y - s.r >= y1 as f64 then continue end
+        if s.kind == MR_P_BEAM then mr_beam_rows(j, s, y0, y1) else mr_round_rows(j, s, y0, y1) end
+    end
+end
+
+-- Draws stripe i of the job.
+proc mr_stripe_at(j: @MrJob, i: u64) in any
+    y0 = i * MR_STRIP_ROWS
+    var y1 = y0 + MR_STRIP_ROWS
+    if y1 > j.h then y1 <- j.h end
+    if y0 < y1 then mr_stripe(j, i, y0, y1) end
+end
+
+-- The mean of two colours, each channel on its own.
+proc mr_mean(a: u32, b: u32) -> u32 in any
+    return (a & b) + (((a xor b) & 0xFEFEFE) >> 1)
+end
+
+-- Writes rows y0 to y1 of the window from the inner picture: half, three quarters or all of its size, with means between the pixels, darker while the picture fades.
+proc mr_grow_rows(j: @MrJob, y0: u64, y1: u64) in any
+    w = j.w
+    for y in y0 .. y1 do
+        out = &j.out[y * j.ow]
+        var a: @u32 = j.px
+        var b: @u32 = j.px
+        if j.quart == 2 then
+            sy = y >> 1
+            a <- &j.px[sy * w]
+            b <- a
+            if y & 1 != 0 and sy + 1 < j.h then b <- &j.px[(sy + 1) * w] end
+            for x in 0 .. j.ow do
+                sx = x >> 1
+                var c = mr_mean(a[sx], b[sx])
+                if x & 1 != 0 and sx + 1 < w then c <- mr_mean(c, mr_mean(a[sx + 1], b[sx + 1])) end
+                out[x] <- c
+            end
+        elif j.quart == 3 then
+            part = y & 3
+            var sy = (y >> 2) * 3
+            var sy2 = sy
+            if part == 1 then sy2 <- sy + 1 end
+            if part == 2 then
+                sy += 1
+                sy2 <- sy + 1
+            end
+            if part == 3 then
+                sy += 2
+                sy2 <- sy
+            end
+            if sy >= j.h then sy <- j.h - 1 end
+            if sy2 >= j.h then sy2 <- j.h - 1 end
+            a <- &j.px[sy * w]
+            b <- &j.px[sy2 * w]
+            var x: u64 = 0
+            var sx: u64 = 0
+            while x < j.ow do
+                c0 = mr_mean(a[sx], b[sx])
+                var c1 = c0
+                var c2 = c0
+                if sx + 1 < w then c1 <- mr_mean(a[sx + 1], b[sx + 1]) end
+                if sx + 2 < w then c2 <- mr_mean(a[sx + 2], b[sx + 2]) else c2 <- c1 end
+                out[x] <- c0
+                if x + 1 < j.ow then out[x + 1] <- mr_mean(c0, c1) end
+                if x + 2 < j.ow then out[x + 2] <- mr_mean(c1, c2) end
+                if x + 3 < j.ow then out[x + 3] <- c2 end
+                x += 4
+                sx += 3
+            end
+        end
+        if j.keep < 256 then
+            for x in 0 .. j.ow do
+                p = out[x] as u64
+                out[x] <- (((p & 0xFF00FF) * j.keep >> 8) & 0xFF00FF | ((p & 0xFF00) * j.keep >> 8) & 0xFF00) as u32
+            end
+        end
+    end
+end
+
+-- Writes stripe i of the window from the inner picture.
+proc mr_grow_at(j: @MrJob, i: u64) in any
+    y0 = i * MR_STRIP_ROWS
+    var y1 = y0 + MR_STRIP_ROWS
+    if y1 > j.oh then y1 <- j.oh end
+    if y0 < y1 then mr_grow_rows(j, y0, y1) end
+end
+
+-- One piece of work of the job posted: a stripe of the frame or of the window.
+proc mr_piece(j: @MrJob, what: u64, i: u64) in any
+    if what == MR_W_GROW then mr_grow_at(j, i) else mr_stripe_at(j, i) end
+end
+
+-- A helper of the crew: it sleeps until the crew is called, then takes pieces of every job posted until the frame's work is over.
+proc mr_helper(k: u64) -> u64 in worker
+    var j: @MrJob = 0
+    locked mr_job_lock do
+        j <- mr_job_at
+    end
+    var seen: u64 = 0
+    loop
+        while atomic.load(&mr_crew_call) == seen do sys_wait(&mr_crew_call, seen) end
+        seen <- atomic.load(&mr_crew_call)
+        if atomic.load(&mr_crew_quit) != 0 then break end
+        while atomic.load(&mr_crew_over) < seen do
+            if atomic.load(&mr_crew_todo) as i64 <= 0 then
+                cpu.pause()
+                continue
+            end
+            -- The number taken is a piece of the job that stands, since the job is whole before its pieces are counted.
+            i = atomic.add(&mr_crew_todo, -1) as i64
+            if i <= 0 then continue end
+            mr_piece(j, atomic.load(&mr_crew_what), i as u64 - 1)
+            atomic.add(&mr_crew_left, -1)
+        end
+    end
+    return 0
+end
+
+-- A fresh thread's piece of the job posted.
+proc mr_piece_worker(i: u64) in worker
+    var j: @MrJob = 0
+    locked mr_job_lock do
+        j <- mr_job_at
+    end
+    mr_piece(j, atomic.load(&mr_crew_what), i)
+end
+
+-- Starts the crew, a helper for every core but one; without threads the frame is drawn by the caller alone.
+proc mr_crew_start() in any
+    locked mr_job_lock do
+        mr_job_at <- &mr_job
+    end
+    var n = sys_cores()
+    if n > MR_CREW + 1 then n <- MR_CREW + 1 end
+    for k in 1 .. n do
+        id = thread_start(mr_helper, k)
+        if id != 0 then
+            mr_crew_ids[mr_crew_n] <- id
+            mr_crew_n += 1
+        end
+    end
+    mr_crew_on <- mr_crew_n > 0
+end
+
+-- Wakes the crew for a frame, before its work is known: a woken thread takes a moment until it runs.
+proc mr_crew_wake() in any
+    if not mr_crew_on then return end
+    atomic.add(&mr_crew_call, 1)
+    sys_wake(&mr_crew_call, MR_CREW)
+end
+
+-- Sends the crew to sleep until the next frame.
+proc mr_crew_rest() in any
+    atomic.store(&mr_crew_over, atomic.load(&mr_crew_call))
+end
+
+-- Ends the crew's threads.
+proc mr_crew_end() in any
+    if mr_crew_n == 0 then return end
+    atomic.store(&mr_crew_quit, 1)
+    mr_crew_on <- true
+    mr_crew_wake()
+    for k in 0 .. mr_crew_n do thread_join(mr_crew_ids[k]) end
+    mr_crew_n <- 0
+    mr_crew_on <- false
+    atomic.store(&mr_crew_quit, 0)
+end
+
+-- Has n pieces of work of mr_job done by the crew and the caller or by fresh threads, and returns when all are done; without any threads the caller does them alone.
+proc mr_crew_do(what: u64, n: u64) in any
+    atomic.store(&mr_crew_what, what)
+    if not mr_crew_on then
+        locked mr_job_lock do
+            mr_job_at <- &mr_job
+        end
+        if par_for(n, mr_piece_worker) then return end
+    end
+    atomic.store(&mr_crew_left, n)
+    atomic.store(&mr_crew_todo, n)
+    loop
+        i = atomic.add(&mr_crew_todo, -1) as i64
+        if i <= 0 then break end
+        mr_piece(&mr_job, what, i as u64 - 1)
+        atomic.add(&mr_crew_left, -1)
+    end
+    var waited: u64 = 0
+    while atomic.load(&mr_crew_left) != 0 do
+        cpu.pause()
+        waited += 1
+        -- A helper that lost its core before its piece was done gets the caller's.
+        if waited > 100000 then
+            sys_yield()
+            waited <- 0
+        end
+    end
+end
+
+-- The length of a side of n pixels at quart quarters of it, rounded up.
+proc mr_inner(n: u64, quart: u64) -> u64 in any
+    return (n * quart + 3) / 4
+end
+
+-- Sets the camera at (x, y, z) looking along yaw (0 north, turning east) and pitch (up positive), for a frame of w x h.
+proc mr_camera(x: f64, y: f64, z: f64, yaw: f64, pitch: f64, w: u64, h: u64) in any
+    mr_cam_x <- x
+    mr_cam_y <- y
+    mr_cam_z <- z
+    sy = mr_sin(yaw)
+    cy = mr_cos(yaw)
+    sp = mr_sin(pitch)
+    cp = mr_cos(pitch)
+    mr_rt_x <- cy
+    mr_rt_z <- -sy
+    mr_fd_x <- sy * cp
+    mr_fd_y <- sp
+    mr_fd_z <- cy * cp
+    mr_up_x <- -sy * sp
+    mr_up_y <- cp
+    mr_up_z <- -cy * sp
+    mr_fw <- w
+    mr_fh <- h
+    mr_focal <- mr_maxf(w as f64 * 0.80, h as f64 * 0.95)
+    mr_mid_x <- w as f64 * 0.5
+    mr_mid_y <- h as f64 * 0.5
+end
+
+-- A point of the world in the camera's view, into mr_vx (right), mr_vy (up) and mr_vz (ahead).
+proc mr_view(x: f64, y: f64, z: f64) in any
+    dx = x - mr_cam_x
+    dy = y - mr_cam_y
+    dz = z - mr_cam_z
+    mr_vx <- dx * mr_rt_x + dz * mr_rt_z
+    mr_vy <- dx * mr_up_x + dy * mr_up_y + dz * mr_up_z
+    mr_vz <- dx * mr_fd_x + dy * mr_fd_y + dz * mr_fd_z
+end
+
+-- A point of the world on the screen, into mr_px and mr_py; false when it lies behind the near plane.
+proc mr_project(x: f64, y: f64, z: f64) -> bool in any
+    mr_view(x, y, z)
+    if mr_vz < MR_NEAR_Z then return false end
+    mr_px <- mr_mid_x + mr_vx * mr_focal / mr_vz
+    mr_py <- mr_mid_y - mr_vy * mr_focal / mr_vz
+    return true
+end
+
+-- Whether a ball of radius r around a point of the world may show.
+proc mr_seen(x: f64, y: f64, z: f64, r: f64) -> bool in any
+    mr_view(x, y, z)
+    if mr_vz < MR_NEAR_Z - r then return false end
+    far = mr_maxf(mr_vz, 0.0)
+    room = r * 1.7
+    if mr_absf(mr_vx) * mr_focal > far * mr_mid_x + room * mr_focal then return false end
+    return mr_absf(mr_vy) * mr_focal <= far * mr_mid_y + room * mr_focal
+end
+
+-- Begins a frame's lists.
+proc mr_begin() in any
+    mr_tris <- 0
+    mr_spots <- 0
+    mr_star_n <- 0
+    mr_bins_lost <- 0
+    mr_kind <- MR_K_SOLID
+    mr_alpha <- 256
+end
+
+-- Stores a triangle of screen points with one over their distances, unless it lies beside the screen.
+proc mr_tri_put(ax: f64, ay: f64, ia: f64, bx: f64, by: f64, ib: f64, cx: f64, cy: f64, ic: f64, color: u32) in any
+    if mr_tris >= MR_TRIS then return end
+    fw = mr_fw as f64
+    fh = mr_fh as f64
+    if ax < 0.0 and bx < 0.0 and cx < 0.0 then return end
+    if ax > fw and bx > fw and cx > fw then return end
+    if ay < 0.0 and by < 0.0 and cy < 0.0 then return end
+    if ay > fh and by > fh and cy > fh then return end
+    t = &mr_tri[mr_tris]
+    t.ax <- ax
+    t.ay <- ay
+    t.bx <- bx
+    t.by <- by
+    t.cx <- cx
+    t.cy <- cy
+    t.ia <- ia
+    t.ib <- ib
+    t.ic <- ic
+    t.color <- color
+    t.kind <- mr_kind
+    t.alpha <- mr_alpha
+    mr_tris += 1
+end
+
+-- Adds a triangle of view-space corners: cut at the near plane into one or two triangles first where it crosses it.
+proc mr_tri_view(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, cx: f64, cy: f64, cz: f64, color: u32) in any
+    f = mr_focal
+    if az >= MR_NEAR_Z and bz >= MR_NEAR_Z and cz >= MR_NEAR_Z then
+        ia = 1.0 / az
+        ib = 1.0 / bz
+        ic = 1.0 / cz
+        mr_tri_put(mr_mid_x + ax * f * ia, mr_mid_y - ay * f * ia, ia, mr_mid_x + bx * f * ib, mr_mid_y - by * f * ib, ib, mr_mid_x + cx * f * ic, mr_mid_y - cy * f * ic, ic, color)
+        return
+    end
+    if az < MR_NEAR_Z and bz < MR_NEAR_Z and cz < MR_NEAR_Z then return end
+    var vx: [f64; 3]
+    var vy: [f64; 3]
+    var vz: [f64; 3]
+    vx[0] <- ax
+    vy[0] <- ay
+    vz[0] <- az
+    vx[1] <- bx
+    vy[1] <- by
+    vz[1] <- bz
+    vx[2] <- cx
+    vy[2] <- cy
+    vz[2] <- cz
+    var qx: [f64; 5]
+    var qy: [f64; 5]
+    var qi: [f64; 5]
+    var n: u64 = 0
+    for s in 0 .. 3 do
+        t = (s + 1) % 3
+        s_in = vz[s] >= MR_NEAR_Z
+        if s_in then
+            i = 1.0 / vz[s]
+            qx[n] <- mr_mid_x + vx[s] * f * i
+            qy[n] <- mr_mid_y - vy[s] * f * i
+            qi[n] <- i
+            n += 1
+        end
+        if s_in != (vz[t] >= MR_NEAR_Z) then
+            k = (MR_NEAR_Z - vz[s]) / (vz[t] - vz[s])
+            i = 1.0 / MR_NEAR_Z
+            qx[n] <- mr_mid_x + (vx[s] + (vx[t] - vx[s]) * k) * f * i
+            qy[n] <- mr_mid_y - (vy[s] + (vy[t] - vy[s]) * k) * f * i
+            qi[n] <- i
+            n += 1
+        end
+    end
+    for k in 2 .. n do mr_tri_put(qx[0], qy[0], qi[0], qx[k - 1], qy[k - 1], qi[k - 1], qx[k], qy[k], qi[k], color) end
+end
+
+-- A round spot at a screen point with a radius and a distance ahead; 0 ahead puts it on the sky.
+proc mr_spot_put(x: f64, y: f64, r: f64, ahead: f64, color: u32, a: f64, kind: u32) in any
+    if mr_spots >= MR_SPOTS or a < 1.0 then return end
+    if x + r < 0.0 or y + r < 0.0 or x - r > mr_fw as f64 or y - r > mr_fh as f64 then return end
+    s = &mr_spot[mr_spots]
+    s.x <- x
+    s.y <- y
+    s.r <- r
+    s.wide <- r
+    s.z <- 1
+    if ahead > 0.0 then s.z <- (MR_DEPTH / ahead) as u64 end
+    s.color <- color
+    s.kind <- kind
+    s.a <- a as u64
+    mr_spots += 1
+end
+
+-- A round spot of a radius in metres at a point of the world.
+proc mr_spot_world(x: f64, y: f64, z: f64, r: f64, color: u32, a: f64, kind: u32) in any
+    if not mr_project(x, y, z) then return end
+    -- A spot fades as the camera comes into it, and is drawn half its radius nearer than its middle, so that the ground under it does not cut it.
+    near = mr_clampf((mr_vz - r * 1.5 - 1.0) / 4.0, 0.0, 1.0)
+    mr_spot_put(mr_px, mr_py, r * mr_focal / mr_vz, mr_maxf(mr_vz - r * 0.5, MR_NEAR_Z), color, a * near, kind)
+end
+
+-- A star at a screen point, its colour and its strength of 255.
+proc mr_star_put(x: f64, y: f64, color: u32, a: u64) in any
+    if mr_star_n >= MR_STARS or a == 0 or x < 0.0 or y < 0.0 or x >= mr_fw as f64 or y >= mr_fh as f64 then return end
+    mr_star_at[mr_star_n] <- (color as u64) << 40 | a << 32 | (y as u64) << 16 | x as u64
+    mr_star_n += 1
+end
+
+-- The stripes a triangle touches, first << 32 | last.
+proc mr_tri_span(t: @MrTri, strips: u64) -> u64 in any
+    var lo = t.ay
+    if t.by < lo then lo <- t.by end
+    if t.cy < lo then lo <- t.cy end
+    var hi = t.ay
+    if t.by > hi then hi <- t.by end
+    if t.cy > hi then hi <- t.cy end
+    if lo < 0.0 then lo <- 0.0 end
+    if hi < 0.0 then hi <- 0.0 end
+    a = lo as u64 / MR_STRIP_ROWS
+    var b = hi as u64 / MR_STRIP_ROWS
+    if b >= strips then b <- strips - 1 end
+    return a << 32 | b
+end
+
+-- Gives every stripe the list of the triangles that touch it, in their order.
+proc mr_bins_make(strips: u64) in any
+    for i in 0 .. strips + 1 do mr_bin_from[i] <- 0 end
+    for k in 0 .. mr_tris do
+        s = mr_tri_span(&mr_tri[k], strips)
+        for i in s >> 32 ..= s & 0xFFFFFFFF do mr_bin_from[i + 1] += 1 end
+    end
+    for i in 0 .. strips do mr_bin_from[i + 1] += mr_bin_from[i] end
+    var at: [u32; 128]
+    for i in 0 .. strips do at[i] <- mr_bin_from[i] end
+    for k in 0 .. mr_tris do
+        s = mr_tri_span(&mr_tri[k], strips)
+        for i in s >> 32 ..= s & 0xFFFFFFFF do
+            if at[i] as u64 >= MR_BINS then
+                mr_bins_lost += 1
+                continue
+            end
+            mr_bin[at[i]] <- k as u32
+            at[i] += 1
+        end
+    end
+    for i in 0 .. strips + 1 do
+        if mr_bin_from[i] as u64 > MR_BINS then mr_bin_from[i] <- MR_BINS as u32 end
+    end
+end
+
+-- Draws the frame's lists into px with the depths zb, stripes on every core the crew has.
+proc mr_raster_all(px: @u32, zb: @u32) in any
+    strips = (mr_fh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS
+    if strips > MR_STRIPS then return end
+    mr_bins_make(strips)
+    j = &mr_job
+    j.px <- px
+    j.zb <- zb
+    j.w <- mr_fw
+    j.h <- mr_fh
+    j.tri <- &mr_tri[0]
+    j.from <- &mr_bin_from[0]
+    j.list <- &mr_bin[0]
+    j.sky <- &mr_sky[0]
+    j.stars <- &mr_star_at[0]
+    j.nstars <- mr_star_n
+    j.spot <- &mr_spot[0]
+    j.nspots <- mr_spots
+    mr_crew_do(MR_W_DRAW, strips)
+end
+
+-- Brings the inner picture of quart quarters into the window's pixels out of ow x oh, or only darkens them to keep of 256 where they are the picture itself.
+proc mr_grow(out: @u32, ow: u64, oh: u64, quart: u64, keep: u64) in any
+    if quart >= 4 and keep >= 256 then return end
+    j = &mr_job
+    j.out <- out
+    j.ow <- ow
+    j.oh <- oh
+    j.quart <- quart
+    j.keep <- keep
+    mr_crew_do(MR_W_GROW, (oh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS)
+end

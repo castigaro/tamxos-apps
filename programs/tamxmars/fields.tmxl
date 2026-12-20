@@ -1,0 +1,362 @@
+-- TamX Mars' fields: what a page shows that one can press, found again by the pointer, a finger or the arrow keys, and the writing that stays inside its room: one line or several, smaller where it has to be. Laying a page out and drawing it are one way through the same procedures, so the host tests lay every page out without drawing it and count what found no room.
+
+use "render.tmxl"
+use "layout.tmxl"
+use "text.tmxl"
+
+-- What the cross that closes a page does.
+const MR_A_CLOSE: u64 = 18
+const MR_C_TEXT: u32 = 0xF6ECDC
+const MR_C_QUIET: u32 = 0xD8BFAE
+const MR_C_DIM: u32 = 0x9A8488
+const MR_C_CHOSEN: u32 = 0xFFD27A
+const MR_C_TITLE: u32 = 0xFFE9CF
+const MR_C_SHEET: u32 = 0x1E1722
+const MR_C_CELL: u32 = 0x3C2D38
+const MR_C_CELL_UP: u32 = 0x5A4148
+const MR_C_EDGE: u32 = 0x6E545A
+const MR_C_HERE: u32 = 0x3FD0C0
+const MR_C_FINE: u32 = 0x9BDCA4
+
+const MR_LEFT: u64 = 0
+const MR_MID: u64 = 1
+const MR_RIGHT: u64 = 2
+
+-- The small pictures of 16 x 16 points: the tabs, buttons and marks, and the weathers in their order.
+const MR_IC_MAP: u64 = 0
+const MR_IC_JOBS: u64 = 1
+const MR_IC_FINDS: u64 = 2
+const MR_IC_BRICK: u64 = 3
+const MR_IC_SHELF: u64 = 4
+const MR_IC_SEEN: u64 = 5
+const MR_IC_LENS: u64 = 6
+const MR_IC_OVEN: u64 = 7
+const MR_IC_ROVER: u64 = 8
+const MR_IC_BOOK: u64 = 9
+const MR_IC_MENU: u64 = 10
+const MR_IC_CLOSE: u64 = 11
+const MR_IC_CHECK: u64 = 12
+const MR_IC_LOCK: u64 = 13
+const MR_IC_JUMP: u64 = 14
+const MR_IC_HOUSE: u64 = 15
+const MR_IC_SUN: u64 = 16
+const MR_IC_HAZE: u64 = 17
+const MR_IC_WHIRL: u64 = 18
+const MR_IC_STORM: u64 = 19
+const MR_IC_AURORA: u64 = 20
+const MR_IC_STARS: u64 = 21
+
+const MR_FLDS: u64 = 96
+
+-- Something to press: its place, what it does with which number, and whether it can be pressed now.
+record MrField
+    x   : u64
+    y   : u64
+    w   : u64
+    h   : u64
+    act : u64
+    arg : u64
+    on  : bool
+end
+
+static mr_fld : [MrField; 96]
+static mr_flds : u64
+-- What the keys and the pointer stand on.
+static mr_pick_act : u64
+static mr_pick_arg : u64
+-- Whether the procedures draw or only lay out, how many texts found no room since the count began, and the first of them.
+static mr_show : bool = true
+static mr_tight : u64
+static mr_tight_n : u64
+static mr_tight_w : u64
+static mr_tight_h : u64
+static mr_icon_bits : [u16; 352] = [
+    0x0000, 0x3018, 0x4C64, 0x4384, 0x4104, 0x5134, 0x4934, 0x4504, 0x4544, 0x4324, 0x4114, 0x410C, 0x4384, 0x4C64, 0x3018, 0x0000,
+    0x0000, 0x07E0, 0x3C3C, 0x27E4, 0x2004, 0x2DF4, 0x2C04, 0x2004, 0x2DF4, 0x2C04, 0x2004, 0x2DE4, 0x2C04, 0x2004, 0x3FFC, 0x0000,
+    0x0000, 0x0180, 0x03C0, 0x02C0, 0x0660, 0x0428, 0x2438, 0x742C, 0x5C24, 0x4C24, 0x4424, 0x4664, 0x624C, 0x3E78, 0x0FF0, 0x0000,
+    0x0000, 0x0000, 0x7FFE, 0x4206, 0x4206, 0x4206, 0x7FFE, 0x6042, 0x6042, 0x6042, 0x7FFE, 0x4206, 0x4206, 0x7FFE, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x3870, 0x7CF8, 0x7F38, 0x7F98, 0x7FD8, 0x3FF0, 0x1FE0, 0x0FC0, 0x0780, 0x0300, 0x0000, 0x7FFE, 0x7FFE, 0x0000,
+    0x0000, 0x0000, 0x0000, 0x07E0, 0x1818, 0x23C4, 0x4662, 0x85A1, 0x85A1, 0x4662, 0x23C4, 0x1818, 0x07E0, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0F80, 0x3060, 0x2620, 0x4810, 0x5010, 0x5010, 0x4010, 0x4010, 0x2020, 0x3070, 0x0FB8, 0x001C, 0x000E, 0x0006, 0x0000,
+    0x0000, 0x0100, 0x0180, 0x0380, 0x07A0, 0x0F70, 0x1F70, 0x1E78, 0x3EFC, 0x3DBC, 0x399C, 0x3BDC, 0x1BD8, 0x1C38, 0x07E0, 0x0000,
+    0x0000, 0x07E0, 0x1C38, 0x33CC, 0x25A4, 0x6996, 0x518A, 0x5FFA, 0x5FFA, 0x518A, 0x6996, 0x25A4, 0x33CC, 0x1C38, 0x07E0, 0x0000,
+    0x0000, 0x0000, 0x3E7C, 0x6186, 0x5DBA, 0x4182, 0x5DBA, 0x4182, 0x5DBA, 0x4182, 0x4182, 0x7E7E, 0x0180, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x0000, 0x3FFC, 0x3FFC, 0x0000, 0x0000, 0x3FFC, 0x3FFC, 0x0000, 0x0000, 0x3FFC, 0x3FFC, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x300C, 0x381C, 0x1C38, 0x0E70, 0x07E0, 0x03C0, 0x03C0, 0x07E0, 0x0E70, 0x1C38, 0x381C, 0x300C, 0x0000, 0x0000,
+    0x0000, 0x0000, 0x0004, 0x000C, 0x001C, 0x0038, 0x0070, 0x20E0, 0x31C0, 0x3B80, 0x1F00, 0x0E00, 0x0400, 0x0000, 0x0000, 0x0000,
+    0x0000, 0x07E0, 0x0C30, 0x0810, 0x0810, 0x0810, 0x3FFC, 0x2004, 0x2184, 0x23C4, 0x2184, 0x2184, 0x2004, 0x3FFC, 0x0000, 0x0000,
+    0x0000, 0x0180, 0x03C0, 0x07E0, 0x0FF0, 0x1FF8, 0x3DBC, 0x318C, 0x0180, 0x0180, 0x0180, 0x0180, 0x0180, 0x0000, 0x1FF8, 0x0000,
+    0x0000, 0x0180, 0x03C0, 0x0660, 0x0C30, 0x1818, 0x300C, 0x6006, 0x2004, 0x23C4, 0x2244, 0x2244, 0x2244, 0x3FFC, 0x0000, 0x0000,
+    0x0180, 0x0180, 0x300C, 0x33CC, 0x07E0, 0x0FF0, 0x1FF8, 0xDFFB, 0xDFFB, 0x1FF8, 0x0FF0, 0x07E0, 0x33CC, 0x300C, 0x0180, 0x0180,
+    0x0000, 0x03C0, 0x0FF0, 0x1FF8, 0x1FF8, 0x0000, 0x7FFC, 0x0000, 0x1FFE, 0x0000, 0x7FF8, 0x0000, 0x0FFE, 0x0000, 0x3FF0, 0x0000,
+    0x0000, 0x7FFE, 0x7FFE, 0x0000, 0x3FF8, 0x3FF8, 0x0000, 0x0FF8, 0x0000, 0x0FC0, 0x0000, 0x03E0, 0x0000, 0x0380, 0x0100, 0x0000,
+    0x0000, 0x1F80, 0x3FCC, 0x7FEE, 0x7FFE, 0x3FFC, 0x0000, 0x7C7E, 0x0000, 0x1F9E, 0x0000, 0x79F8, 0x0000, 0x0F9E, 0x0000, 0x0000,
+    0x0000, 0x2000, 0x3020, 0x3862, 0x3CE6, 0x3FF6, 0x3FFE, 0x3FFE, 0x37EE, 0x23C6, 0x0182, 0x0000, 0x2008, 0x0000, 0x7FFC, 0x0000,
+    0x000C, 0x0018, 0x0030, 0x0160, 0x01C0, 0x0380, 0x1FC0, 0x3FC0, 0x0FC0, 0x0F80, 0x1D80, 0x1080, 0x0000, 0x4008, 0x0202, 0x0000]
+
+-- Begins a page's fields.
+proc mr_fields_begin() in any
+    mr_flds <- 0
+end
+
+proc mr_picked(act: u64, arg: u64) -> bool in any
+    return mr_pick_act == act and mr_pick_arg == arg
+end
+
+proc mr_pick_to(act: u64, arg: u64) in any
+    mr_pick_act <- act
+    mr_pick_arg <- arg
+end
+
+-- Adds a field; true while it is the one picked.
+proc mr_field(x: u64, y: u64, w: u64, h: u64, act: u64, arg: u64, on: bool) -> bool in any
+    if mr_flds < MR_FLDS then
+        f = &mr_fld[mr_flds]
+        f.x <- x
+        f.y <- y
+        f.w <- w
+        f.h <- h
+        f.act <- act
+        f.arg <- arg
+        f.on <- on
+        mr_flds += 1
+    end
+    return mr_picked(act, arg)
+end
+
+-- The field at a point of the window, MR_NONE for none.
+proc mr_field_at(x: u64, y: u64) -> u64 in any
+    for i in 0 .. mr_flds do
+        f = &mr_fld[i]
+        if x >= f.x and y >= f.y and x < f.x + f.w and y < f.y + f.h then return i end
+    end
+    return MR_NONE
+end
+
+-- The field picked, MR_NONE when the page has it no more.
+proc mr_field_picked() -> u64 in any
+    for i in 0 .. mr_flds do
+        if mr_fld[i].act == mr_pick_act and mr_fld[i].arg == mr_pick_arg then return i end
+    end
+    return MR_NONE
+end
+
+-- Picks the first field that can be pressed when the one picked is gone, and the closing cross only when there is nothing else.
+proc mr_pick_hold() in any
+    if mr_field_picked() != MR_NONE or mr_flds == 0 then return end
+    for i in 0 .. mr_flds do
+        if mr_fld[i].on and mr_fld[i].act != MR_A_CLOSE then
+            mr_pick_to(mr_fld[i].act, mr_fld[i].arg)
+            return
+        end
+    end
+    mr_pick_to(mr_fld[0].act, mr_fld[0].arg)
+end
+
+-- Picks the nearest field in a direction, dx and dy from -1 to 1: what lies straight ahead counts as nearer than what lies aside, and the cross that closes a page comes last, since Esc does the same; from the end of a column up or down goes on at its other end, and nothing there leaves the pick.
+proc mr_pick_move(dx: f64, dy: f64) in any
+    at = mr_field_picked()
+    if at == MR_NONE then
+        mr_pick_hold()
+        return
+    end
+    p = &mr_fld[at]
+    px = p.x as f64 + p.w as f64 * 0.5
+    py = p.y as f64 + p.h as f64 * 0.5
+    var best = 1.0e9
+    var to = MR_NONE
+    for i in 0 .. mr_flds do
+        if i == at then continue end
+        f = &mr_fld[i]
+        -- From edge to edge along the way, from middle to middle across it, as far as the two do not share a line.
+        ex = f.x as f64 + f.w as f64 * 0.5 - px
+        ey = f.y as f64 + f.h as f64 * 0.5 - py
+        half = (p.w as f64 * mr_absf(dx) + p.h as f64 * mr_absf(dy) + f.w as f64 * mr_absf(dx) + f.h as f64 * mr_absf(dy)) * 0.5
+        ahead = ex * dx + ey * dy
+        if ahead < half * 0.5 then continue end
+        wide = (p.w as f64 * mr_absf(dy) + p.h as f64 * mr_absf(dx) + f.w as f64 * mr_absf(dy) + f.h as f64 * mr_absf(dx)) * 0.5
+        aside = mr_absf(ex * dy) + mr_absf(ey * dx)
+        var v = mr_maxf(ahead - half, 0.0) + mr_maxf(aside - wide * 0.8, 0.0) * 3.0 + aside * 0.05
+        if f.act == MR_A_CLOSE then v += mr_ow as f64 * 0.3 end
+        if v < best then
+            best <- v
+            to <- i
+        end
+    end
+    if to == MR_NONE and dy != 0.0 then
+        best <- 0.0
+        for i in 0 .. mr_flds do
+            f = &mr_fld[i]
+            ex = f.x as f64 + f.w as f64 * 0.5 - px
+            back = (py - f.y as f64 - f.h as f64 * 0.5) * dy
+            if back > best and f.act != MR_A_CLOSE and mr_absf(ex) < (p.w + f.w) as f64 * 0.4 then
+                best <- back
+                to <- i
+            end
+        end
+    end
+    if to != MR_NONE then mr_pick_to(mr_fld[to].act, mr_fld[to].arg) end
+end
+
+-- A rectangle of a page, when it is drawn.
+proc mr_fill(x: u64, y: u64, w: u64, h: u64, color: u32, a: u32) in any
+    if mr_show then mr_rect(x as i64, y as i64, w, h, color, a) end
+end
+
+-- A rectangle with its corners cut by c pixels.
+proc mr_plate(x: u64, y: u64, w: u64, h: u64, c: u64, color: u32, a: u32) in any
+    if not mr_show or w < 2 * c + 2 or h < 2 * c + 2 then return end
+    mr_fill(x + c, y, w - 2 * c, c, color, a)
+    mr_fill(x, y + c, w, h - 2 * c, color, a)
+    mr_fill(x + c, y + h - c, w - 2 * c, c, color, a)
+end
+
+-- The outline of such a plate, t pixels thick.
+proc mr_rim(x: u64, y: u64, w: u64, h: u64, c: u64, t: u64, color: u32, a: u32) in any
+    if not mr_show or w < 2 * c + 2 or h < 2 * c + 2 then return end
+    mr_fill(x + c, y, w - 2 * c, t, color, a)
+    mr_fill(x + c, y + h - t, w - 2 * c, t, color, a)
+    mr_fill(x, y + c, t, h - 2 * c, color, a)
+    mr_fill(x + w - t, y + c, t, h - 2 * c, color, a)
+end
+
+-- The ground of a field: raised when picked, flat when it cannot be pressed.
+proc mr_cell(x: u64, y: u64, w: u64, h: u64, picked: bool, on: bool) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    if not on then
+        mr_plate(x, y, w, h, u, MR_C_CELL, 110)
+    elif picked then
+        mr_plate(x, y, w, h, u, MR_C_CELL_UP, 256)
+    else
+        mr_plate(x, y, w, h, u, MR_C_CELL, 256)
+    end
+    if picked then mr_rim(x, y, w, h, u, u, MR_C_CHOSEN, 256) end
+end
+
+-- Notes a text that found no room.
+proc mr_tight_note(n: u64, w: u64, h: u64) in any
+    if mr_tight == 0 then
+        mr_tight_n <- n
+        mr_tight_w <- w
+        mr_tight_h <- h
+    end
+    mr_tight += 1
+end
+
+-- One line of n letters in a room of w x h, at the left, in the middle or at the right, smaller where it has to be; its width in pixels.
+proc mr_one(x: u64, y: u64, w: u64, h: u64, p: @u8, n: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    var s = scale
+    while s > 1 and (n * 8 * s > w or 8 * s > h) do s -= 1 end
+    var k = n
+    if k * 8 * s > w or 8 * s > h then
+        mr_tight_note(n, w, h)
+        k <- w / (8 * s)
+    end
+    wide = k * 8 * s
+    if not mr_show then return wide end
+    var at = x
+    if side == MR_MID then at <- x + (w - wide) / 2 end
+    if side == MR_RIGHT then at <- x + w - wide end
+    var top = y
+    if h > 8 * s then top <- y + (h - 8 * s) / 2 end
+    mr_text(at as i64, top as i64, p, k, s, color, 256)
+    return wide
+end
+
+proc mr_word_one(x: u64, y: u64, w: u64, h: u64, k: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    return mr_one(x, y, w, h, mr_word(k), mr_word_len(k), scale, color, side)
+end
+
+-- The line that mr_line holds.
+proc mr_line_one(x: u64, y: u64, w: u64, h: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    return mr_one(x, y, w, h, &mr_line[0], mr_line_n, scale, color, side)
+end
+
+-- The letters' size up to scale at which n letters find room in lines of a width and a height; 0 when not even the smallest does.
+proc mr_para_size(w: u64, h: u64, p: @u8, n: u64, scale: u64) -> u64 in any
+    for s in 1 ..= scale reverse do
+        cols = w / (8 * s)
+        if cols >= 12 and mr_line_count(p, n, cols) * 11 * s <= h + 3 * s then return s end
+    end
+    return 0
+end
+
+-- Several lines of n letters from the top of a room of w x h, smaller where they have to be; the y below them.
+proc mr_para(x: u64, y: u64, w: u64, h: u64, p: @u8, n: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    var s = mr_para_size(w, h, p, n, scale)
+    if s == 0 then
+        mr_tight_note(n, w, h)
+        s <- 1
+    end
+    var cols = w / (8 * s)
+    if cols == 0 then return y end
+    if side == MR_MID then cols <- mr_line_even(p, n, cols) end
+    var at: u64 = 0
+    var top = y
+    while at < n do
+        end_ = mr_line_end(p, n, at, cols)
+        if top + 8 * s > y + h then break end
+        var lx = x
+        if side == MR_MID then lx <- x + (w - (end_ - at) * 8 * s) / 2 end
+        if mr_show then mr_text(lx as i64, top as i64, &p[at], end_ - at, s, color, 256) end
+        at <- mr_line_next(p, n, end_)
+        top += 11 * s
+    end
+    return top
+end
+
+proc mr_word_para(x: u64, y: u64, w: u64, h: u64, k: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    return mr_para(x, y, w, h, mr_word(k), mr_word_len(k), scale, color, side)
+end
+
+-- The same only where it finds room; the y below it, y itself when it was left out.
+proc mr_word_room(x: u64, y: u64, w: u64, h: u64, k: u64, scale: u64, color: u32, side: u64) -> u64 in any
+    if mr_para_size(w, h, mr_word(k), mr_word_len(k), scale) == 0 then return y end
+    return mr_word_para(x, y, w, h, k, scale, color, side)
+end
+
+-- A small picture with its upper left corner at (x, y), each of its points a square of scale.
+proc mr_sign(x: u64, y: u64, k: u64, scale: u64, color: u32, a: u32) in any
+    if not mr_show then return end
+    for row in 0 .. 16 do
+        bits = mr_icon_bits[k * 16 + row] as u64
+        var col: u64 = 0
+        while col < 16 do
+            if bits & (0x8000 >> col) == 0 then
+                col += 1
+                continue
+            end
+            from = col
+            while col < 16 and bits & (0x8000 >> col) != 0 do col += 1 end
+            mr_rect((x + from * scale) as i64, (y + row * scale) as i64, (col - from) * scale, scale, color, a)
+        end
+    end
+end
+
+-- A button with a word in its middle.
+proc mr_button_word(x: u64, y: u64, w: u64, h: u64, act: u64, arg: u64, on: bool, word: u64) in any
+    picked = mr_field(x, y, w, h, act, arg, on)
+    mr_cell(x, y, w, h, picked, on)
+    var color = MR_C_TEXT
+    if picked then color <- MR_C_CHOSEN end
+    if not on then color <- MR_C_DIM end
+    u = mr_ui_of(mr_ow, mr_oh)
+    if mr_word_len(word) * 8 <= w - 4 * u then
+        mr_word_one(x + 2 * u, y, w - 4 * u, h, word, u, color, MR_MID)
+    else
+        -- Two small lines where one has no room.
+        mr_word_para(x + 2 * u, y + (h - 19) / 2, w - 4 * u, 19, word, 1, color, MR_MID)
+    end
+end
+
+-- A button with a small picture.
+proc mr_button_sign(x: u64, y: u64, w: u64, h: u64, act: u64, arg: u64, on: bool, sign: u64, lit: bool) in any
+    picked = mr_field(x, y, w, h, act, arg, on)
+    mr_cell(x, y, w, h, picked, on)
+    var s: u64 = 1
+    while (s + 1) * 16 + 2 <= h and (s + 1) * 16 + 2 <= w do s += 1 end
+    var color = MR_C_QUIET
+    if lit or picked then color <- MR_C_CHOSEN end
+    if not on then color <- MR_C_DIM end
+    mr_sign(x + (w - 16 * s) / 2, y + (h - 16 * s) / 2, sign, s, color, 256)
+end

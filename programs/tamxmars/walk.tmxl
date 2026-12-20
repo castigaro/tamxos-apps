@@ -1,0 +1,1231 @@
+-- TamX Mars' movement on a tick of 60 Hz: the figure walks, runs and jumps in low gravity, the rover drives with its wheels on the ground, comes when it is called and frees itself when it can go no further, getting in and out, the marks both leave, the camera behind them and the hour of the day. It uses no services, so mars_test.tmxl plays it on the host.
+
+use "world.tmxl"
+
+const MR_DT: f64 = 1.0 / 60.0
+const MR_GRAVITY: f64 = 3.71
+-- The figure: metres per second, the start of a jump that reaches 3 m, its radius and the step it takes up.
+const MR_WALK: f64 = 4.0
+const MR_RUN: f64 = 7.0
+const MR_JUMP: f64 = 4.7
+const MR_FOOT_R: f64 = 0.42
+const MR_STEP_UP: f64 = 0.45
+-- The rover: metres per second, the rise it climbs (30 degrees), its radius, its deck above its foot, and half its track and wheelbase.
+const MR_DRIVE: f64 = 14.0
+const MR_CLIMB: f64 = 0.577
+const MR_ROVER_R: f64 = 1.7
+const MR_DECK: f64 = 1.25
+const MR_WHEEL_X: f64 = 1.02
+const MR_WHEEL_Z: f64 = 1.32
+-- How near one stands to get in, where the called rover stops, and from how far away it comes out of nowhere.
+const MR_REACH: f64 = 4.6
+const MR_CALL_STOP: f64 = 4.3
+const MR_CALL_FAR: f64 = 150.0
+-- The seconds an approach may take before it comes out of nowhere nearer by.
+const MR_TRIP: f64 = 14.0
+
+const MR_M_FOOT: u64 = 0
+const MR_M_RIDE: u64 = 1
+const MR_M_IN: u64 = 2
+const MR_M_OUT: u64 = 3
+const MR_IN_SECS: f64 = 0.55
+const MR_WANT_SECS: f64 = 10.0
+const MR_OUT_SECS: f64 = 0.45
+
+-- What the movement tells the sound, the dust and the log.
+const MR_EV_STEP: u64 = 1
+const MR_EV_JUMP: u64 = 2
+const MR_EV_LAND: u64 = 3
+const MR_EV_IN: u64 = 4
+const MR_EV_OUT: u64 = 5
+const MR_EV_CALL: u64 = 6
+const MR_EV_COME: u64 = 7
+const MR_EV_BUMP: u64 = 8
+const MR_EV_FREE: u64 = 9
+const MR_EV_DROP: u64 = 10
+const MR_EV_LOST: u64 = 11
+const MR_EVS: u64 = 16
+
+const MR_SOLIDS: u64 = 32
+-- The bodies that stand in the land for good: the sights and the mouths of the caves.
+const MR_TALLS: u64 = 80
+const MR_MARKS: u64 = 640
+const MR_SAFE: u64 = 8
+const MR_POCKET: f64 = 2.5
+const MR_S_WALK: u64 = 100
+-- The hours a second of play takes by day, 18 minutes from 5 to 22 o'clock, and how much faster the night goes.
+const MR_HOURS: f64 = 17.0 / 1080.0
+const MR_NIGHT_PACE: f64 = 2.5
+
+-- The player's wishes for one tick: ahead and to the right from -1 to 1, the camera's turn in radians, and the keys; use_it and call only on the tick they are pressed.
+record MrInput
+    ahead  : f64
+    side   : f64
+    look_x : f64
+    look_y : f64
+    run    : bool
+    jump   : bool
+    use_it : bool
+    call   : bool
+end
+
+-- The figure: its place and speed, its heading, the swing of its walk in radians, how much of a stride shows from 0 to 1.6, how far the knees give after a landing and the seconds in the air.
+record MrWalker
+    x      : f64
+    y      : f64
+    z      : f64
+    vx     : f64
+    vy     : f64
+    vz     : f64
+    yaw    : f64
+    phase  : f64
+    gait   : f64
+    dip    : f64
+    air    : f64
+    ground : bool
+    jumped : bool
+end
+
+record MrRover
+    x      : f64
+    y      : f64
+    z      : f64
+    vy     : f64
+    yaw    : f64
+    v      : f64
+    steer  : f64
+    -- The body's rise towards its front and its right, the wheels' turn, the ground under each wheel, and where its head looks against its heading.
+    tilt   : f64
+    roll   : f64
+    spin   : f64
+    wheel  : [f64; 6]
+    head   : f64
+    nod    : f64
+    -- While it comes: the distance when last measured, the seconds since, the seconds of this approach, how often it came from elsewhere, and the seconds it still backs off.
+    far    : f64
+    far_t  : f64
+    trip   : f64
+    hops   : u64
+    back_t : f64
+    -- The places it stood well at, a ring; since when it wants to go and cannot, and which ways it tried (1 ahead, 2 back).
+    safe_x : [f64; 8]
+    safe_z : [f64; 8]
+    safes  : u64
+    held_x : f64
+    held_z : f64
+    held_t : f64
+    held_w : u64
+    -- The freeing: the seconds left, from where and to where.
+    free_t : f64
+    free_x : f64
+    free_z : f64
+    from_x : f64
+    from_z : f64
+    ground : bool
+    coming : bool
+end
+
+-- A solid thing of the base, round from above, with a flat or a rounded top.
+record MrSolid
+    x     : f64
+    z     : f64
+    y     : f64
+    r     : f64
+    h     : f64
+    round : bool
+end
+
+-- A mark on the ground: a piece of the rover's two tracks (kind 0) or a foot's print (1 left, 2 right).
+record MrMark
+    x    : f64
+    z    : f64
+    yaw  : f64
+    kind : u64
+end
+
+-- The camera: its place and direction, the direction the player's hand wants, what it looks at, the distance it keeps and the seconds since the hand moved.
+record MrEye
+    x          : f64
+    y          : f64
+    z          : f64
+    yaw        : f64
+    pitch      : f64
+    want_yaw   : f64
+    want_pitch : f64
+    at_x       : f64
+    at_y       : f64
+    at_z       : f64
+    dist       : f64
+    idle       : f64
+end
+
+static mr_me : MrWalker
+static mr_rv : MrRover
+static mr_eye : MrEye
+static mr_mode : u64
+static mr_mode_t : f64
+static mr_want_out : bool
+-- The rise the rover climbs now; its upgrades raise it.
+static mr_climb : f64 = MR_CLIMB
+-- The seconds the wish to get in still holds while the called rover is on its way.
+static mr_want_in : f64
+-- Where the figure comes from as it gets in, or goes to as it gets out.
+static mr_hop_x : f64
+static mr_hop_y : f64
+static mr_hop_z : f64
+static mr_solid : [MrSolid; 32]
+static mr_solids : u64
+static mr_tall : [MrSolid; MR_TALLS]
+static mr_talls : u64
+static mr_mark : [MrMark; 640]
+static mr_marks : u64
+static mr_mark_x : f64
+static mr_mark_z : f64
+static mr_ev_kind : [u64; 16]
+static mr_ev_v : [f64; 16]
+static mr_ev_n : u64
+-- The hour of the Mars day from 0 to 24 and the days since the landing.
+static mr_hour : f64
+static mr_day : u64
+static mr_walk_rng : MrRng
+-- The place mr_push_out found, and the way its last push pointed.
+static mr_out_x : f64
+static mr_out_z : f64
+static mr_out_nx : f64
+static mr_out_nz : f64
+
+proc mr_event(kind: u64, v: f64) in any
+    if mr_ev_n >= MR_EVS then return end
+    mr_ev_kind[mr_ev_n] <- kind
+    mr_ev_v[mr_ev_n] <- v
+    mr_ev_n += 1
+end
+
+-- Moves a towards b by at most step.
+proc mr_toward(a: f64, b: f64, step: f64) -> f64 in any
+    if b > a + step then return a + step end
+    if b < a - step then return a - step end
+    return b
+end
+
+proc mr_solid_add(w: @MrWorld, x: f64, z: f64, r: f64, h: f64, round: bool) in any
+    if mr_solids >= MR_SOLIDS then return end
+    s = &mr_solid[mr_solids]
+    s.x <- w.base_x + x
+    s.z <- w.base_z + z
+    s.y <- w.base_y
+    s.r <- r
+    s.h <- h
+    s.round <- round
+    mr_solids += 1
+end
+
+-- The base as solid things, in metres from its middle: the dwelling dome, the tunnel, the lab in three rounds, the landing craft, the solar panels, the mast, two crates and two lamps; shapes.tmxl draws them at the same places.
+proc mr_base_make(w: @MrWorld) in any
+    mr_solids <- 0
+    mr_solid_add(w, 0.0, 10.0, 6.1, 4.7, true)
+    mr_solid_add(w, 7.4, 10.0, 1.9, 2.4, true)
+    mr_solid_add(w, 11.0, 10.0, 2.9, 3.1, true)
+    mr_solid_add(w, 14.0, 10.0, 2.9, 3.1, true)
+    mr_solid_add(w, 17.0, 10.0, 2.9, 3.1, true)
+    mr_solid_add(w, -19.0, 15.0, 3.3, 7.0, true)
+    for i in 0 .. 4 do mr_solid_add(w, 25.0 + (i & 1) as f64 * 5.6, -6.0 + (i >> 1) as f64 * 6.5, 1.7, 1.7, false) end
+    mr_solid_add(w, -8.5, 19.0, 0.7, 12.0, false)
+    mr_solid_add(w, 10.2, 5.4, 0.8, 1.0, false)
+    mr_solid_add(w, 8.7, 4.9, 0.6, 0.7, false)
+    mr_solid_add(w, -9.0, 1.0, 0.3, 3.4, false)
+    mr_solid_add(w, 19.5, 2.5, 0.3, 3.4, false)
+end
+
+-- The height of a solid's top at distance d from its middle.
+proc mr_solid_top(s: @MrSolid, d: f64) -> f64 in any
+    if not s.round then return s.y + s.h end
+    q = mr_minf(d / s.r, 1.0)
+    return s.y + s.h * float.sqrt(1.0 - 0.8 * q * q)
+end
+
+proc mr_rock_radius(k: @MrRock) -> f64 in any
+    return k.size as f64 * 0.86
+end
+
+-- The height of a rock's top at distance d from its middle.
+proc mr_rock_top(k: @MrRock, d: f64) -> f64 in any
+    q = mr_minf(d / mr_rock_radius(k), 1.0)
+    return k.y as f64 + k.size as f64 * k.flat as f64 * (0.30 + 0.82 * float.sqrt(1.0 - 0.8 * q * q))
+end
+
+-- The tile of a place along one axis.
+proc mr_tile_of(v: f64) -> u64 in any
+    return (mr_clampf(v, 0.0, MR_SPAN) / MR_TILE) as u64
+end
+
+-- The height that carries a foot at (x, z): the ground, or the top of a rock, a thing of the base or the rover that a foot at height y stands above.
+proc mr_support(w: @MrWorld, x: f64, z: f64, y: f64) -> f64 in any
+    if mr_cave_now != 0 then return mr_room_support(x, z, y) end
+    var g = mr_ground(w, x, z)
+    for tz in mr_tile_of(z - 7.0) ..= mr_tile_of(z + 7.0) do
+        for tx in mr_tile_of(x - 7.0) ..= mr_tile_of(x + 7.0) do
+            t = tz * MR_TILES + tx
+            for i in w.tile[t] as u64 .. w.tile[t + 1] as u64 do
+                k = &w.rock[i]
+                if k.size as f64 < MR_HARD then continue end
+                r = mr_rock_radius(k)
+                dx = x - k.x as f64
+                dz = z - k.z as f64
+                d2 = dx * dx + dz * dz
+                if d2 >= r * r then continue end
+                top = mr_rock_top(k, float.sqrt(d2))
+                if top > g and y >= top - MR_STEP_UP then g <- top end
+            end
+        end
+    end
+    for i in 0 .. mr_solids do
+        s = &mr_solid[i]
+        dx = x - s.x
+        dz = z - s.z
+        d2 = dx * dx + dz * dz
+        if d2 >= s.r * s.r then continue end
+        top = mr_solid_top(s, float.sqrt(d2))
+        if top > g and y >= top - MR_STEP_UP then g <- top end
+    end
+    for i in 0 .. mr_talls do
+        s = &mr_tall[i]
+        if mr_far(x, z, s.x, s.z, s.r) then continue end
+        top = s.y + s.h
+        if top > g and y >= top - MR_STEP_UP then g <- top end
+    end
+    top = mr_rv.y + MR_DECK
+    if top > g and y >= top - MR_STEP_UP and not mr_far(x, z, mr_rv.x, mr_rv.z, 1.3) then g <- top end
+    return g
+end
+
+-- Pushes the place in mr_out_x and mr_out_z out of a round of radius r around (x, z).
+proc mr_push_round(x: f64, z: f64, r: f64) -> bool in any
+    dx = mr_out_x - x
+    dz = mr_out_z - z
+    d2 = dx * dx + dz * dz
+    if d2 >= r * r then return false end
+    d = float.sqrt(d2)
+    mr_out_nx <- 1.0
+    mr_out_nz <- 0.0
+    if d > 0.0001 then
+        mr_out_nx <- dx / d
+        mr_out_nz <- dz / d
+    end
+    mr_out_x <- x + mr_out_nx * r
+    mr_out_z <- z + mr_out_nz * r
+    return true
+end
+
+-- Moves a round body of radius r at (x, z), its feet at y, out of every rock and thing that rises more than over above them; the place into mr_out_x and mr_out_z, true when something pushed.
+proc mr_push_out(w: @MrWorld, x: f64, z: f64, y: f64, r: f64, over: f64) -> bool in any
+    mr_out_x <- x
+    mr_out_z <- z
+    if mr_cave_now != 0 then return mr_room_push(y, r, over) end
+    var pushed = false
+    for tries in 0 .. 3 do
+        var moved = false
+        for tz in mr_tile_of(mr_out_z - 8.0) ..= mr_tile_of(mr_out_z + 8.0) do
+            for tx in mr_tile_of(mr_out_x - 8.0) ..= mr_tile_of(mr_out_x + 8.0) do
+                t = tz * MR_TILES + tx
+                for i in w.tile[t] as u64 .. w.tile[t + 1] as u64 do
+                    k = &w.rock[i]
+                    if k.size as f64 < MR_HARD then continue end
+                    kr = mr_rock_radius(k)
+                    dx = mr_out_x - k.x as f64
+                    dz = mr_out_z - k.z as f64
+                    d2 = dx * dx + dz * dz
+                    if d2 >= (kr + r) * (kr + r) then continue end
+                    if y + over >= mr_rock_top(k, float.sqrt(d2)) then continue end
+                    if mr_push_round(k.x as f64, k.z as f64, kr + r) then moved <- true end
+                end
+            end
+        end
+        for i in 0 .. mr_solids do
+            s = &mr_solid[i]
+            dx = mr_out_x - s.x
+            dz = mr_out_z - s.z
+            if y + over >= mr_solid_top(s, float.sqrt(dx * dx + dz * dz)) then continue end
+            if mr_push_round(s.x, s.z, s.r + r) then moved <- true end
+        end
+        for i in 0 .. mr_talls do
+            s = &mr_tall[i]
+            if y + over < s.y + s.h and mr_push_round(s.x, s.z, s.r + r) then moved <- true end
+        end
+        if not moved then break end
+        pushed <- true
+    end
+    mr_out_x <- mr_clampf(mr_out_x, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    mr_out_z <- mr_clampf(mr_out_z, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    return pushed
+end
+
+proc mr_mark_add(x: f64, z: f64, yaw: f64, kind: u64) in any
+    m = &mr_mark[mr_marks % MR_MARKS]
+    m.x <- x
+    m.z <- z
+    m.yaw <- yaw
+    m.kind <- kind
+    mr_marks += 1
+end
+
+-- Puts the figure at rest on the ground at (x, z).
+proc mr_walker_place(w: @MrWorld, x: f64, z: f64, yaw: f64) in any
+    p = &mr_me
+    p.x <- mr_clampf(x, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    p.z <- mr_clampf(z, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    p.y <- mr_ground(w, p.x, p.z)
+    p.vx <- 0.0
+    p.vy <- 0.0
+    p.vz <- 0.0
+    p.yaw <- yaw
+    p.gait <- 0.0
+    p.dip <- 0.0
+    p.air <- 0.0
+    p.ground <- true
+    p.jumped <- false
+end
+
+-- The ground under the rover's six wheels, from the left one in front to the right one behind.
+proc mr_wheels(w: @MrWorld) in any
+    r = &mr_rv
+    s = mr_sin(r.yaw)
+    c = mr_cos(r.yaw)
+    for i in 0 .. 6 do
+        var across = MR_WHEEL_X
+        if i & 1 == 0 then across <- -MR_WHEEL_X end
+        along = MR_WHEEL_Z * (1.0 - (i >> 1) as f64)
+        r.wheel[i] <- mr_ground(w, r.x + c * across + s * along, r.z - s * across + c * along)
+    end
+end
+
+-- The height at which the wheels carry the rover's body: their mean, not below the ground in its middle.
+proc mr_wheel_mean(w: @MrWorld) -> f64 in any
+    r = &mr_rv
+    var sum = 0.0
+    for i in 0 .. 6 do sum += r.wheel[i] end
+    return mr_maxf(sum / 6.0, mr_ground(w, r.x, r.z))
+end
+
+-- Leans the rover's body after its wheels by a share of the difference.
+proc mr_rover_lean(share: f64) in any
+    r = &mr_rv
+    t = (r.wheel[0] + r.wheel[1] - r.wheel[4] - r.wheel[5]) / (4.0 * MR_WHEEL_Z)
+    q = (r.wheel[1] + r.wheel[3] + r.wheel[5] - r.wheel[0] - r.wheel[2] - r.wheel[4]) / (6.0 * MR_WHEEL_X)
+    r.tilt += (t - r.tilt) * share
+    r.roll += (q - r.roll) * share
+end
+
+-- Puts the rover at rest on the ground at (x, z).
+proc mr_rover_place(w: @MrWorld, x: f64, z: f64, yaw: f64) in any
+    r = &mr_rv
+    r.x <- mr_clampf(x, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    r.z <- mr_clampf(z, MR_MARGIN, MR_SPAN - MR_MARGIN)
+    r.yaw <- yaw
+    r.v <- 0.0
+    r.vy <- 0.0
+    r.steer <- 0.0
+    mr_wheels(w)
+    r.y <- mr_wheel_mean(w)
+    mr_rover_lean(1.0)
+    r.ground <- true
+    r.held_x <- r.x
+    r.held_z <- r.z
+    r.held_t <- 0.0
+    r.held_w <- 0
+    r.free_t <- 0.0
+    r.back_t <- 0.0
+    r.safe_x[0] <- r.x
+    r.safe_z[0] <- r.z
+    r.safes <- 1
+    mr_mark_x <- r.x
+    mr_mark_z <- r.z
+end
+
+-- Begins a stay on a world: the figure before the base, the rover beside it, in the morning.
+proc mr_start(w: @MrWorld) in any
+    mr_cave_now <- 0
+    mr_base_make(w)
+    mr_marks <- 0
+    mr_ev_n <- 0
+    mr_mode <- MR_M_FOOT
+    mr_mode_t <- 0.0
+    mr_want_out <- false
+    mr_want_in <- 0.0
+    mr_hour <- 7.4
+    mr_day <- 1
+    mr_rv.coming <- false
+    mr_rv.spin <- 0.0
+    mr_rv.head <- 0.0
+    mr_rv.nod <- 0.0
+    mr_rover_place(w, w.base_x + 6.0, w.base_z - 5.0, 0.9)
+    mr_walker_place(w, w.base_x - 1.0, w.base_z - 9.0, 0.25)
+    mr_stream(&mr_walk_rng, w.seed, MR_S_WALK)
+    mr_eye_place(w, 0.25)
+end
+
+-- What the camera looks at: the figure's chest, or the space above the rover's seat.
+proc mr_eye_aim() in any
+    e = &mr_eye
+    if mr_mode == MR_M_RIDE then
+        e.at_x <- mr_rv.x
+        e.at_y <- mr_rv.y + 1.7
+        e.at_z <- mr_rv.z
+    else
+        e.at_x <- mr_me.x
+        e.at_y <- mr_me.y + 1.25
+        e.at_z <- mr_me.z
+    end
+end
+
+-- Sets the camera behind the figure or the rover at once.
+proc mr_eye_place(w: @MrWorld, yaw: f64) in any
+    e = &mr_eye
+    e.want_yaw <- yaw
+    e.want_pitch <- -0.20
+    e.idle <- 0.0
+    e.dist <- 6.0
+    if mr_mode == MR_M_RIDE then e.dist <- 11.0 end
+    mr_eye_aim()
+    mr_eye_step(w)
+end
+
+-- Takes the figure's step: the wish against the camera's direction, the slope that slows it, a jump, the fall, and whatever stands in its way.
+proc mr_walk_step(w: @MrWorld, in_: @MrInput) in any
+    p = &mr_me
+    s = mr_sin(mr_eye.want_yaw)
+    c = mr_cos(mr_eye.want_yaw)
+    var wx = s * in_.ahead + c * in_.side
+    var wz = c * in_.ahead - s * in_.side
+    m = float.sqrt(wx * wx + wz * wz)
+    if m > 1.0 then
+        wx <- wx / m
+        wz <- wz / m
+    end
+    going = m > 0.01
+    var speed = MR_WALK
+    if in_.run then speed <- MR_RUN end
+    if p.ground then
+        if going then
+            var gx = 0.0
+            var gz = 0.0
+            mr_rise(w, p.x, p.z, &gx, &gz)
+            up = (gx * wx + gz * wz) / mr_minf(m, 1.0)
+            if up > 0.5 then speed <- speed * mr_clampf(1.0 - (up - 0.5) * 0.9, 0.3, 1.0) end
+        end
+        p.vx <- mr_toward(p.vx, wx * speed, 26.0 * MR_DT)
+        p.vz <- mr_toward(p.vz, wz * speed, 26.0 * MR_DT)
+        p.dip <- mr_toward(p.dip, 0.0, 1.4 * MR_DT)
+        p.air <- 0.0
+        if not in_.jump then p.jumped <- false end
+        if in_.jump and not p.jumped then
+            p.vy <- MR_JUMP
+            p.ground <- false
+            p.jumped <- true
+            mr_event(MR_EV_JUMP, 0.0)
+        end
+    else
+        if going then
+            p.vx <- mr_toward(p.vx, wx * speed, 7.0 * MR_DT)
+            p.vz <- mr_toward(p.vz, wz * speed, 7.0 * MR_DT)
+        end
+        -- A jump let go early stays low.
+        if not in_.jump and p.jumped and p.vy > 2.2 then p.vy -= 12.0 * MR_DT end
+        p.air += MR_DT
+    end
+    oldx = p.x
+    oldz = p.z
+    if mr_push_out(w, p.x + p.vx * MR_DT, p.z + p.vz * MR_DT, p.y, MR_FOOT_R, MR_STEP_UP) then
+        along = p.vx * mr_out_nx + p.vz * mr_out_nz
+        if along < 0.0 then
+            p.vx -= mr_out_nx * along
+            p.vz -= mr_out_nz * along
+        end
+    end
+    if mr_cave_now == 0 and p.y + MR_STEP_UP < mr_rv.y + MR_DECK and mr_push_round(mr_rv.x, mr_rv.z, 1.45 + MR_FOOT_R) then mr_push_out(w, mr_out_x, mr_out_z, p.y, MR_FOOT_R, MR_STEP_UP) end
+    p.x <- mr_out_x
+    p.z <- mr_out_z
+    g = mr_support(w, p.x, p.z, p.y)
+    if p.ground then
+        if g >= p.y - 0.34 then
+            p.y <- g
+        else
+            p.ground <- false
+            p.vy <- 0.0
+        end
+    else
+        p.vy -= MR_GRAVITY * MR_DT
+        p.y += p.vy * MR_DT
+        if mr_cave_now != 0 then
+            -- The helmet keeps off the roof.
+            most = mr_room_roof(p.x, p.z) - 2.0
+            if p.y > most then
+                p.y <- mr_maxf(most, g)
+                p.vy <- mr_minf(p.vy, 0.0)
+            end
+        end
+        if p.y <= g then
+            p.y <- g
+            p.ground <- true
+            p.dip <- mr_clampf(-p.vy * 0.07, 0.0, 0.34)
+            mr_event(MR_EV_LAND, -p.vy)
+            p.vy <- 0.0
+        end
+    end
+    dx = p.x - oldx
+    dz = p.z - oldz
+    went = float.sqrt(dx * dx + dz * dz)
+    if going then p.yaw <- mr_wrap(p.yaw + mr_wrap(mr_atan2(wx, wz) - p.yaw) * 12.0 * MR_DT) end
+    var gait = 0.0
+    if p.ground then gait <- mr_minf(went / MR_DT / MR_WALK, 1.6) end
+    p.gait += (gait - p.gait) * 10.0 * MR_DT
+    if not p.ground or went < 0.004 then return end
+    half = mr_floorf(p.phase / MR_PI)
+    p.phase += went * (2.35 - 0.45 * p.gait)
+    now = mr_floorf(p.phase / MR_PI)
+    if now == half then return end
+    -- A foot comes down twice in a swing, left and right in turn.
+    if p.phase > 1000.0 * MR_TAU then p.phase -= 1000.0 * MR_TAU end
+    var kind: u64 = 2
+    var side = 0.15
+    if mr_floorf(now / 2.0) * 2.0 == now then
+        kind <- 1
+        side <- -0.15
+    end
+    if g - mr_ground(w, p.x, p.z) < 0.05 then mr_mark_add(p.x + mr_cos(p.yaw) * side, p.z - mr_sin(p.yaw) * side, p.yaw, kind) end
+    mr_event(MR_EV_STEP, p.gait)
+end
+
+-- Remembers where the rover stood well, some metres apart; (gx, gz) is the ground's rise there.
+proc mr_safe_note(gx: f64, gz: f64) in any
+    r = &mr_rv
+    if gx * gx + gz * gz > 0.14 then return end
+    last = (r.safes + MR_SAFE - 1) % MR_SAFE
+    if r.safes > 0 and not mr_far(r.x, r.z, r.safe_x[last], r.safe_z[last], 5.0) then return end
+    r.safe_x[r.safes % MR_SAFE] <- r.x
+    r.safe_z[r.safes % MR_SAFE] <- r.z
+    r.safes += 1
+end
+
+-- Whether the rover can stand at (x, z): inside the basin, on gentle ground and off every solid thing.
+proc mr_rover_fits(w: @MrWorld, x: f64, z: f64) -> bool in any
+    if x < MR_MARGIN + 5.0 or z < MR_MARGIN + 5.0 or x > MR_SPAN - MR_MARGIN - 5.0 or z > MR_SPAN - MR_MARGIN - 5.0 then return false end
+    var gx = 0.0
+    var gz = 0.0
+    mr_rise(w, x, z, &gx, &gz)
+    if gx * gx + gz * gz > 0.12 then return false end
+    return not mr_push_out(w, x, z, mr_ground(w, x, z), MR_ROVER_R + 0.5, 0.55)
+end
+
+-- Frees the rover: it winches itself to the newest place it stood well at that lies off, or else to free ground near by.
+proc mr_rover_free(w: @MrWorld) in any
+    r = &mr_rv
+    r.from_x <- r.x
+    r.from_z <- r.z
+    r.free_t <- 1.5
+    r.v <- 0.0
+    r.vy <- 0.0
+    mr_event(MR_EV_FREE, 0.0)
+    for k in 0 .. MR_SAFE do
+        if r.safes == 0 then break end
+        r.safes -= 1
+        i = r.safes % MR_SAFE
+        if mr_far(r.x, r.z, r.safe_x[i], r.safe_z[i], 3.0) and mr_rover_fits(w, r.safe_x[i], r.safe_z[i]) then
+            r.free_x <- r.safe_x[i]
+            r.free_z <- r.safe_z[i]
+            return
+        end
+    end
+    for k in 0 .. 60 do
+        a = mr_range(&mr_walk_rng, 0.0, MR_TAU)
+        d = 5.0 + k as f64 * 0.9
+        x = r.x + mr_sin(a) * d
+        z = r.z + mr_cos(a) * d
+        if mr_rover_fits(w, x, z) then
+            r.free_x <- x
+            r.free_z <- z
+            return
+        end
+    end
+    r.free_x <- w.base_x + 6.0
+    r.free_z <- w.base_z - 5.0
+end
+
+-- The part of the rover's step while it winches itself free.
+proc mr_rover_winch(w: @MrWorld) in any
+    r = &mr_rv
+    r.free_t -= MR_DT
+    t = mr_soft(1.0 - r.free_t / 1.5)
+    r.x <- mr_lerpf(r.from_x, r.free_x, t)
+    r.z <- mr_lerpf(r.from_z, r.free_z, t)
+    mr_wheels(w)
+    r.y <- mr_wheel_mean(w)
+    mr_rover_lean(0.1)
+    r.ground <- true
+    r.held_x <- r.x
+    r.held_z <- r.z
+    r.held_t <- 0.0
+    r.held_w <- 0
+    mr_mark_x <- r.x
+    mr_mark_z <- r.z
+end
+
+-- The rover's speed and heading for this tick; (gx, gz) is the ground's rise under it.
+proc mr_rover_push(throttle: f64, steer: f64, brake: bool, gx: f64, gz: f64) in any
+    r = &mr_rv
+    r.steer <- mr_toward(r.steer, steer, 4.5 * MR_DT)
+    if not r.ground then return end
+    if brake then
+        r.v <- mr_toward(r.v, 0.0, 16.0 * MR_DT)
+    elif throttle != 0.0 then
+        -- The steeper the way, the slower; from mr_climb on the wheels find no hold.
+        var way = gx * mr_sin(r.yaw) + gz * mr_cos(r.yaw)
+        var top = MR_DRIVE
+        if throttle < 0.0 then
+            way <- -way
+            top <- MR_DRIVE * 0.45
+        end
+        if way > 0.0 then
+            top <- top * mr_clampf((mr_climb - way) / 0.30, 0.0, 1.0)
+        else
+            top <- top * (1.0 + mr_minf(-way, 0.5) * 0.4)
+        end
+        want = throttle * top
+        var push = 7.5
+        if want * r.v < 0.0 or mr_absf(want) < mr_absf(r.v) then push <- 11.0 end
+        r.v <- mr_toward(r.v, want, push * MR_DT)
+    else
+        r.v <- mr_toward(r.v, 0.0, 5.0 * MR_DT)
+    end
+    bend = 0.24 / (1.0 + r.v * r.v * 0.021)
+    r.yaw <- mr_wrap(r.yaw + r.steer * bend * r.v * MR_DT)
+    -- Standing, its wheels turn it on the spot.
+    if mr_absf(r.v) < 1.2 and throttle == 0.0 then r.yaw <- mr_wrap(r.yaw + r.steer * 1.3 * MR_DT) end
+end
+
+-- The rover's height for this tick: on the ground, or in the air where the ground falls away faster than it does.
+proc mr_rover_height(w: @MrWorld) in any
+    r = &mr_rv
+    mr_wheels(w)
+    y = mr_wheel_mean(w)
+    if r.ground then
+        fall = r.y + r.vy * MR_DT - MR_GRAVITY * MR_DT * MR_DT
+        if fall > y + 0.03 then
+            r.ground <- false
+            r.y <- fall
+            r.vy -= MR_GRAVITY * MR_DT
+        else
+            r.vy <- mr_clampf((y - r.y) / MR_DT, -9.0, 6.0)
+            r.y <- y
+        end
+    else
+        r.vy -= MR_GRAVITY * MR_DT
+        r.y += r.vy * MR_DT
+        if r.y <= y then
+            if r.vy < -1.2 then mr_event(MR_EV_DROP, -r.vy) end
+            r.y <- y
+            r.vy <- 0.0
+            r.ground <- true
+        end
+    end
+    if r.ground then mr_rover_lean(0.15) end
+end
+
+-- Notices a rover that wants to go and stays in a small pocket: both ways tried for four seconds, or one of them for six, and it frees itself.
+proc mr_rover_held(w: @MrWorld, throttle: f64) in any
+    r = &mr_rv
+    if mr_absf(throttle) <= 0.5 then return end
+    if mr_far(r.x, r.z, r.held_x, r.held_z, MR_POCKET) then
+        r.held_x <- r.x
+        r.held_z <- r.z
+        r.held_t <- 0.0
+        r.held_w <- 0
+        return
+    end
+    r.held_t += MR_DT
+    if throttle > 0.0 then r.held_w <- r.held_w | 1 else r.held_w <- r.held_w | 2 end
+    if (r.held_w == 3 and r.held_t > 4.0) or r.held_t > 6.0 then mr_rover_free(w) end
+end
+
+-- Takes the rover's step: throttle and steer from -1 to 1 and the brake; slopes, rocks and the edge of a fall do the rest.
+proc mr_rover_step(w: @MrWorld, throttle: f64, steer: f64, brake: bool) in any
+    r = &mr_rv
+    if r.free_t > 0.0 then
+        mr_rover_winch(w)
+        return
+    end
+    var gx = 0.0
+    var gz = 0.0
+    mr_rise(w, r.x, r.z, &gx, &gz)
+    if r.ground then mr_safe_note(gx, gz) end
+    mr_rover_push(throttle, steer, brake, gx, gz)
+    s = mr_sin(r.yaw)
+    c = mr_cos(r.yaw)
+    var nx = r.x + s * r.v * MR_DT
+    var nz = r.z + c * r.v * MR_DT
+    steep = gx * gx + gz * gz
+    if r.ground and steep > 0.5 then
+        -- On ground this steep it slides down slowly.
+        m = float.sqrt(steep)
+        nx -= gx / m * 1.6 * MR_DT
+        nz -= gz / m * 1.6 * MR_DT
+    end
+    if mr_push_out(w, nx, nz, r.y, MR_ROVER_R, 0.55) then
+        against = (s * mr_out_nx + c * mr_out_nz) * r.v
+        if against < 0.0 then
+            if mr_absf(r.v) > 3.0 then mr_event(MR_EV_BUMP, mr_absf(r.v)) end
+            -- It turns along what it pushes against, so that it slides off instead of standing before it.
+            var aside = c * mr_out_nx - s * mr_out_nz
+            if mr_absf(aside) < 0.15 then
+                if aside < 0.0 then aside <- -0.15 else aside <- 0.15 end
+            end
+            if r.v < 0.0 then aside <- -aside end
+            r.yaw <- mr_wrap(r.yaw + aside * 1.5 * MR_DT)
+            r.v <- r.v * (1.0 - mr_minf(1.0, mr_absf(s * mr_out_nx + c * mr_out_nz) * 1.2))
+        end
+    end
+    if mr_out_x <= MR_MARGIN or mr_out_z <= MR_MARGIN or mr_out_x >= MR_SPAN - MR_MARGIN or mr_out_z >= MR_SPAN - MR_MARGIN then r.v <- r.v * 0.9 end
+    r.x <- mr_out_x
+    r.z <- mr_out_z
+    mr_rover_height(w)
+    r.spin <- mr_wrap(r.spin + r.v * MR_DT / 0.42)
+    if r.ground and mr_far(r.x, r.z, mr_mark_x, mr_mark_z, 1.1) then
+        mr_mark_add(r.x, r.z, r.yaw, 0)
+        mr_mark_x <- r.x
+        mr_mark_z <- r.z
+    end
+    mr_rover_held(w, throttle)
+end
+
+-- The rover is called and comes by itself.
+proc mr_call() in any
+    r = &mr_rv
+    r.coming <- true
+    r.far <- 1.0e9
+    r.far_t <- 0.0
+    r.trip <- 0.0
+    r.hops <- 0
+    r.back_t <- 0.0
+    mr_event(MR_EV_CALL, 0.0)
+end
+
+-- Sets the coming rover on free ground out of the camera's sight, the nearer to the figure the more often it did not get through.
+proc mr_hop_near(w: @MrWorld) in any
+    r = &mr_rv
+    r.hops += 1
+    r.far_t <- 0.0
+    r.trip <- 0.0
+    r.far <- 1.0e9
+    r.back_t <- 0.0
+    for k in 0 .. 60 do
+        a = mr_eye.yaw + MR_PI + mr_range(&mr_walk_rng, -1.5, 1.5)
+        var d = mr_range(&mr_walk_rng, 26.0, 46.0)
+        if r.hops > 1 or k > 30 then d <- mr_range(&mr_walk_rng, 9.0, 18.0) end
+        x = mr_me.x + mr_sin(a) * d
+        z = mr_me.z + mr_cos(a) * d
+        if mr_rover_fits(w, x, z) then
+            mr_rover_place(w, x, z, mr_atan2(mr_me.x - x, mr_me.z - z))
+            return
+        end
+    end
+end
+
+-- The called rover's own driving: towards the figure, back and aside when something stops it, from elsewhere when it gets no nearer, and at rest beside the figure.
+proc mr_come_step(w: @MrWorld) in any
+    r = &mr_rv
+    dx = mr_me.x - r.x
+    dz = mr_me.z - r.z
+    d = float.sqrt(dx * dx + dz * dz)
+    if d < MR_CALL_STOP or r.hops > 5 then
+        r.coming <- false
+        if d < MR_CALL_STOP then mr_event(MR_EV_COME, 0.0) else mr_event(MR_EV_LOST, 0.0) end
+        mr_rover_step(w, 0.0, 0.0, true)
+        return
+    end
+    if d > MR_CALL_FAR then
+        mr_hop_near(w)
+        mr_rover_step(w, 0.0, 0.0, true)
+        return
+    end
+    r.far_t += MR_DT
+    r.trip += MR_DT
+    if r.far_t > 3.0 then
+        if d > r.far - 3.0 or r.trip > MR_TRIP then
+            mr_hop_near(w)
+            return
+        end
+        r.far <- d
+        r.far_t <- 0.0
+    end
+    turn = mr_wrap(mr_atan2(dx, dz) - r.yaw)
+    if r.back_t > 0.0 then
+        r.back_t -= MR_DT
+        var away = 0.9
+        if turn > 0.0 then away <- -0.9 end
+        mr_rover_step(w, -0.8, away, false)
+        return
+    end
+    var gas = mr_clampf((d - 3.0) / 14.0, 0.25, 0.95)
+    if mr_absf(turn) > 0.7 then gas <- 0.3 end
+    -- It stops and turns on the spot first where the way round would lead past the figure.
+    sharp = mr_absf(turn) > 1.6 or (mr_absf(turn) > 0.35 and d < 16.0)
+    if sharp then gas <- 0.0 end
+    had = mr_ev_n
+    mr_rover_step(w, gas, mr_clampf(turn * 1.8, -1.0, 1.0), sharp and mr_absf(r.v) > 1.0)
+    for i in had .. mr_ev_n do
+        if mr_ev_kind[i] == MR_EV_BUMP then r.back_t <- 0.8 end
+    end
+end
+
+-- Whether the rover is near enough to get in.
+proc mr_at_rover() -> bool in any
+    r = &mr_rv
+    return mr_cave_now == 0 and mr_mode == MR_M_FOOT and r.free_t <= 0.0 and mr_absf(r.v) < 3.0 and mr_absf(mr_me.y - r.y) < 3.0 and not mr_far(mr_me.x, mr_me.z, r.x, r.z, MR_REACH)
+end
+
+-- Whether the figure stands at the door of the dwelling dome.
+proc mr_at_door(w: @MrWorld) -> bool in any
+    return mr_mode == MR_M_FOOT and not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z + 2.6, 2.8)
+end
+
+-- Chooses where the figure steps off: left, right, behind or before the rover, else on top of it.
+proc mr_out_spot(w: @MrWorld) in any
+    r = &mr_rv
+    for i in 0 .. 8 do
+        a = r.yaw - MR_HALF_PI + MR_PI * (i & 1) as f64 + (i >> 1) as f64 * 0.7
+        x = r.x + mr_sin(a) * 2.4
+        z = r.z + mr_cos(a) * 2.4
+        if x < MR_MARGIN or z < MR_MARGIN or x > MR_SPAN - MR_MARGIN or z > MR_SPAN - MR_MARGIN then continue end
+        y = mr_ground(w, x, z)
+        if y > r.y + 2.2 or mr_push_out(w, x, z, y, MR_FOOT_R, MR_STEP_UP) then continue end
+        mr_hop_x <- x
+        mr_hop_y <- y
+        mr_hop_z <- z
+        return
+    end
+    mr_hop_x <- r.x
+    mr_hop_y <- r.y + MR_DECK
+    mr_hop_z <- r.z
+end
+
+-- Keeps the figure on the rover's seat.
+proc mr_sit() in any
+    p = &mr_me
+    r = &mr_rv
+    p.x <- r.x - mr_sin(r.yaw) * 0.25
+    p.y <- r.y + 0.62
+    p.z <- r.z - mr_cos(r.yaw) * 0.25
+    p.yaw <- r.yaw
+    p.gait <- 0.0
+    p.dip <- 0.0
+    p.vx <- 0.0
+    p.vy <- 0.0
+    p.vz <- 0.0
+    p.ground <- true
+end
+
+-- Puts the figure a share t of its hop between the place it comes from or goes to and the seat, in a low bow.
+proc mr_hop(t: f64) in any
+    mr_sit()
+    p = &mr_me
+    p.x <- mr_lerpf(mr_hop_x, p.x, t)
+    p.y <- mr_lerpf(mr_hop_y, p.y, t) + 2.2 * t * (1.0 - t)
+    p.z <- mr_lerpf(mr_hop_z, p.z, t)
+end
+
+-- Whether the point (x, y, z) lies inside a large thing of the base or a rock as tall as a man, where the camera may not be.
+proc mr_eye_blocked(w: @MrWorld, x: f64, y: f64, z: f64) -> bool in any
+    if mr_cave_now != 0 then return mr_room_shuts(x, y, z) end
+    for i in 0 .. mr_solids do
+        s = &mr_solid[i]
+        if s.r < 1.2 then continue end
+        dx = x - s.x
+        dz = z - s.z
+        d2 = dx * dx + dz * dz
+        if d2 < (s.r + 0.3) * (s.r + 0.3) and y < mr_solid_top(s, float.sqrt(d2)) + 0.3 then return true end
+    end
+    for i in 0 .. mr_talls do
+        s = &mr_tall[i]
+        if y < s.y + s.h + 0.3 and not mr_far(x, z, s.x, s.z, s.r + 0.3) then return true end
+    end
+    t = mr_tile_of(z) * MR_TILES + mr_tile_of(x)
+    for i in w.tile[t] as u64 .. w.tile[t + 1] as u64 do
+        k = &w.rock[i]
+        if k.size as f64 < 1.6 then continue end
+        dx = x - k.x as f64
+        dz = z - k.z as f64
+        d2 = dx * dx + dz * dz
+        r = mr_rock_radius(k) + 0.2
+        if d2 < r * r and y < mr_rock_top(k, float.sqrt(d2)) + 0.2 then return true end
+    end
+    return false
+end
+
+-- Moves the camera: it follows softly, stays a metre above the ground and in front of what stands in its way.
+proc mr_eye_step(w: @MrWorld) in any
+    e = &mr_eye
+    ox = e.at_x
+    oy = e.at_y
+    oz = e.at_z
+    mr_eye_aim()
+    if not mr_far(ox, oz, e.at_x, e.at_z, 12.0) then
+        e.at_x <- ox + (e.at_x - ox) * 0.28
+        e.at_z <- oz + (e.at_z - oz) * 0.28
+        e.at_y <- oy + (e.at_y - oy) * 0.14
+    end
+    var want = 6.0
+    if mr_mode == MR_M_RIDE or mr_mode == MR_M_IN then want <- 11.0 end
+    if mr_cave_now != 0 then want <- 5.2 end
+    -- Looking up, the camera comes closer, so that the sky is free.
+    if e.want_pitch > 0.0 then want <- want * (1.0 - e.want_pitch * 0.8) end
+    sy = mr_sin(e.want_yaw)
+    cy = mr_cos(e.want_yaw)
+    sp = mr_sin(e.want_pitch)
+    cp = mr_cos(e.want_pitch)
+    var room = want
+    var d = 0.9
+    while d < want do
+        if mr_eye_blocked(w, e.at_x - sy * cp * d, e.at_y + 0.3 - sp * d, e.at_z - cy * cp * d) then
+            room <- mr_maxf(d - 0.4, 0.9)
+            break
+        end
+        d += 0.45
+    end
+    if room < e.dist then e.dist += (room - e.dist) * 0.35 else e.dist <- mr_toward(e.dist, room, 7.0 * MR_DT) end
+    e.x <- mr_clampf(e.at_x - sy * cp * e.dist, 8.0, MR_SPAN - 8.0)
+    e.z <- mr_clampf(e.at_z - cy * cp * e.dist, 8.0, MR_SPAN - 8.0)
+    if mr_cave_now != 0 then
+        -- With the back to a wall it stands beside the figure rather than in the rock.
+        mr_room_hold(e.x, e.z, 0.4)
+        e.x <- mr_out_x
+        e.z <- mr_out_z
+    end
+    y = e.at_y + 0.3 - sp * e.dist
+    -- The lift that keeps the line of sight over the ground between.
+    var lift = mr_maxf(mr_ground(w, e.x, e.z) + 1.0 - y, 0.0)
+    for k in 1 .. 4 do
+        t = k as f64 * 0.25
+        g = mr_ground(w, mr_lerpf(e.at_x, e.x, t), mr_lerpf(e.at_z, e.z, t)) + 0.5 - mr_lerpf(e.at_y, y, t)
+        lift <- mr_maxf(lift, g / t)
+    end
+    e.y <- y + lift
+    if mr_cave_now != 0 then e.y <- mr_minf(e.y, mr_room_roof(e.x, e.z) - 0.3) end
+    e.yaw <- e.want_yaw
+    -- Looking down it aims at the figure, looking up where the hand points; both a little higher than the middle.
+    aim = mr_atan2(e.at_y - e.y, mr_maxf(cp * e.dist, 0.4))
+    e.pitch <- mr_lerpf(aim, e.want_pitch, mr_soft(e.want_pitch / 0.22 + 0.2)) + 0.12
+end
+
+-- The room in a cave around the point before the figure, aside of where the hand looks by an angle: metres to the next wall, or less than none where something stands.
+proc mr_feel(aside: f64) -> f64 in any
+    a = mr_eye.want_yaw + aside
+    var x = mr_me.x + mr_sin(a) * 2.4
+    var z = mr_me.z + mr_cos(a) * 2.4
+    mr_out_x <- x
+    mr_out_z <- z
+    if mr_room_push(mr_me.y, MR_FOOT_R, MR_STEP_UP) then
+        x -= mr_out_x
+        z -= mr_out_z
+        return -float.sqrt(x * x + z * z)
+    end
+    return mr_room_clear(x, z)
+end
+
+-- The hand's part of the camera, and its swing behind the figure or the rover when the hand rests.
+proc mr_eye_turn(in_: @MrInput) in any
+    e = &mr_eye
+    e.want_yaw <- mr_wrap(e.want_yaw + in_.look_x)
+    e.want_pitch <- mr_clampf(e.want_pitch + in_.look_y, -1.05, 0.75)
+    e.idle += MR_DT
+    if in_.look_x != 0.0 or in_.look_y != 0.0 then e.idle <- 0.0 end
+    if mr_mode == MR_M_RIDE then
+        v = mr_absf(mr_rv.v)
+        if e.idle > 0.9 and v > 1.0 then
+            pace = mr_minf(v / 5.0, 1.0) * mr_minf((e.idle - 0.9) * 2.0, 1.0)
+            if mr_rv.v > 0.0 then e.want_yaw <- mr_wrap(e.want_yaw + mr_wrap(mr_rv.yaw - e.want_yaw) * 2.6 * pace * MR_DT) end
+            e.want_pitch += (-0.20 - e.want_pitch) * 1.2 * pace * MR_DT
+        end
+    elif mr_mode == MR_M_FOOT and mr_cave_now != 0 and in_.ahead > 0.3 then
+        -- In a cave it turns to the side with more room before the figure walks against a wall, so that walking ahead follows the passage.
+        if e.idle > 0.4 then
+            room = mr_feel(0.0)
+            left = mr_feel(-0.75)
+            right = mr_feel(0.75)
+            if room < 1.0 then
+                var to = 1.0
+                if left > right then to <- -1.0 end
+                e.want_yaw <- mr_wrap(e.want_yaw + to * (1.0 - mr_maxf(room, 0.0)) * 1.9 * mr_minf((e.idle - 0.4) * 2.0, 1.0) * MR_DT)
+            end
+        end
+    elif mr_mode == MR_M_FOOT and e.idle > 1.4 and mr_me.gait > 0.3 then
+        err = mr_wrap(mr_me.yaw - e.want_yaw)
+        if mr_absf(err) < 2.3 then
+            pace = mr_minf((e.idle - 1.4) * 1.5, 1.0) * mr_me.gait
+            e.want_yaw <- mr_wrap(e.want_yaw + err * 0.85 * pace * MR_DT)
+            e.want_pitch += (-0.20 - e.want_pitch) * 0.5 * pace * MR_DT
+        end
+    end
+end
+
+-- The rover's head looks where it drives, or at the figure near by.
+proc mr_head_step() in any
+    r = &mr_rv
+    var to = r.steer * 0.5
+    var nod = 0.0
+    if mr_mode == MR_M_FOOT and not mr_far(mr_me.x, mr_me.z, r.x, r.z, 28.0) then
+        dx = mr_me.x - r.x
+        dz = mr_me.z - r.z
+        to <- mr_clampf(mr_wrap(mr_atan2(dx, dz) - r.yaw), -2.4, 2.4)
+        nod <- mr_clampf((mr_me.y + 0.5 - r.y - 1.0) / (float.sqrt(dx * dx + dz * dz) + 2.0), -0.5, 0.7)
+    end
+    r.head += (to - r.head) * 4.0 * MR_DT
+    r.nod += (nod - r.nod) * 4.0 * MR_DT
+end
+
+-- Lets secs seconds of play pass at a pace; by night the hours go faster.
+proc mr_time_step(secs: f64, pace: f64) in any
+    var k = MR_HOURS * pace
+    if mr_hour >= 22.0 or mr_hour < 5.0 then k <- k * MR_NIGHT_PACE end
+    mr_hour += secs * k
+    if mr_hour >= 24.0 then
+        mr_hour -= 24.0
+        mr_day += 1
+    end
+end
+
+-- One tick of the movement from the player's wishes.
+proc mr_step(w: @MrWorld, in_: @MrInput) in any
+    mr_eye_turn(in_)
+    match mr_mode
+    case MR_M_FOOT then
+        mr_walk_step(w, in_)
+        -- The rover waits outside a cave as it stands.
+        if mr_cave_now != 0 then
+            mr_eye_step(w)
+            return
+        end
+        if mr_rv.coming and mr_rv.free_t <= 0.0 then mr_come_step(w) else mr_rover_step(w, 0.0, 0.0, true) end
+        if in_.call and mr_rv.free_t <= 0.0 then mr_call() end
+        if mr_want_in > 0.0 then mr_want_in -= MR_DT end
+        if in_.use_it and mr_rv.coming then mr_want_in <- MR_WANT_SECS end
+        if (in_.use_it or mr_want_in > 0.0) and mr_at_rover() then
+            mr_want_in <- 0.0
+            mr_rv.coming <- false
+            mr_mode <- MR_M_IN
+            mr_mode_t <- 0.0
+            mr_hop_x <- mr_me.x
+            mr_hop_y <- mr_me.y
+            mr_hop_z <- mr_me.z
+            mr_event(MR_EV_IN, 0.0)
+        end
+    case MR_M_IN then
+        mr_rover_step(w, 0.0, 0.0, true)
+        mr_mode_t += MR_DT
+        mr_hop(mr_soft(mr_mode_t / MR_IN_SECS))
+        if mr_mode_t >= MR_IN_SECS then
+            mr_mode <- MR_M_RIDE
+            mr_want_out <- false
+        end
+    case MR_M_RIDE then
+        if in_.use_it then mr_want_out <- true end
+        if mr_want_out then mr_rover_step(w, 0.0, 0.0, true) else mr_rover_step(w, in_.ahead, in_.side, in_.jump) end
+        mr_sit()
+        if mr_want_out and mr_rv.ground and mr_rv.free_t <= 0.0 and mr_absf(mr_rv.v) < 0.5 then
+            mr_out_spot(w)
+            mr_want_out <- false
+            mr_mode <- MR_M_OUT
+            mr_mode_t <- 0.0
+            mr_event(MR_EV_OUT, 0.0)
+        end
+    else
+        mr_rover_step(w, 0.0, 0.0, true)
+        mr_mode_t += MR_DT
+        mr_hop(1.0 - mr_soft(mr_mode_t / MR_OUT_SECS))
+        if mr_mode_t >= MR_OUT_SECS then
+            mr_mode <- MR_M_FOOT
+            mr_walker_place(w, mr_hop_x, mr_hop_z, mr_me.yaw)
+            mr_me.y <- mr_maxf(mr_me.y, mr_hop_y)
+        end
+    end
+    mr_head_step()
+    mr_eye_step(w)
+end
+
+-- What the picture needs of the figure, the rover and the camera, so that a frame between two ticks can show them between two places.
+const MR_POSE: u64 = 28
+
+proc mr_pose_take(a: @f64) in any
+    p = &mr_me
+    r = &mr_rv
+    e = &mr_eye
+    -- The first four are angles.
+    a[0] <- p.yaw
+    a[1] <- r.yaw
+    a[2] <- r.spin
+    a[3] <- e.yaw
+    a[4] <- p.x
+    a[5] <- p.y
+    a[6] <- p.z
+    a[7] <- p.phase
+    a[8] <- p.gait
+    a[9] <- p.dip
+    a[10] <- p.air
+    a[11] <- r.x
+    a[12] <- r.y
+    a[13] <- r.z
+    a[14] <- r.tilt
+    a[15] <- r.roll
+    a[16] <- r.head
+    a[17] <- r.nod
+    for i in 0 .. 6 do a[18 + i] <- r.wheel[i] end
+    a[24] <- e.x
+    a[25] <- e.y
+    a[26] <- e.z
+    a[27] <- e.pitch
+end
+
+proc mr_pose_give(a: @f64) in any
+    p = &mr_me
+    r = &mr_rv
+    e = &mr_eye
+    p.yaw <- a[0]
+    r.yaw <- a[1]
+    r.spin <- a[2]
+    e.yaw <- a[3]
+    p.x <- a[4]
+    p.y <- a[5]
+    p.z <- a[6]
+    p.phase <- a[7]
+    p.gait <- a[8]
+    p.dip <- a[9]
+    p.air <- a[10]
+    r.x <- a[11]
+    r.y <- a[12]
+    r.z <- a[13]
+    r.tilt <- a[14]
+    r.roll <- a[15]
+    r.head <- a[16]
+    r.nod <- a[17]
+    for i in 0 .. 6 do r.wheel[i] <- a[18 + i] end
+    e.x <- a[24]
+    e.y <- a[25]
+    e.z <- a[26]
+    e.pitch <- a[27]
+end
+
+-- The pose a share t of the way from a to b into out; a figure, a rover or a camera set elsewhere in one tick does not glide there.
+proc mr_pose_mix(a: @f64, b: @f64, t: f64, out: @f64) in any
+    for i in 0 .. 4 do out[i] <- a[i] + mr_wrap(b[i] - a[i]) * t end
+    for i in 4 .. MR_POSE do out[i] <- a[i] + (b[i] - a[i]) * t end
+    if mr_far(a[4], a[6], b[4], b[6], 3.0) then
+        for i in 4 .. 11 do out[i] <- b[i] end
+    end
+    if mr_far(a[11], a[13], b[11], b[13], 3.0) then
+        for i in 11 .. 24 do out[i] <- b[i] end
+        out[1] <- b[1]
+    end
+    if mr_far(a[24], a[26], b[24], b[26], 3.0) then
+        for i in 24 .. MR_POSE do out[i] <- b[i] end
+        out[3] <- b[3]
+    end
+end

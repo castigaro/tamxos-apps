@@ -1,0 +1,502 @@
+-- TamX Mars' rules put together: a new stay, what every tick brings beside the movement, what the E key does where the figure stands, the night that passes and the way home when the energy is out; what happened goes as tidings to whoever shows it. It uses no services, so the bot and the host tests play with the same procedures as the window.
+
+use "traces.tmxl"
+
+-- What E would do here.
+const MR_U_NOTHING: u64 = 0
+const MR_U_FIND: u64 = 1
+const MR_U_JOB: u64 = 2
+const MR_U_TALE: u64 = 3
+const MR_U_LAB: u64 = 4
+const MR_LAB_NEAR: f64 = 2.6
+
+-- The tidings with their number: a find taken (its kind), the cargo full, too dark, pieces unloaded, a keepsake new on the shelf, a job's step, a job done, a story job done, a region that takes energy, the finds a scan saw, a lost probe seen, an event that waits, little energy, none left, a new morning (its weather), and the station finished.
+const MR_TI_TAKEN: u64 = 1
+const MR_TI_FULL: u64 = 2
+const MR_TI_DARK: u64 = 3
+const MR_TI_STORED: u64 = 4
+const MR_TI_KEEP: u64 = 5
+const MR_TI_STEP: u64 = 6
+const MR_TI_JOB: u64 = 7
+const MR_TI_TALE: u64 = 8
+const MR_TI_STRAIN: u64 = 9
+const MR_TI_SCAN: u64 = 10
+const MR_TI_PROBE: u64 = 11
+const MR_TI_EVENT: u64 = 12
+const MR_TI_LOW: u64 = 13
+const MR_TI_TIRED: u64 = 14
+const MR_TI_MORNING: u64 = 15
+const MR_TI_STATION: u64 = 16
+-- And what is new at the place of the stones, a sign of the others noticed (its kind), a wonder seen, and a wish fulfilled.
+const MR_TI_STONES: u64 = 17
+const MR_TI_SIGN: u64 = 18
+const MR_TI_WONDER: u64 = 19
+const MR_TI_WISH: u64 = 20
+const MR_TIDINGS: u64 = 48
+-- The hint that stands in the book from the start: stone spun with green sand, both close to the base.
+const MR_FIRST_HINT: u64 = 5
+-- The hundredths at which the energy counts as low.
+const MR_LOW: f64 = 15.0
+-- The goal of the story beside the board's jobs, and the word that shows no goal.
+const MR_GOAL_TALE: u64 = 3
+const MR_GOAL_OFF: u64 = 4
+-- How far one sees the land for the map.
+const MR_MAP_SIGHT: f64 = 120.0
+
+static mr_ti_kind : [u64; MR_TIDINGS]
+static mr_ti_v : [u64; MR_TIDINGS]
+static mr_ti_n : u64
+-- What mr_use_here found: the find, the job or the story job.
+static mr_use_at : u64
+static mr_strained : u64
+static mr_was_low : bool
+static mr_beat : u64
+static mr_gone_drive : f64
+static mr_gone_walk : f64
+
+proc mr_tell(kind: u64, v: u64) in any
+    if mr_ti_n >= MR_TIDINGS then return end
+    mr_ti_kind[mr_ti_n] <- kind
+    mr_ti_v[mr_ti_n] <- v
+    mr_ti_n += 1
+end
+
+-- What follows once a world stands: its ways, its finds and the story's places.
+proc mr_world_fill(w: @MrWorld) in any
+    mr_talls <- 0
+    mr_base_make(w)
+    mr_ways_make(w)
+    mr_finds_make(w)
+    mr_tales_make(w)
+    mr_sights_make(w)
+    mr_mouths_make(w)
+end
+
+-- Makes the figure, the rover and the base follow the numbers of the stay, after a start or a saved world.
+proc mr_stay_use(w: @MrWorld) in any
+    mr_ups_use()
+    mr_station_solids(w)
+    mr_weather <- mr_weather_of(w.seed, mr_day)
+    mr_trace_fresh()
+    mr_sign_use(w)
+    mr_tower_look(w, mr_day)
+    mr_probe.on <- false
+    mr_scan_t <- 0.0
+    mr_scan_n <- 0
+    mr_ev_now <- MR_NONE
+    mr_ti_n <- 0
+    mr_strained <- MR_REGIONS
+    mr_was_low <- mr_energy() < MR_LOW
+    mr_beat <- 0
+    mr_gone_drive <- 0.0
+    mr_gone_walk <- 0.0
+end
+
+-- Begins a new stay on a world that mr_start just entered, on a local date and on the day that mr_day holds.
+proc mr_stay_new(w: @MrWorld, today: u64) in any
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    mr_g[MR_G_ENERGY] <- MR_FULL
+    mr_g[MR_G_TALE_FROM] <- mr_day
+    mr_bit_set(MR_G_HINTS, MR_FIRST_HINT)
+    mr_night_mark(today)
+    mr_stay_use(w)
+    mr_morning(w)
+    mr_ti_n <- 0
+end
+
+-- A new morning: the weather, what the station gives, the board and the hour of the day's event.
+proc mr_morning(w: @MrWorld) in any
+    day = mr_day
+    mr_g[MR_G_MORNING] <- day
+    -- Yesterday's job is gone from the board, so the goal is the story again.
+    if mr_g[MR_G_GOAL] != MR_GOAL_OFF then mr_g[MR_G_GOAL] <- 0 end
+    mr_weather <- mr_weather_of(w.seed, day)
+    var night = MR_WE_CLEAR
+    if day > 1 then night <- mr_weather_of(w.seed, day - 1) end
+    mr_station_morning(w, day, night == MR_WE_AURORA or night == MR_WE_STARS)
+    mr_board_make(w, day, mr_weather == MR_WE_STORM)
+    mr_ev_morning(w.seed, day)
+    laid = mr_g[MR_G_STONES]
+    mr_trace_morning(w, day)
+    mr_wish_morning(w.seed, day)
+    mr_tell(MR_TI_MORNING, mr_weather)
+    if laid != 0 and mr_g[MR_G_STONES] != laid then mr_tell(MR_TI_STONES, mr_g[MR_G_STONES]) end
+end
+
+-- The player comes back on a date: what happened in the night, and what it left to see; its number, or MR_NONE.
+proc mr_night_pass(w: @MrWorld, today: u64) -> u64 in any
+    k = mr_night_come(w.seed, today)
+    if k != MR_NONE then mr_trace_night(w, k) end
+    return k
+end
+
+-- Tells that a wish was fulfilled when k says so.
+proc mr_wish_tell(k: u64) in any
+    if k != MR_NONE then mr_tell(MR_TI_WISH, k) end
+end
+
+-- The night slept through: the next morning at MR_WAKE with a full store; who sleeps after midnight wakes on the same day.
+proc mr_sleep_pass(w: @MrWorld) in any
+    if mr_hour >= MR_WAKE then mr_day += 1 end
+    mr_hour <- MR_WAKE
+    mr_g[MR_G_ENERGY] <- mr_energy_full()
+    mr_was_low <- false
+    if mr_g[MR_G_MORNING] != mr_day then mr_morning(w) end
+end
+
+-- Sets the figure before the dome's door with the camera beside it, where it wakes and comes home.
+proc mr_wake_place(w: @MrWorld) in any
+    mr_cave_shut()
+    mr_walker_place(w, w.base_x, w.base_z - 0.8, 1.35)
+    mr_eye_place(w, 1.35)
+end
+
+-- The energy is out: the rover brings the figure to the dome, half an hour later, with everything it carries.
+proc mr_home_pass(w: @MrWorld) in any
+    mr_mode <- MR_M_FOOT
+    mr_want_out <- false
+    mr_want_in <- 0.0
+    mr_rv.coming <- false
+    mr_cave_shut()
+    mr_rover_place(w, w.base_x + 6.0, w.base_z - 5.0, 0.9)
+    mr_wake_place(w)
+    mr_g[MR_G_ENERGY] <- MR_HOME_ENERGY * MR_PERCENT
+    mr_was_low <- true
+    mr_time_step(0.5 / MR_HOURS, 1.0)
+end
+
+-- Whether the energy is out, away from the base.
+proc mr_tired() -> bool in any
+    return mr_g[MR_G_ENERGY] == 0
+end
+
+-- Whether the place of story job t is too dark to see anything yet.
+proc mr_tale_dark(t: u64) -> bool in any
+    return mr_tale_kind[t] == MR_TK_PLACE and mr_tale_what[t] == MR_R_LAVA and not mr_up_has(MR_UP_LIGHTS)
+end
+
+-- What E would do where the figure stands, beside getting in and out and calling it a day: the story's place, a job, a find or the lab; its number goes to mr_use_at.
+proc mr_use_here(w: @MrWorld) -> u64 in any
+    if mr_mode != MR_M_FOOT then return MR_U_NOTHING end
+    rover = mr_at_rover()
+    -- Beside the rover nothing that cannot be done here keeps one from getting in.
+    if mr_tale_here(mr_day) and not (rover and mr_tale_dark(mr_g[MR_G_TALE])) then
+        mr_use_at <- mr_g[MR_G_TALE]
+        return MR_U_TALE
+    end
+    j = mr_job_here()
+    if j != MR_NONE then
+        mr_use_at <- j
+        return MR_U_JOB
+    end
+    i = mr_find_near(mr_me.x, mr_me.z, MR_PICK, mr_day)
+    if i != MR_NONE then
+        can = mr_g[MR_G_CARGO_N] < mr_cargo_room() and ((mr_find[i].kind != MR_GD_GLOW and i < MR_FINDS) or mr_up_has(MR_UP_LIGHTS))
+        if can or not rover then
+            mr_use_at <- i
+            return MR_U_FIND
+        end
+    end
+    var x = 0.0
+    var z = 0.0
+    mr_lab_at(w, &x, &z)
+    if mr_cave_now != 0 or mr_far(mr_me.x, mr_me.z, x, z, MR_LAB_NEAR) then return MR_U_NOTHING end
+    -- With the rover beside one, only who brings something is sent into the lab.
+    if rover and not mr_lab_wants() then return MR_U_NOTHING end
+    return MR_U_LAB
+end
+
+-- Whether there is something to bring into the lab.
+proc mr_lab_wants() -> bool in any
+    if mr_g[MR_G_CARGO_N] > 0 then return true end
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] == MR_JK_PLANT and j[MR_J_STEP] == 1 and j[MR_J_DONE] == 0 then return true end
+    end
+    return false
+end
+
+-- Brings everything carried into the lab: the cargo into the store and onto the shelf, a plant's sample to its job. What matters most is told last, since the last message stays.
+proc mr_lab_unload(w: @MrWorld) in any
+    if mr_g[MR_G_CARGO_N] > 0 then mr_tell(MR_TI_STORED, mr_g[MR_G_CARGO_N]) end
+    loop
+        k = mr_unload()
+        if k == MR_NONE then break end
+        mr_wish_tell(mr_wish_add(w, MR_WS_BASKET, 1))
+        if k >= MR_GOODS then
+            mr_tell(MR_TI_KEEP, k)
+            continue
+        end
+        j = mr_jobs_brought(w, k)
+        if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    end
+    j = mr_jobs_brought(w, MR_NONE)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+end
+
+-- Does what E does here; true when it did something, so that the movement does not take the key too.
+proc mr_use(w: @MrWorld) -> bool in any
+    match mr_use_here(w)
+    case MR_U_FIND then
+        k = mr_find[mr_use_at].kind
+        match mr_pick(w, mr_use_at, mr_day)
+        case MR_P_TAKEN then mr_tell(MR_TI_TAKEN, k)
+        case MR_P_FULL then mr_tell(MR_TI_FULL, 0)
+        case MR_P_DARK then mr_tell(MR_TI_DARK, 0)
+        else
+        end
+    case MR_U_TALE then
+        t = mr_use_at
+        if mr_tale_dark(t) then
+            mr_tell(MR_TI_DARK, 0)
+        else
+            mr_tale_finish(mr_day)
+            mr_g[MR_G_DID + MR_DID_LOOK] += 1
+            mr_tell(MR_TI_TALE, t)
+        end
+    case MR_U_JOB then
+        k = mr_use_at
+        if mr_job_work(w, k) then mr_tell(MR_TI_JOB, k) else mr_tell(MR_TI_STEP, k) end
+    case MR_U_LAB then mr_lab_unload(w)
+    else return false
+    end
+    return true
+end
+
+-- Looks at the wonder of the cave.
+proc mr_wonder_use(w: @MrWorld) in any
+    if mr_wonder_look() then mr_tell(MR_TI_WONDER, mr_room_kind) end
+    mr_wish_tell(mr_wish_add(w, MR_WS_DEEP, 1))
+end
+
+-- Sends the scanner's pulse out from the figure.
+proc mr_scan_here(w: @MrWorld) in any
+    n = mr_scan(mr_me.x, mr_me.z, mr_scan_reach(), mr_day)
+    mr_tell(MR_TI_SCAN, n)
+    mr_trace_scanned(w)
+    if mr_cave_now == 0 and mr_jobs_scanned(mr_me.x, mr_me.z, mr_scan_reach()) then mr_tell(MR_TI_PROBE, 0) end
+end
+
+-- Passes secs seconds of the analysis and tells the board when it is through; true once it is.
+proc mr_probe_pass(w: @MrWorld, secs: f64) -> bool in any
+    if not mr_probe_step(secs) then return false end
+    j = mr_jobs_probed(w)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+    return true
+end
+
+-- Builds a part of the station today and looks what it finished.
+proc mr_build_part(w: @MrWorld, m: u64, part: u64, mat: u64) -> bool in any
+    open = mr_g[MR_G_FINISHED] == 0
+    if not mr_part_build(w, m, part, mat, mr_day) then return false end
+    if open and mr_g[MR_G_FINISHED] != 0 then mr_tell(MR_TI_STATION, 0) end
+    mr_wish_tell(mr_wish_add(w, MR_WS_COAT, 1))
+    mr_look(w)
+    return true
+end
+
+-- Looks whether the day's story job is done by now.
+proc mr_look(w: @MrWorld) in any
+    t = mr_tale_look(mr_day)
+    if t != MR_NONE then mr_tell(MR_TI_TALE, t) end
+end
+
+-- Adds the metres gone to what one likes to do, whole metres at a time.
+proc mr_count_way(which: u64, at: @f64, v: f64) in any
+    at^ <- at^ + v
+    if at^ < 1.0 then return end
+    n = at^ as u64
+    at^ <- at^ - n as f64
+    mr_g[MR_G_DID + which] <- mr_leastu(mr_g[MR_G_DID + which] + n, 0xFFFFFFFF)
+end
+
+-- One tick of the rules after the movement's: energy, the morning after a night spent awake, and ten times a second the jobs, the story, the event and the region's toll.
+proc mr_rules_step(w: @MrWorld, secs: f64) in any
+    var speed = 0.0
+    if mr_mode == MR_M_FOOT then
+        speed <- float.sqrt(mr_me.vx * mr_me.vx + mr_me.vz * mr_me.vz)
+        mr_count_way(MR_DID_WALK, &mr_gone_walk, speed * secs)
+    elif mr_mode == MR_M_RIDE then
+        speed <- mr_absf(mr_rv.v)
+        mr_count_way(MR_DID_DRIVE, &mr_gone_drive, speed * secs)
+    end
+    had = mr_g[MR_G_ENERGY]
+    mr_energy_step(w, secs, speed)
+    if mr_scan_t > 0.0 then mr_scan_t -= secs end
+    if mr_g[MR_G_MORNING] != mr_day and mr_hour >= 5.0 then mr_morning(w) end
+    if had != 0 and mr_tired() then mr_tell(MR_TI_TIRED, 0) end
+    s = mr_trace_step(w, secs)
+    if s != MR_NONE then mr_tell(MR_TI_SIGN, s) end
+    mr_wonder_step(secs)
+    mr_beat += 1
+    if mr_beat % 6 != 0 then return end
+    if mr_energy() < MR_LOW and not mr_was_low then
+        mr_was_low <- true
+        mr_tell(MR_TI_LOW, 0)
+    elif mr_energy() > MR_LOW + 5.0 then
+        mr_was_low <- false
+    end
+    mr_rules_slow(w)
+end
+
+-- The square of the map a place along one axis lies in.
+proc mr_map_at(v: f64) -> u64 in any
+    return (mr_clampf(v, 0.0, MR_SPAN - 1.0) * MR_MAP_SIDE as f64 / MR_SPAN) as u64
+end
+
+-- Whether the square in column i and row j was seen.
+proc mr_map_seen(i: u64, j: u64) -> bool in any
+    if i >= MR_MAP_SIDE or j >= MR_MAP_SIDE then return false end
+    k = j * MR_MAP_SIDE + i
+    return (mr_g[MR_G_MAP + k / 64] >> (k % 64)) & 1 != 0
+end
+
+-- Marks the squares around the figure as seen.
+proc mr_map_look() in any
+    side = MR_SPAN / MR_MAP_SIDE as f64
+    i = mr_map_at(mr_me.x)
+    j = mr_map_at(mr_me.z)
+    for b in 0 .. 5 do
+        for a in 0 .. 5 do
+            ci = i + a
+            cj = j + b
+            if ci < 2 or cj < 2 or ci - 2 >= MR_MAP_SIDE or cj - 2 >= MR_MAP_SIDE then continue end
+            if mr_far((ci - 2) as f64 * side + side * 0.5, (cj - 2) as f64 * side + side * 0.5, mr_me.x, mr_me.z, MR_MAP_SIGHT) then continue end
+            k = (cj - 2) * MR_MAP_SIDE + ci - 2
+            mr_bit_set(MR_G_MAP + k / 64, k % 64)
+        end
+    end
+end
+
+-- The goal shown on the compass and the map: 0 to 2 a job of the board, MR_GOAL_TALE the story's, MR_NONE for none.
+proc mr_goal_now() -> u64 in any
+    v = mr_g[MR_G_GOAL]
+    if v == MR_GOAL_OFF then return MR_NONE end
+    if v > 0 and not mr_job_done(v - 1) then return v - 1 end
+    if mr_tale_now(mr_day) != MR_NONE or mr_feast_due() or mr_wish_now() != MR_NONE then return MR_GOAL_TALE end
+    return MR_NONE
+end
+
+-- Shows the way to goal k, or to none when it was shown already.
+proc mr_goal_set(k: u64) in any
+    if mr_goal_now() == k then
+        mr_g[MR_G_GOAL] <- MR_GOAL_OFF
+    elif k < MR_JOBS then
+        mr_g[MR_G_GOAL] <- k + 1
+    else
+        mr_g[MR_G_GOAL] <- 0
+    end
+end
+
+-- How many pieces of a good the cargo holds.
+proc mr_cargo_of(good: u64) -> u64 in any
+    var n: u64 = 0
+    for i in 0 .. mr_g[MR_G_CARGO_N] do
+        if mr_g[MR_G_CARGO + i] == good then n += 1 end
+    end
+    return n
+end
+
+-- Whether the lab can bake something now: two goods analysed and in the store.
+proc mr_oven_ready() -> bool in any
+    var n: u64 = 0
+    for g in 0 .. MR_GOODS do
+        if mr_sample_ready(g) then n += 1 end
+    end
+    return n >= 2
+end
+
+-- Where the story job t leads now, into x and z: its place, the lab once there is something to bring or to do there, or the ground of the house it asks for; false while the way is the player's own.
+proc mr_tale_goal(w: @MrWorld, t: u64, x: @f64, z: @f64) -> bool in any
+    n = mr_tale_what[t]
+    cargo = mr_g[MR_G_CARGO_N]
+    var lab = cargo >= mr_cargo_room()
+    match mr_tale_kind[t]
+    case MR_TK_PLACE then
+        if n == MR_R_LAVA then
+            mr_spot_way(mr_tale_pit, x, z)
+            return true
+        end
+        x^ <- mr_tale_x[t]
+        z^ <- mr_tale_z[t]
+        return true
+    case MR_TK_BROUGHT then
+        if mr_g[MR_G_BROUGHT] + cargo >= n then lab <- true end
+    case MR_TK_KNOWN then
+        if mr_good_new() != MR_NONE or cargo > 1 then lab <- true end
+    case MR_TK_MATS then
+        if mr_oven_ready() or cargo > 2 then lab <- true end
+    else
+        var m = n
+        if mr_tale_kind[t] == MR_TK_ALL then
+            for k in 0 .. MR_MODS reverse do
+                if not mr_stands(k) and mr_mod_open(k) then m <- k end
+            end
+        end
+        if not lab then
+            x^ <- mr_mod_x(w, m)
+            z^ <- mr_mod_z(w, m)
+            return true
+        end
+    end
+    if lab then mr_lab_at(w, x, z) end
+    return lab
+end
+
+-- Where goal k of mr_goal_now leads, into x and z; false while it has no place. From inside a cave everything else lies beyond its mouth.
+proc mr_goal_place(w: @MrWorld, k: u64, x: @f64, z: @f64) -> bool in any
+    if not mr_goal_land(w, k, x, z) then return false end
+    if mr_cave_now == 0 or mr_place_below(x^, z^) then return true end
+    mr_way_outside(x, z)
+    return true
+end
+
+-- The same as it lies in the land.
+proc mr_goal_land(w: @MrWorld, k: u64, x: @f64, z: @f64) -> bool in any
+    if k == MR_GOAL_TALE then
+        t = mr_tale_now(mr_day)
+        if t != MR_NONE then return mr_tale_goal(w, t, x, z) end
+        if not mr_feast_due() then return mr_wish_place(w, x, z) end
+        x^ <- w.base_x + MR_TABLE_X
+        z^ <- w.base_z + MR_TABLE_Z
+        return true
+    end
+    if k >= MR_JOBS or mr_job_done(k) then return false end
+    j = mr_task(k)
+    match j[MR_J_KIND]
+    case MR_JK_BRING then
+        if mr_cargo_of(j[MR_J_WHAT]) == 0 then return false end
+        mr_lab_at(w, x, z)
+        return true
+    case MR_JK_SORT then
+        mr_lab_at(w, x, z)
+        return true
+    case MR_JK_SHELTER then
+        x^ <- w.base_x + 6.0
+        z^ <- w.base_z - 1.8
+        return true
+    else return mr_job_goal(w, k, x, z)
+    end
+    return false
+end
+
+-- The part of a tick's rules that ten times a second is enough for.
+proc mr_rules_slow(w: @MrWorld) in any
+    mr_wish_tell(mr_wish_look(w))
+    if mr_cave_now != 0 then
+        mr_look(w)
+        return
+    end
+    mr_map_look()
+    j = mr_jobs_step(w)
+    if j != MR_NONE then mr_tell(MR_TI_JOB, j) end
+    mr_look(w)
+    if mr_ev_now == MR_NONE and mr_ev_look(w, mr_day) then mr_tell(MR_TI_EVENT, mr_ev_now) end
+    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    if reg == mr_strained or mr_region_open(reg) then return end
+    if mr_strain_here(w) < MR_STRAIN then return end
+    mr_strained <- reg
+    mr_tell(MR_TI_STRAIN, reg)
+end

@@ -1,0 +1,1031 @@
+-- Host test of TamX Mars' pages: 1 on windows of phones and PCs, in both languages and with everything a stay can show, no text is longer than its room, every field lies inside the window, is large enough for a finger and keeps off the others, and the arrows reach each of them; 2 drawing a page writes nothing outside the window; 3 the fingers over the land; 4 what E means where the figure stands; 5 the name typed or picked; 6 the way back from every page; 7 a player who uses only the keys, the pointer and the pages' fields gets from a new world to the living dome, with a job, an event and the night on the way; 8 the same with fingers; 9 the messages one after the other and the short hints; 10 the goal and the map.
+
+use "act.tmxl"
+use "touch.tmxl"
+
+const T_WINDOWS: u64 = 15
+static t_ws : [u64; 15] = [274, 610, 320, 568, 412, 915, 480, 640, 800, 900, 1024, 1280, 1920, 2560, 4096]
+static t_hs : [u64; 15] = [571, 240, 568, 274, 800, 366, 320, 360, 480, 560, 640, 720, 1080, 1440, 2560]
+const T_GUARD: u64 = 2048
+const T_MARK: u32 = 0xA5A5A5A5
+static t_px : [u32; 659456]
+static t_kept : [u64; 3] = [MR_W_SAVED, MR_W_NOT_SAVED, MR_W_NO_SAVES]
+static t_rng : MrRng
+static t_in : MrInput
+static t_seen : [bool; 96]
+static t_fingers : bool
+
+-- A failure: the test's number and a place in it.
+proc t_fail(test: u64, at: u64) -> u64 in any
+    return test * 100000000 + at
+end
+
+-- Enters world s with a fresh stay behind the pages.
+proc t_enter(s: u64) in any
+    w = &mr_world
+    mr_world_make(w, s)
+    mr_world_fill(w)
+    mr_houses_use(s)
+    mr_start(w)
+    mr_stay_new(w, 0)
+    mr_stream(&t_rng, s, 960)
+    mr_stay_on <- true
+    mr_visit <- false
+    mr_say_clear()
+    mr_page_open(MR_PG_PLAY)
+    mr_wish <- MR_WI_NONE
+    mr_spark_k <- MR_NONE
+    mr_probe.on <- false
+    mr_ov_a <- MR_NONE
+    mr_ov_b <- MR_NONE
+    mr_ov_said <- MR_NONE
+    mr_ov_t <- 0.0
+    mr_bd_look <- 0.0
+    mr_lens_got <- MR_NONE
+    mr_mo_night <- MR_NONE
+    mr_name_set(&"Wunderbiene 7".bytes[0], 12)
+end
+
+proc t_window(i: u64) in any
+    mr_write_on(&t_px[T_GUARD], t_ws[i], t_hs[i])
+end
+
+-- Fills the stay with everything the pages can show.
+proc t_full() in any
+    mr_g[MR_G_SEEN] <- 0xFFFFFFFFF
+    mr_g[MR_G_KNOWN] <- 0xFFF
+    mr_g[MR_G_MATS] <- 0xFFF
+    mr_g[MR_G_HINTS] <- 0xFFF
+    mr_g[MR_G_SHELF] <- 0x7FFFFFF
+    mr_g[MR_G_KNOW] <- 999
+    mr_g[MR_G_NIGHT_SEEN] <- 0xFFFFF
+    mr_g[MR_G_ANSWERS] <- 0x55555555
+    mr_g[MR_G_SIGNS_SEEN] <- 0xFFF
+    mr_g[MR_G_WONDERS] <- 7
+    mr_g[MR_G_STONES] <- 2
+    for g in 0 .. MR_GOODS do
+        mr_g[MR_G_STORE + g] <- 888
+        mr_g[MR_G_TRIED + g] <- 0xFFF
+        mr_g[MR_G_HEATS + g] <- 7
+    end
+end
+
+-- Lays the page out and looks whether everything has its place; the place in the code is the window and the page with its tab.
+proc t_look(where: u64) -> u64 in any
+    w = &mr_world
+    mr_tight <- 0
+    mr_page_make(w)
+    if mr_tight != 0 then return t_fail(1, where * 100 + 1) end
+    if mr_flds == 0 or mr_flds >= MR_FLDS then return t_fail(1, where * 100 + 2) end
+    var a: MrRect
+    var b: MrRect
+    for i in 0 .. mr_flds do
+        f = &mr_fld[i]
+        if f.x + f.w > mr_ow or f.y + f.h > mr_oh then return t_fail(1, where * 100 + 3) end
+        if f.w < 24 or f.h < 24 then return t_fail(1, where * 100 + 4) end
+        mr_set_rect(&a, f.x, f.y, f.w, f.h)
+        for k in i + 1 .. mr_flds do
+            q = &mr_fld[k]
+            mr_set_rect(&b, q.x, q.y, q.w, q.h)
+            if mr_overlap(&a, &b) then return t_fail(1, where * 100 + 5) end
+            if f.act == q.act and f.arg == q.arg then return t_fail(1, where * 100 + 6) end
+        end
+        if mr_field_at(f.x + f.w / 2, f.y + f.h / 2) != i then return t_fail(1, where * 100 + 7) end
+    end
+    return 0
+end
+
+-- Whether the arrows get from the first field to every other one that can be pressed.
+proc t_reach(where: u64) -> u64 in any
+    for i in 0 .. 96 do t_seen[i] <- false end
+    var stack: [u64; 96]
+    var n: u64 = 1
+    stack[0] <- 0
+    t_seen[0] <- true
+    while n > 0 do
+        n -= 1
+        at = stack[n]
+        for d in 0 .. 4 do
+            mr_pick_to(mr_fld[at].act, mr_fld[at].arg)
+            if d == 0 then mr_pick_move(1.0, 0.0) end
+            if d == 1 then mr_pick_move(-1.0, 0.0) end
+            if d == 2 then mr_pick_move(0.0, 1.0) end
+            if d == 3 then mr_pick_move(0.0, -1.0) end
+            to = mr_field_picked()
+            if to == MR_NONE then return t_fail(1, where * 100 + 8) end
+            if not t_seen[to] then
+                t_seen[to] <- true
+                stack[n] <- to
+                n += 1
+            end
+        end
+    end
+    for i in 0 .. mr_flds do
+        if not t_seen[i] then return t_fail(1, where * 100 + 9) end
+    end
+    return 0
+end
+
+proc t_both(where: u64) -> u64 in any
+    e = t_look(where)
+    if e != 0 then return e end
+    return t_reach(where)
+end
+
+-- The pages before a stay and the menus, with slots that are empty, full, damaged and from a newer version.
+proc t_menus(i: u64) -> u64 in any
+    at = i * 1000
+    mr_stay_on <- false
+    for p in MR_PG_LANG ..= MR_PG_KEYS do
+        for v in 0 .. 5 do
+            mr_folder_n <- v * 15
+            for k in 0 .. mr_folder_n do mr_folder[k] <- 'm' end
+            for k in 0 .. MR_SLOTS do
+                n = &mr_slot_at[k]
+                n.kept <- (v + k) % 4
+                if v == 4 then n.kept <- MR_SV_GOOD end
+                n.day <- 99999
+                n.houses <- 10
+                n.seed <- 5
+                n.suit <- k
+                n.name_n <- v * 3
+                for c in 0 .. 12 do n.name[c] <- 'M' end
+                for m in 0 .. MR_MODS do n.wall[m] <- 1 + m end
+            end
+            mr_page_slot <- v % 3
+            mr_prefs.slot <- v % 3
+            mr_typed_n <- v * 3
+            for c in 0 .. 12 do mr_typed[c] <- 'W' end
+            mr_touch_on <- v % 2 == 1
+            mr_page_open(p)
+            e = t_both(at + p * 10 + v)
+            if e != 0 then return e end
+        end
+    end
+    mr_stay_on <- true
+    mr_touch_on <- false
+    mr_page_open(MR_PG_PAUSE)
+    -- How the saving went stands in the row that asked for it.
+    for v in 0 .. 3 do
+        mr_say(t_kept[v])
+        q = t_look(at + 81 + v)
+        if q != 0 then return q end
+    end
+    mr_say_clear()
+    return t_both(at + 80)
+end
+
+-- The morning with every weather, every night and every news, and the events with every answer.
+proc t_cards(i: u64) -> u64 in any
+    at = i * 1000
+    for k in 0 .. MR_NIGHTS + 16 do
+        mr_weather <- k % MR_WEATHERS
+        mr_mo_night <- MR_NONE
+        mr_news <- 0
+        if k < MR_NIGHTS then mr_mo_night <- k else mr_news <- k - MR_NIGHTS end
+        mr_page_open(MR_PG_MORNING)
+        e = t_both(at + 100 + k)
+        if e != 0 then return e end
+        -- Every weather with the longest night too.
+        for v in 0 .. MR_WEATHERS do
+            mr_weather <- v
+            q = t_look(at + 140 + v)
+            if q != 0 then return q end
+        end
+    end
+    mr_weather <- MR_WE_CLEAR
+    mr_mo_night <- MR_NONE
+    mr_news <- 0
+    for k in 0 .. MR_EVENTS do
+        mr_ans_k <- k
+        for a in 0 ..= mr_ev_answers(k) do
+            mr_ans <- MR_NONE
+            if a > 0 then mr_ans <- a - 1 end
+            mr_page_open(MR_PG_EVENT)
+            e = t_both(at + 150 + k)
+            if e != 0 then return e end
+        end
+    end
+    for lean in 0 .. 4 do
+        mr_feast_lean <- lean
+        for c in 0 .. MR_FEAST_CARDS do
+            mr_feast_card <- c
+            mr_page_open(MR_PG_FEAST)
+            e = t_both(at + 170 + lean * 7 + c)
+            if e != 0 then return e end
+        end
+    end
+    mr_feast_card <- 0
+    return 0
+end
+
+-- The lab with empty shelves and with all it can hold, every thing chosen once.
+proc t_lab(i: u64) -> u64 in any
+    at = i * 1000 + 200
+    w = &mr_world
+    for full in 0 .. 3 do
+        if full == 1 then t_full() end
+        if full == 2 then mr_g[MR_G_UPS] <- 0x3F end
+        mr_page_open(MR_PG_LAB)
+        for t in 0 .. MR_LB_TABS do
+            mr_lab_tab <- t
+            for k in 0 .. MR_KEEPS do
+                mr_it_mat <- k % MR_MATS
+                mr_it_keep <- k
+                mr_it_up <- k % MR_UPS
+                mr_probe.on <- false
+                mr_lens_got <- MR_NONE
+                if t == MR_LB_LENS and k < 12 then
+                    mr_probe_begin(3, k)
+                elif t == MR_LB_LENS then
+                    mr_lens_got <- k % 12
+                    mr_lens_gain <- 3
+                end
+                mr_ov_said <- MR_NONE
+                mr_ov_a <- MR_NONE
+                mr_ov_b <- MR_NONE
+                mr_ov_t <- 0.0
+                if t == MR_LB_OVEN then
+                    if k % 3 != 0 then mr_ov_a <- k % 12 end
+                    if k % 3 == 2 then mr_ov_b <- (k + 5) % 12 end
+                    if k > 12 then
+                        mr_ov_said <- MR_TR_NEW + k % 4
+                        mr_ov_mat <- k % 12
+                    end
+                    if k == 12 then mr_ov_t <- 1.0 end
+                end
+                e = t_look(at + t * 10 + full)
+                if e != 0 then return e end
+                if k % 6 == 0 then
+                    q = t_reach(at + t * 10 + full)
+                    if q != 0 then return q end
+                end
+            end
+        end
+    end
+    mr_probe.on <- false
+    mr_lens_got <- MR_NONE
+    mr_ov_said <- MR_NONE
+    mr_ov_a <- MR_NONE
+    mr_ov_b <- MR_NONE
+    mr_ov_t <- 0.0
+    return 0
+end
+
+-- The notebook, the board and the map with every job, every step of the story and everything noticed.
+proc t_notes(i: u64) -> u64 in any
+    at = i * 1000 + 300
+    w = &mr_world
+    for k in 0 .. 26 do
+        mr_g[MR_G_TALE] <- mr_leastu(k, MR_TALES)
+        mr_g[MR_G_TALE_FROM] <- (k & 1) * 2
+        for q in 0 .. MR_JOBS do
+            j = mr_task(q)
+            kind = (k + q) % MR_JOB_KINDS
+            for v in 0 .. MR_JOB_WORDS do j[v] <- 0 end
+            j[MR_J_KIND] <- kind
+            j[MR_J_WHAT] <- k % MR_GOODS
+            if kind == MR_JK_PHOTO then j[MR_J_WHAT] <- k % MR_MOTIFS end
+            j[MR_J_MANY] <- 1 + k % 4
+            if k > 16 and q == 1 then j[MR_J_DONE] <- 1 end
+        end
+        for sel in 0 .. 4 do
+            mr_it_job <- sel
+            mr_g[MR_G_GOAL] <- (k + sel) % 5
+            mr_page_open(MR_PG_BOARD)
+            e = t_both(at + sel)
+            if e != 0 then return e end
+            mr_page_open(MR_PG_NOTES)
+            for t in MR_NO_MAP ..= MR_NO_JOBS do
+                mr_note_tab <- t
+                q = t_both(at + 10 + t * 10 + sel)
+                if q != 0 then return q end
+            end
+        end
+    end
+    for k in 0 .. MR_GOODS do
+        mr_it_good <- k
+        mr_note_tab <- MR_NO_GOODS
+        e = t_look(at + 40)
+        if e != 0 then return e end
+        mr_it_mat <- k
+        mr_note_tab <- MR_NO_BOOK
+        q = t_look(at + 41)
+        if q != 0 then return q end
+    end
+    mr_note_tab <- MR_NO_SEEN
+    n = mr_seen_count()
+    if n != MR_TALES + MR_EVENTS + MR_NIGHTS + MR_SIGNS + 4 then return t_fail(1, 42) end
+    for k in 0 .. n do
+        mr_it_seen <- k
+        -- Every answer of the events, the third where there is one.
+        for a in 1 .. 4 do
+            for v in 0 .. MR_EVENTS do
+                var x = a
+                if a == 3 and mr_ev_answers(v) == 2 then x <- 1 end
+                mr_g[MR_G_ANSWERS] <- (mr_g[MR_G_ANSWERS] & (MR_NONE xor (3 as u64) << (v * 2))) | x << (v * 2)
+            end
+            e = t_both(at + 43)
+            if e != 0 then return e end
+        end
+    end
+    -- Every pattern at the place of the stones stands on the last page.
+    mr_it_seen <- n - 1
+    for k in 2 .. MR_PATTERNS do
+        mr_g[MR_G_STONES] <- k
+        e = t_look(at + 44)
+        if e != 0 then return e end
+    end
+    mr_g[MR_G_STONES] <- 2
+    -- After the story: the feast and each wish on the board, marked and fulfilled.
+    mr_g[MR_G_FINISHED] <- 1
+    for k in 0 .. MR_WISHES + 2 do
+        mr_g[MR_G_FEAST] <- mr_leastu(k, 1)
+        mr_g[MR_G_WISH] <- mr_leastu(k, MR_WISHES)
+        if k > MR_WISHES then mr_g[MR_G_WISH] <- 0 end
+        mr_g[MR_G_WISH_DAY] <- mr_day
+        mr_it_job <- MR_GOAL_TALE
+        mr_g[MR_G_GOAL] <- (k & 1) * MR_GOAL_OFF
+        mr_page_open(MR_PG_BOARD)
+        e = t_both(at + 45)
+        if e != 0 then return e end
+        mr_page_open(MR_PG_NOTES)
+        mr_note_tab <- MR_NO_JOBS
+        q = t_both(at + 46)
+        if q != 0 then return q end
+    end
+    mr_g[MR_G_FINISHED] <- 0
+    mr_g[MR_G_FEAST] <- 0
+    mr_g[MR_G_WISH] <- 0
+    mr_g[MR_G_TALE] <- 0
+    mr_g[MR_G_TALE_FROM] <- 0
+    return 0
+end
+
+-- Building: every module closed, open with nothing known, and with each material on each part.
+proc t_houses(i: u64) -> u64 in any
+    at = i * 1000 + 400
+    mats = mr_g[MR_G_MATS]
+    for m in 0 .. MR_MODS do
+        mr_g[MR_G_KNOW] <- 0
+        mr_build_open(m)
+        e = t_both(at + m)
+        if e != 0 then return e end
+        mr_g[MR_G_KNOW] <- 999
+        mr_g[MR_G_MATS] <- 0
+        mr_build_open(m)
+        q = t_both(at + 10 + m)
+        if q != 0 then return q end
+        for known in 0 .. 12 do
+            mr_g[MR_G_MATS] <- mats >> (11 - known)
+            mr_build_open(m)
+            mr_bd_mat <- known
+            for p in 0 .. 3 do
+                mr_bd_p <- p
+                mr_g[MR_G_PARTS + m * 3 + p] <- (known + p) % 13
+            end
+            r = t_both(at + 20 + m)
+            if r != 0 then return r end
+        end
+        mr_bd_look <- 1.0
+        s = t_both(at + 30 + m)
+        if s != 0 then return s end
+        mr_bd_look <- 0.0
+        for p in 0 .. 3 do mr_g[MR_G_PARTS + m * 3 + p] <- 0 end
+    end
+    mr_page_open(MR_PG_PLAY)
+    return 0
+end
+
+-- 1: every page on every window in both languages.
+proc t_pages() -> u64 in any
+    mr_show <- false
+    mr_prefs_default(&mr_prefs)
+    for lang in 0 .. 2 do
+        mr_lang <- lang
+        mr_prefs.lang <- lang
+        for i in 0 .. T_WINDOWS do
+            t_window(i)
+            t_enter(2)
+            at = lang * 100 + i
+            e = t_menus(at)
+            if e != 0 then return e end
+            q = t_cards(at)
+            if q != 0 then return q end
+            r = t_lab(at)
+            if r != 0 then return r end
+            s = t_notes(at)
+            if s != 0 then return s end
+            v = t_houses(at)
+            if v != 0 then return v end
+        end
+    end
+    return 0
+end
+
+-- 2: on small windows every page and the display over the land leave the memory around the window alone.
+proc t_edges() -> u64 in any
+    w = &mr_world
+    mr_show <- true
+    t_enter(3)
+    mr_shapes_init()
+    mr_pics_make()
+    t_full()
+    for i in 0 .. 11 do
+        t_window(i)
+        n = t_ws[i] * t_hs[i]
+        for k in 0 .. n + 2 * T_GUARD do t_px[k] <- T_MARK end
+        for p in MR_PG_PLAY ..= MR_PG_FEAST do
+            for t in 0 .. MR_NO_TABS do
+                mr_stay_on <- p == MR_PG_PLAY or p >= MR_PG_PAUSE
+                mr_touch_on <- t % 2 == 0
+                if p == MR_PG_BUILD then mr_build_open(t) end
+                if p == MR_PG_EVENT then mr_ans_k <- t end
+                mr_page_open(p)
+                mr_lab_tab <- t % MR_LB_TABS
+                mr_note_tab <- t
+                if t == 0 then mr_probe_begin(1, 4) else mr_probe.on <- false end
+                if t == 0 then mr_chart_make(w) end
+                if p != MR_PG_PLAY then
+                    mr_page_make(w)
+                    continue
+                end
+                mr_say_big_one(MR_W_TALE + t, MR_W_TALE_TEXT + t)
+                mr_say_with(MR_W_FOUND, MR_W_KIND + t, 0)
+                mr_photo_t <- 0.1 + t as f64
+                mr_flash_t <- t as f64 * 0.1
+                mr_photo_what <- t
+                mr_g[MR_G_CARGO_N] <- t * 2
+                mr_snap_next <- true
+                mr_snap_take()
+                mr_goal_on <- true
+                mr_goal_x <- mr_me.x - 50.0 + t as f64 * 20.0
+                mr_goal_z <- mr_me.z + 60.0
+                mr_draw_hud(w)
+                mr_say_clear()
+            end
+        end
+        for k in 0 .. T_GUARD do
+            if t_px[k] != T_MARK or t_px[T_GUARD + n + k] != T_MARK then return t_fail(2, i) end
+        end
+    end
+    mr_touch_on <- false
+    mr_photo_t <- 0.0
+    mr_flash_t <- 0.0
+    return 0
+end
+
+-- 3: every button answers where it is drawn, the left half walks as far as it is dragged and runs farther out, the right half turns the camera, two fingers do both at once, and lifting them ends it.
+proc t_touch() -> u64 in any
+    for i in 0 .. T_WINDOWS do
+        w = t_ws[i]
+        h = t_hs[i]
+        mr_fingers_clear()
+        var r: MrRect
+        for k in 0 .. MR_BUTTONS do
+            mr_button(k, w, h, &r)
+            if mr_finger(3, 1, (r.x + r.w / 2) as i64, (r.y + r.h / 2) as i64, w, h) != k then return t_fail(3, i * 100 + k) end
+            if (mr_fg_jump == 3) != (k == MR_B_JUMP) then return t_fail(3, i * 100 + 10) end
+            mr_finger(3, 3, 0, 0, w, h)
+            if mr_fg_jump != MR_NO_FINGER then return t_fail(3, i * 100 + 11) end
+        end
+        x = (w / 4) as i64
+        y = (h * 3 / 4) as i64
+        s = mr_button_size(w, h) as i64
+        if mr_finger(0, 1, x, y, w, h) != MR_BUTTONS then return t_fail(3, i * 100 + 12) end
+        mr_finger(0, 2, x, y - 2, w, h)
+        if mr_fg_ahead != 0.0 or mr_fg_side != 0.0 then return t_fail(3, i * 100 + 13) end
+        mr_finger(0, 2, x, y - s * 2 / 3, w, h)
+        if mr_fg_ahead < 0.95 or mr_absf(mr_fg_side) > 0.01 or mr_fg_run then return t_fail(3, i * 100 + 14) end
+        mr_finger(0, 2, x + s, y - s, w, h)
+        if mr_fg_side < 0.6 or mr_fg_ahead < 0.6 or not mr_fg_run then return t_fail(3, i * 100 + 15) end
+        -- The second finger looks while the first still walks.
+        rx = (w / 2 + w / 6) as i64
+        ry = (h / 2) as i64
+        if mr_finger(1, 1, rx, ry, w, h) != MR_BUTTONS then return t_fail(3, i * 100 + 16) end
+        mr_finger(1, 2, rx + 20, ry - 10, w, h)
+        if mr_fg_turn_x <= 0.0 or mr_fg_turn_y <= 0.0 or not mr_fg_run then return t_fail(3, i * 100 + 17) end
+        mr_finger(0, 3, x, y, w, h)
+        if mr_fg_ahead != 0.0 or mr_fg_side != 0.0 or mr_fg_run then return t_fail(3, i * 100 + 18) end
+        had = mr_fg_turn_x
+        mr_finger(1, 3, rx, ry, w, h)
+        mr_finger(1, 2, rx + 60, ry, w, h)
+        if mr_fg_turn_x != had then return t_fail(3, i * 100 + 19) end
+    end
+    mr_fingers_clear()
+    return 0
+end
+
+-- Puts the figure at a place from the base's middle, looking along a heading.
+proc t_stand(x: f64, z: f64, yaw: f64) in any
+    w = &mr_world
+    mr_mode <- MR_M_FOOT
+    mr_walker_place(w, w.base_x + x, w.base_z + z, yaw)
+    mr_eye_place(w, yaw)
+end
+
+-- 4: the lab, the board, the door, the rover and every place to build are found where they stand, and of two things near by the one looked at.
+proc t_means() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    mr_rover_place(w, w.base_x - 20.0, w.base_z - 20.0, 0.0)
+    t_stand(14.0, 4.6, 0.0)
+    if mr_here(w) != MR_H_LAB or mr_hint(w) != MR_W_HINT_INSIDE then return t_fail(4, 1) end
+    t_stand(MR_BOARD_X, MR_BOARD_Z - 1.4, 0.0)
+    if mr_here(w) != MR_H_BOARD or mr_hint(w) != MR_W_HINT_BOARD then return t_fail(4, 2) end
+    t_stand(0.0, 2.0, 0.0)
+    if mr_here(w) != MR_H_DOOR then return t_fail(4, 3) end
+    t_stand(0.0, -8.0, 0.0)
+    if mr_here(w) != MR_H_NONE then return t_fail(4, 4) end
+    for m in 0 .. MR_MODS do
+        t_stand(mr_mod_x(w, m) - w.base_x, mr_mod_z(w, m) - w.base_z - 6.0, 0.0)
+        if mr_here(w) != MR_H_BUILD or mr_here_at != m or mr_hint(w) != MR_W_HINT_BUILD or mr_hint_name != MR_W_MOD + m then return t_fail(4, 10 + m) end
+    end
+    -- The rover parked beside the lab: facing the lab one goes in, facing the rover one gets on.
+    mr_rover_place(w, w.base_x + 16.5, w.base_z + 2.6, 0.0)
+    t_stand(13.6, 4.4, 0.0)
+    if mr_here(w) != MR_H_LAB then return t_fail(4, 20) end
+    t_stand(13.6, 4.4, 2.1)
+    if mr_here(w) != MR_H_ROVER or mr_hint(w) != MR_W_HINT_IN then return t_fail(4, 21) end
+    -- With something to bring the lab comes first unless one turns away from it.
+    mr_g[MR_G_CARGO_N] <- 1
+    t_stand(13.6, 4.4, 1.0)
+    if mr_here(w) != MR_H_LAB or mr_hint(w) != MR_W_HINT_LAB then return t_fail(4, 22) end
+    mr_g[MR_G_CARGO_N] <- 0
+    -- E at the door asks for the night, beside the rover it is left to the movement.
+    t_stand(0.0, 2.0, 0.0)
+    if not mr_do_use(w) or mr_wish != MR_WI_SLEEP then return t_fail(4, 23) end
+    mr_wish <- MR_WI_NONE
+    mr_rover_place(w, w.base_x - 20.0, w.base_z - 20.0, 0.0)
+    t_stand(-17.5, -20.0, -1.57)
+    if mr_do_use(w) or mr_page != MR_PG_PLAY then return t_fail(4, 24) end
+    return 0
+end
+
+-- 5: letters, umlauts and spaces up to twelve, the last taken away, a suggestion that the next letter replaces, and no name that is empty or begins with a space.
+proc t_naming() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    t_window(0)
+    mr_lang <- MR_GERMAN
+    mr_name_open(1, false)
+    mr_page_make(w)
+    mr_name_letter(' ')
+    mr_name_letter(7)
+    if mr_typed_n != 0 then return t_fail(5, 1) end
+    mr_name_letter('K')
+    mr_name_letter(0xFC)
+    mr_name_letter(' ')
+    if mr_typed_n != 3 then return t_fail(5, 2) end
+    for i in 0 .. 20 do mr_name_letter('a') end
+    if mr_typed_n != MR_NAME_MOST then return t_fail(5, 3) end
+    mr_name_letter(8)
+    if mr_typed_n != MR_NAME_MOST - 1 then return t_fail(5, 4) end
+    mr_act(w, MR_A_NAME, 1, true)
+    if mr_typed_n != mr_word_len(MR_W_NAME_2) or mr_typed[0] != 'K' then return t_fail(5, 5) end
+    mr_name_letter('Z')
+    if mr_typed_n != 1 or mr_typed[0] != 'Z' then return t_fail(5, 6) end
+    for i in 0 .. 3 do mr_name_letter(8) end
+    mr_page_make(w)
+    for i in 0 .. mr_flds do
+        if mr_fld[i].act == MR_A_BEGIN and mr_fld[i].on then return t_fail(5, 7) end
+    end
+    mr_act(w, MR_A_NAME, 0, true)
+    mr_act(w, MR_A_BEGIN, 0, true)
+    if mr_wish != MR_WI_NEW or mr_wish_arg != 1 then return t_fail(5, 8) end
+    mr_wish <- MR_WI_NONE
+    -- The rover of a world from the first version gets its name while the stay runs.
+    for k in 0 .. 2 do mr_g[MR_G_NAME + k] <- 0 end
+    mr_name_open(0, true)
+    mr_act(w, MR_A_NAME, 4, true)
+    mr_act(w, MR_A_BEGIN, 0, true)
+    var name: [u8; 12]
+    if mr_page != MR_PG_PLAY or mr_wish != MR_WI_NONE or mr_name_get(&name[0]) != mr_word_len(MR_W_NAME_5) or name[0] != 'M' then return t_fail(5, 9) end
+    mr_lang <- MR_ENGLISH
+    return 0
+end
+
+-- 6: Esc leads from every page back to the land or to the title, and a press goes to nothing that cannot be pressed.
+proc t_back() -> u64 in any
+    w = &mr_world
+    for stay in 0 .. 2 do
+        t_enter(4)
+        t_window(10)
+        for p in MR_PG_LANG ..= MR_PG_FEAST do
+            if stay == 0 and p >= MR_PG_PAUSE then continue end
+            if stay == 1 and p < MR_PG_PAUSE then continue end
+            mr_stay_on <- stay == 1
+            mr_page_back <- MR_PG_TITLE
+            mr_page_open(p)
+            mr_page_make(w)
+            for k in 0 .. 5 do
+                if mr_page == MR_PG_PLAY or mr_page == MR_PG_TITLE or mr_page == MR_PG_LANG then break end
+                mr_page_key(w, MR_K_ESC, true)
+                mr_page_make(w)
+            end
+            if stay == 1 and mr_page != MR_PG_PLAY then return t_fail(6, p) end
+            if stay == 0 and mr_page != MR_PG_TITLE and mr_page != MR_PG_LANG then return t_fail(6, 20 + p) end
+        end
+    end
+    -- A menu goes on at its other end.
+    mr_page_open(MR_PG_PAUSE)
+    mr_page_make(w)
+    mr_page_key(w, MR_K_UP, true)
+    if not mr_picked(MR_A_LEAVE, 0) then return t_fail(6, 38) end
+    mr_page_key(w, MR_K_DOWN, true)
+    if not mr_picked(MR_A_RESUME, 0) then return t_fail(6, 39) end
+    -- The notebook opens where it was left, and the arrows go on from there.
+    mr_stay_on <- true
+    mr_notes_open(MR_NO_SHELF)
+    mr_page_make(w)
+    if not mr_picked(MR_A_TAB, MR_NO_SHELF) then return t_fail(6, 37) end
+    -- The three worlds: an empty one asks for a name, a good one is loaded, a damaged one only deleted, and that only after the question.
+    mr_stay_on <- false
+    mr_slot_at[0].kept <- MR_SV_GOOD
+    mr_slot_at[1].kept <- MR_SV_NONE
+    mr_slot_at[2].kept <- MR_SV_DAMAGED
+    mr_prefs.slot <- 2
+    if mr_slot_last() != 0 or mr_slot_free() != 1 then return t_fail(6, 40) end
+    mr_page_open(MR_PG_SLOTS)
+    mr_page_make(w)
+    t_press(MR_A_SLOT, 2)
+    if mr_wish != MR_WI_NONE or mr_page != MR_PG_SLOTS then return t_fail(6, 41) end
+    t_press(MR_A_SLOT, 0)
+    if mr_wish != MR_WI_LOAD or mr_wish_arg != 0 then return t_fail(6, 42) end
+    mr_wish <- MR_WI_NONE
+    t_press(MR_A_AWAY, 2)
+    if mr_page != MR_PG_AWAY or mr_wish != MR_WI_NONE then return t_fail(6, 43) end
+    t_press(MR_A_BACK, 0)
+    if mr_page != MR_PG_SLOTS or mr_wish != MR_WI_NONE then return t_fail(6, 44) end
+    t_press(MR_A_AWAY, 2)
+    t_press(MR_A_AWAY_YES, 0)
+    if mr_wish != MR_WI_DELETE or mr_wish_arg != 2 then return t_fail(6, 45) end
+    mr_wish <- MR_WI_NONE
+    t_press(MR_A_SLOT, 1)
+    if mr_page != MR_PG_NAME then return t_fail(6, 46) end
+    mr_page_key(w, MR_K_ESC, true)
+    if mr_page != MR_PG_SLOTS or mr_wish != MR_WI_NONE then return t_fail(6, 47) end
+    return 0
+end
+
+-- Presses the field of an act with the pointer, or with a finger; false when the page has no such field that can be pressed.
+proc t_press(act: u64, arg: u64) -> bool in any
+    w = &mr_world
+    mr_page_make(w)
+    for i in 0 .. mr_flds do
+        f = &mr_fld[i]
+        if f.act != act or f.arg != arg or not f.on then continue end
+        mr_page_point((f.x + f.w / 2) as i64, (f.y + f.h / 2) as i64, t_fingers)
+        mr_page_press(w, f.x + f.w / 2, f.y + f.h / 2)
+        mr_page_release()
+        mr_page_make(w)
+        return true
+    end
+    return false
+end
+
+-- Goes to a field with the arrows alone and presses it with Enter; false when it is not reached in a hundred steps.
+proc t_enter_key(act: u64, arg: u64) -> bool in any
+    w = &mr_world
+    for n in 0 .. 60 do
+        mr_page_make(w)
+        if mr_picked(act, arg) then
+            mr_page_key(w, MR_K_ENTER, true)
+            mr_page_make(w)
+            return true
+        end
+        at = mr_field_picked()
+        var to = MR_NONE
+        for i in 0 .. mr_flds do
+            if mr_fld[i].act == act and mr_fld[i].arg == arg then to <- i end
+        end
+        if to == MR_NONE then return false end
+        dx = (mr_fld[to].x + mr_fld[to].w / 2) as f64 - (mr_fld[at].x + mr_fld[at].w / 2) as f64
+        dy = (mr_fld[to].y + mr_fld[to].h / 2) as f64 - (mr_fld[at].y + mr_fld[at].h / 2) as f64
+        var key = MR_K_RIGHT
+        if dx < 0.0 then key <- MR_K_LEFT end
+        if mr_absf(dy) > mr_absf(dx) or n % 5 == 4 then
+            key <- MR_K_DOWN
+            if dy < 0.0 then key <- MR_K_UP end
+        end
+        mr_page_key(w, key, true)
+    end
+    return false
+end
+
+-- Lets ticks pass as the window does, over the land or on a page.
+proc t_ticks(n: u64) in any
+    w = &mr_world
+    for i in 0 .. n do
+        mr_sway += MR_DT
+        if mr_page != MR_PG_PLAY then
+            mr_page_step(w, MR_DT)
+            mr_ti_n <- 0
+            continue
+        end
+        mr_time_step(MR_DT, 1.0)
+        mr_ev_n <- 0
+        if t_in.use_it and mr_do_use(w) then t_in.use_it <- false end
+        if mr_page == MR_PG_PLAY then
+            mr_step(w, &t_in)
+            mr_rules_step(w, MR_DT)
+            mr_screens_step(w, MR_DT)
+        end
+        mr_ti_n <- 0
+        t_in.use_it <- false
+    end
+end
+
+-- Presses E once and lets a few ticks pass.
+proc t_use() in any
+    t_in.use_it <- true
+    t_ticks(3)
+end
+
+-- Plays the lens through: with the keys held, or with a finger that drags the lines.
+proc t_lens() -> bool in any
+    w = &mr_world
+    for n in 0 .. 3000 do
+        if not mr_probe.on then return true end
+        mr_page_make(w)
+        off = mr_probe.off[mr_probe.layer]
+        if t_fingers then
+            i = mr_field_at(mr_ow / 2, mr_oh * 2 / 3)
+            if i == MR_NONE or mr_fld[i].act != MR_A_GLASS then return false end
+            x = mr_ow / 2
+            mr_page_press(w, x, mr_oh * 2 / 3)
+            if not mr_lens_drag then return false end
+            -- A drag that ends a little beside the place.
+            mr_page_point(x as i64 - (off * 0.9 * mr_lens_w as f64 / 100.0) as i64, 10, true)
+            mr_page_release()
+            t_ticks(40)
+        else
+            mr_page_key(w, MR_K_A, off > 2.0)
+            mr_page_key(w, MR_K_RIGHT, off < -2.0)
+            t_ticks(1)
+        end
+    end
+    return false
+end
+
+-- Takes one piece of each good named from the land: the figure is set down beside it and presses E.
+proc t_gather(g: u64, n: u64) -> bool in any
+    w = &mr_world
+    var got: u64 = 0
+    for i in 0 .. MR_SPOTS_GOOD do
+        if got == n then break end
+        if mr_find[i].kind != g or not mr_find_there(i, mr_day) then continue end
+        mr_walker_place(w, mr_find[i].x, mr_find[i].z - 1.0, 0.0)
+        mr_eye_place(w, 0.0)
+        had = mr_g[MR_G_CARGO_N]
+        t_use()
+        if mr_g[MR_G_CARGO_N] != had + 1 then return false end
+        got += 1
+    end
+    return got == n
+end
+
+-- Walks into the lab, unloads by entering and analyses everything new.
+proc t_into_lab() -> bool in any
+    t_stand(14.0, 4.6, 0.0)
+    t_use()
+    if mr_page != MR_PG_LAB or mr_g[MR_G_CARGO_N] != 0 then return false end
+    for n in 0 .. 12 do
+        if mr_lens_got != MR_NONE and not t_press(MR_A_LENS, MR_NONE) then return false end
+        if not mr_probe.on then break end
+        if not t_lens() or mr_lens_got == MR_NONE then return false end
+    end
+    return not mr_probe.on and mr_good_new() == MR_NONE
+end
+
+-- Bakes red dust with clay at each heat until the brick is there.
+proc t_bake(a: u64, b: u64) -> bool in any
+    t_ticks(20)
+    if not t_press(MR_A_TAB, MR_LB_OVEN) then return false end
+    for h in 0 .. 3 do
+        if mr_bit(MR_G_MATS, mr_mat_of(a, b)) then return true end
+        if mr_ov_a != a and mr_ov_b != a and not t_press(MR_A_GOOD, a) then return false end
+        if mr_ov_a != b and mr_ov_b != b and not t_press(MR_A_GOOD, b) then return false end
+        if t_fingers then
+            if not t_press(MR_A_HEAT, h) or not t_press(MR_A_BAKE, 0) then return false end
+        elif not t_enter_key(MR_A_HEAT, h) or not t_enter_key(MR_A_BAKE, 0) then
+            return false
+        end
+        if mr_ov_t <= 0.0 then return false end
+        t_ticks(180)
+        if mr_ov_t > 0.0 or mr_ov_said == MR_NONE then return false end
+    end
+    return mr_bit(MR_G_MATS, mr_mat_of(a, b))
+end
+
+-- 7 and 8: from a new world to the living dome through the same procedures the window calls.
+proc t_player(test: u64, window: u64, fingers: bool) -> u64 in any
+    w = &mr_world
+    t_fingers <- fingers
+    mr_touch_on <- fingers
+    t_window(window)
+    t_enter(6)
+    mr_shapes_init()
+    for k in 0 .. 2 do mr_g[MR_G_NAME + k] <- 0 end
+    -- The board: the story is what is marked, and a press marks a job instead.
+    t_stand(MR_BOARD_X, MR_BOARD_Z - 1.4, 0.0)
+    t_use()
+    if mr_page != MR_PG_BOARD then return t_fail(test, 1) end
+    mr_page_make(w)
+    if not mr_picked(MR_A_ITEM, MR_GOAL_TALE) then return t_fail(test, 34) end
+    if not t_press(MR_A_ITEM, 1) then return t_fail(test, 2) end
+    -- The way from a job to what marks it is one arrow.
+    if not fingers then
+        mr_page_key(w, MR_K_RIGHT, true)
+        if not mr_picked(MR_A_GOAL, 1) then return t_fail(test, 28) end
+    end
+    if not t_press(MR_A_GOAL, 1) or mr_goal_now() != 1 then return t_fail(test, 29) end
+    if not t_press(MR_A_ITEM, MR_GOAL_TALE) or not t_press(MR_A_GOAL, MR_GOAL_TALE) or mr_goal_now() != MR_GOAL_TALE then return t_fail(test, 3) end
+    if not t_press(MR_A_CLOSE, 0) or mr_page != MR_PG_PLAY then return t_fail(test, 4) end
+    -- Three finds, and the goal points to the lab once there are enough.
+    mr_goal_look(w)
+    if mr_goal_on then return t_fail(test, 5) end
+    if not t_gather(MR_GD_DUST, 3) then return t_fail(test, 6) end
+    t_ticks(2)
+    if not mr_goal_on or mr_far(mr_goal_x, mr_goal_z, w.base_x + 14.0, w.base_z + 5.9, 0.1) then return t_fail(test, 7) end
+    if not t_gather(MR_GD_CLAY, 2) or not t_gather(MR_GD_BASALT, 1) or not t_gather(MR_GD_GREEN, 1) then return t_fail(test, 8) end
+    if not t_into_lab() then return t_fail(test, 9) end
+    if mr_g[MR_G_TALE] != 1 or mr_bits(mr_g[MR_G_KNOWN]) != 4 then return t_fail(test, 10) end
+    if not t_bake(MR_GD_DUST, MR_GD_CLAY) then return t_fail(test, 11) end
+    -- The book tells what it is made of, the shelf and the rover's parts open.
+    for t in MR_LB_BOOK ..= MR_LB_SHELF do
+        if not t_press(MR_A_TAB, t) or mr_lab_tab != t then return t_fail(test, 12) end
+        if not t_press(MR_A_ITEM, 1) then return t_fail(test, 13) end
+    end
+    mr_page_key(w, MR_K_ESC, true)
+    if mr_page != MR_PG_PLAY then return t_fail(test, 14) end
+    -- Enough for three parts, gathered over the days.
+    mr_g[MR_G_KNOW] <- mr_g[MR_G_KNOW] + 10
+    for d in 0 .. 8 do
+        if mr_g[MR_G_STORE + MR_GD_CLAY] >= 5 and mr_g[MR_G_STORE + MR_GD_DUST] >= 5 then break end
+        if not t_gather(MR_GD_CLAY, 3) or not t_gather(MR_GD_DUST, 3) then return t_fail(test, 15) end
+        t_stand(14.0, 4.6, 0.0)
+        t_use()
+        mr_page_close()
+        -- Sleeping: E at the door wishes for the night.
+        t_stand(0.0, 2.0, 0.0)
+        t_use()
+        if mr_wish != MR_WI_SLEEP then return t_fail(test, 16) end
+        mr_wish <- MR_WI_NONE
+        day = mr_day
+        mr_sleep_pass(w)
+        mr_wake_place(w)
+        mr_ti_n <- 0
+        mr_page_open(MR_PG_MORNING)
+        t_ticks(20)
+        if mr_day != day + 1 or not t_press(MR_A_CLOSE, 0) then return t_fail(test, 17) end
+    end
+    -- The dome: a wall, a roof and a floor of brick; what is tried on shows before it is built.
+    t_stand(mr_mod_x(w, 0) - w.base_x, mr_mod_z(w, 0) - w.base_z + 6.5, MR_PI)
+    t_use()
+    if mr_page != MR_PG_BUILD or mr_bd_m != 0 or mr_bd_mat != 1 then return t_fail(test, 18) end
+    if mr_try_m != 0 or mr_part_mat(0, 0) != 1 or mr_part(0, 0) != 0 then return t_fail(test, 19) end
+    mr_page_make(w)
+    if not mr_picked(MR_A_MAT, 1) then return t_fail(test, 35) end
+    for p in 0 .. 3 do
+        if mr_bd_p != p or mr_part(0, p) != 0 then return t_fail(test, 20) end
+        if not t_press(MR_A_BUILD, 0) or mr_part(0, p) != 2 then return t_fail(test, 21) end
+    end
+    if not mr_stands(0) or mr_bd_look <= 0.0 or mr_try_m != MR_NONE then return t_fail(test, 22) end
+    if not t_press(MR_A_CLOSE, 0) or mr_page != MR_PG_PLAY then return t_fail(test, 23) end
+    -- The houses that stand are solid and can be visited.
+    if mr_here(w) != MR_H_BUILD or mr_hint(w) != MR_W_HINT_VISIT then return t_fail(test, 24) end
+    -- An event: it waits as a glimmer, can be left, and takes an answer.
+    mr_weather <- MR_WE_CLEAR
+    mr_hour <- 16.0
+    mr_g[MR_G_EV_DAY] <- 0
+    mr_g[MR_G_EV_HOUR] <- 8000
+    t_stand(100.0, -60.0, 0.0)
+    mr_push_out(w, mr_me.x, mr_me.z, mr_me.y, 1.0, 0.0)
+    mr_walker_place(w, mr_out_x, mr_out_z, 0.0)
+    t_ticks(20)
+    if mr_ev_now == MR_NONE or mr_spark_k != mr_ev_now then return t_fail(test, 25) end
+    k = mr_ev_now
+    mr_walker_place(w, mr_spark_x, mr_spark_z - 2.0, 0.0)
+    mr_push_out(w, mr_me.x, mr_me.z, mr_me.y, 1.0, 0.0)
+    if mr_here(w) != MR_H_SPARK and mr_here(w) != MR_H_RULE then return t_fail(test, 26) end
+    mr_event_open()
+    t_ticks(20)
+    mr_page_key(w, MR_K_ESC, true)
+    if mr_page != MR_PG_PLAY or mr_ev_now != k then return t_fail(test, 27) end
+    mr_event_open()
+    if not t_press(MR_A_ANSWER, 1) or mr_ev_now != MR_NONE or mr_ans != 1 then return t_fail(test, 28) end
+    if (mr_g[MR_G_ANSWERS] >> (k * 2)) & 3 != 2 or mr_spark_k != MR_NONE then return t_fail(test, 29) end
+    if not t_press(MR_A_GO_ON, 0) or mr_page != MR_PG_PLAY then return t_fail(test, 30) end
+    -- The notebook holds all of it, and Tab turns its pages.
+    mr_notes_open(MR_NO_MAP)
+    for t in 1 ..= MR_NO_TABS do
+        mr_page_key(w, MR_K_TAB, true)
+        if mr_note_tab != t % MR_NO_TABS then return t_fail(test, 31) end
+    end
+    if mr_seen_count() < 3 then return t_fail(test, 32) end
+    mr_page_close()
+    mr_touch_on <- false
+    t_fingers <- false
+    return 0
+end
+
+-- 9: nothing cuts a message short and none is lost while there is room for it, the short word answers at once, and each hint comes once.
+proc t_talk() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    mr_say_big_one(MR_NONE, MR_W_LATER)
+    first = mr_say_n
+    for k in 0 .. 3 do mr_say_big_one(MR_W_TALE + k, MR_W_TALE_DONE + k) end
+    mr_say(MR_W_FULL)
+    if mr_say_n != first or mr_waits != 3 or mr_low_n != mr_word_len(MR_W_FULL) then return t_fail(9, 1) end
+    mr_say(MR_W_STEP)
+    if mr_low_n != mr_word_len(MR_W_STEP) then return t_fail(9, 2) end
+    var heads: u64 = 0
+    var was = MR_NONE
+    for i in 0 .. 60 * 60 do
+        mr_say_step(MR_DT)
+        if mr_say_t > 0.0 and mr_say_head != was then
+            was <- mr_say_head
+            heads += 1
+            if was != MR_W_TALE + heads - 1 then return t_fail(9, 3) end
+        end
+    end
+    if heads != 3 or mr_say_t > 0.0 or mr_low_t > 0.0 then return t_fail(9, 4) end
+    -- The first hint comes by itself, the next ones when they are of use, and none a second time.
+    t_stand(0.0, -8.0, 0.0)
+    for i in 0 .. 100 do mr_teach_step(w, 0.6) end
+    if mr_g[MR_G_TAUGHT] != 1 then return t_fail(9, 5) end
+    mr_say_clear()
+    -- Two are of use at once: the second waits until the first has passed.
+    mr_g[MR_G_DID + MR_DID_WALK] <- 20
+    mr_hour <- 19.0
+    for i in 0 .. 5 do mr_teach_step(w, 0.6) end
+    if mr_g[MR_G_TAUGHT] != 3 or mr_say_t <= 0.0 then return t_fail(9, 6) end
+    mr_say_clear()
+    for i in 0 .. 5 do mr_teach_step(w, 0.6) end
+    if mr_g[MR_G_TAUGHT] != 3 + (1 << MR_TE_SLEEP) or mr_say_t <= 0.0 then return t_fail(9, 8) end
+    mr_say_clear()
+    for i in 0 .. 100 do mr_teach_step(w, 0.6) end
+    if mr_g[MR_G_TAUGHT] != 3 + (1 << MR_TE_SLEEP) or mr_say_t > 0.0 then return t_fail(9, 7) end
+    return 0
+end
+
+-- 10: the goal follows what is chosen and falls back to the story, and the map keeps what was seen.
+proc t_goal() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    for k in 0 .. MR_G_WORDS - MR_G_MAP do mr_g[MR_G_MAP + k] <- 0 end
+    if mr_goal_now() != MR_GOAL_TALE then return t_fail(10, 1) end
+    mr_goal_set(2)
+    if mr_goal_now() != 2 then return t_fail(10, 2) end
+    mr_task(2)[MR_J_DONE] <- 1
+    if mr_goal_now() != MR_GOAL_TALE then return t_fail(10, 3) end
+    mr_goal_set(MR_GOAL_TALE)
+    if mr_goal_now() != MR_NONE then return t_fail(10, 4) end
+    mr_goal_set(0)
+    if mr_goal_now() != 0 then return t_fail(10, 5) end
+    -- On the map a press on a job marks it at once.
+    mr_note_tab <- MR_NO_MAP
+    mr_page_open(MR_PG_NOTES)
+    if not t_press(MR_A_ITEM, 1) or mr_goal_now() != 1 then return t_fail(10, 7) end
+    if not t_press(MR_A_ITEM, MR_GOAL_TALE) or mr_goal_now() != MR_GOAL_TALE then return t_fail(10, 8) end
+    mr_page_open(MR_PG_PLAY)
+    mr_day <- 2
+    mr_morning(w)
+    if mr_g[MR_G_GOAL] != 0 then return t_fail(10, 6) end
+    -- Every kind of job leads somewhere inside the land or says that it does not.
+    for kind in 0 .. MR_JOB_KINDS do
+        if not mr_job_make(w, &t_rng, 1, kind) then continue end
+        var x = 0.0
+        var z = 0.0
+        if mr_goal_place(w, 1, &x, &z) and (x < 1.0 or z < 1.0 or x > MR_SPAN or z > MR_SPAN) then return t_fail(10, 10 + kind) end
+        if kind != MR_JK_BRING and not mr_goal_place(w, 1, &x, &z) then return t_fail(10, 30 + kind) end
+    end
+    mr_walker_place(w, 900.0, 700.0, 0.0)
+    if mr_map_seen(mr_map_at(900.0), mr_map_at(700.0)) then return t_fail(10, 50) end
+    mr_map_look()
+    if not mr_map_seen(mr_map_at(900.0), mr_map_at(700.0)) or mr_map_seen(mr_map_at(900.0), mr_map_at(1100.0)) or mr_map_seen(40, 2) then return t_fail(10, 51) end
+    mr_walker_place(w, 71.0, 71.0, 0.0)
+    mr_map_look()
+    if not mr_map_seen(1, 1) or not mr_g_sound(&mr_g[0]) then return t_fail(10, 52) end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    mr_words_init()
+    mr_prefs_default(&mr_prefs)
+    var e = t_pages()
+    if e == 0 then e <- t_edges() end
+    mr_show <- false
+    mr_lang <- MR_ENGLISH
+    if e == 0 then e <- t_touch() end
+    if e == 0 then e <- t_means() end
+    if e == 0 then e <- t_naming() end
+    if e == 0 then e <- t_back() end
+    if e == 0 then e <- t_player(7, 10, false) end
+    if e == 0 then e <- t_player(8, 0, true) end
+    if e == 0 then e <- t_talk() end
+    if e == 0 then e <- t_goal() end
+    return e
+end

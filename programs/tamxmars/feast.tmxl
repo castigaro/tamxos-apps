@@ -1,0 +1,155 @@
+-- TamX Mars' small feast and what comes after it: when all ten houses stand, a table waits before the dome, and the evening at it has the light and the words of what the player leaned to – curiosity, care, the joy of building or all alike. From the next morning on the board holds a wish for each day, so that play goes on without an end. It uses no services.
+
+use "caves.tmxl"
+use "sights.tmxl"
+
+const MR_S_WISHES: u64 = 21
+
+-- The table, from the middle of the base, the hours at which one may sit down, and how near.
+const MR_TABLE_X: f64 = 0.5
+const MR_TABLE_Z: f64 = -14.5
+const MR_FEAST_FROM: f64 = 17.8
+const MR_FEAST_TILL: f64 = 23.5
+const MR_FEAST_NEAR: f64 = 4.2
+-- The hour the feast lasts to at least, and its cards.
+const MR_FEAST_END: f64 = 21.4
+const MR_FEAST_CARDS: u64 = 7
+
+-- The wishes: the sunset from the dunes, a wonder below, the town's windows, the fountains, a long walk, a house in a new coat, a basket of finds, half a minute of quiet far out.
+const MR_WS_SUNSET: u64 = 0
+const MR_WS_DEEP: u64 = 1
+const MR_WS_TOWN: u64 = 2
+const MR_WS_FOUNTAIN: u64 = 3
+const MR_WS_WALK: u64 = 4
+const MR_WS_COAT: u64 = 5
+const MR_WS_BASKET: u64 = 6
+const MR_WS_QUIET: u64 = 7
+-- How much each takes, in its own measure: tenths of a second, metres or pieces.
+static mr_wish_need : [u64; 8] = [60, 1, 80, 50, 600, 1, 6, 300]
+static mr_wish_part : f64
+-- The card of the feast shown, and the side it took its light from.
+static mr_feast_card : u64
+static mr_feast_lean : u64 = 3
+
+-- Whether the table is laid: from the moment the station is finished until the feast was held.
+proc mr_feast_due() -> bool in any
+    return mr_g[MR_G_FINISHED] != 0 and mr_g[MR_G_FEAST] == 0
+end
+
+-- Whether the figure stands at the laid table, at whatever hour.
+proc mr_feast_by(w: @MrWorld) -> bool in any
+    if not mr_feast_due() or mr_cave_now != 0 or mr_mode != MR_M_FOOT then return false end
+    return not mr_far(mr_me.x, mr_me.z, w.base_x + MR_TABLE_X, w.base_z + MR_TABLE_Z, MR_FEAST_NEAR)
+end
+
+-- Whether it is dusk enough to sit down.
+proc mr_feast_hour() -> bool in any
+    return mr_hour >= MR_FEAST_FROM and mr_hour <= MR_FEAST_TILL
+end
+
+proc mr_feast_begin() in any
+    mr_feast_card <- 0
+    mr_feast_lean <- mr_lean()
+end
+
+-- The feast is over: the day is noted, and nothing ends.
+proc mr_feast_close() in any
+    mr_g[MR_G_FEAST] <- mr_day
+    mr_hour <- mr_maxf(mr_hour, MR_FEAST_END)
+    mr_know_add(5)
+    for i in 0 .. 3 do mr_lean_add(i, 1) end
+end
+
+-- How bright the lanterns between the houses burn, from 0 to 1: on every evening once the station stands.
+proc mr_lanterns() -> f64 in any
+    if mr_g[MR_G_FINISHED] == 0 then return 0.0 end
+    return mr_minf(mr_soft((mr_hour - 17.4) * 1.6) + mr_soft((6.4 - mr_hour) * 2.0), 1.0)
+end
+
+-- The wish that hangs on the board today, MR_NONE for none or for one that is done.
+proc mr_wish_now() -> u64 in any
+    if mr_g[MR_G_WISH] == 0 or mr_g[MR_G_WISH_DAY] != mr_day then return MR_NONE end
+    return mr_g[MR_G_WISH] - 1
+end
+
+-- The wish of a day after the feast, in a storm one that can be fulfilled out of the wind; never that of the day before.
+proc mr_wish_of(seed: u64, day: u64, storm: bool) -> u64 in any
+    if storm then
+        if day & 1 == 0 then return MR_WS_DEEP end
+        return MR_WS_COAT
+    end
+    -- Steps of three go through all eight before one comes again.
+    return (day * 3 + mr_stir(seed) % MR_WISHES) % MR_WISHES
+end
+
+proc mr_wish_morning(seed: u64, day: u64) in any
+    if mr_g[MR_G_FEAST] == 0 then return end
+    mr_g[MR_G_WISH] <- mr_wish_of(seed, day, mr_weather == MR_WE_STORM) + 1
+    mr_g[MR_G_WISH_AT] <- 0
+    mr_g[MR_G_WISH_DAY] <- day
+    mr_wish_part <- 0.0
+end
+
+-- Adds n to today's wish when it is wish k; k when that fulfilled it, else MR_NONE.
+proc mr_wish_add(w: @MrWorld, k: u64, n: u64) -> u64 in any
+    if mr_wish_now() != k then return MR_NONE end
+    mr_g[MR_G_WISH_AT] += n
+    if mr_g[MR_G_WISH_AT] < mr_wish_need[k] then return MR_NONE end
+    mr_g[MR_G_WISH] <- 0
+    mr_g[MR_G_WISH_AT] <- 0
+    mr_g[MR_G_WISHES] <- mr_leastu(mr_g[MR_G_WISHES] + 1, 0xFFFFFF)
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_WISHES, mr_g[MR_G_WISHES])
+    mr_give(MR_E_MIXED, 0, 4, &r)
+    mr_know_add(1)
+    return k
+end
+
+-- Looks ten times a second whether the figure does what today's wish asks for; its number when that fulfilled it, else MR_NONE.
+proc mr_wish_look(w: @MrWorld) -> u64 in any
+    k = mr_wish_now()
+    if k == MR_NONE or mr_mode != MR_M_FOOT or not mr_me.ground then return MR_NONE end
+    v = float.sqrt(mr_me.vx * mr_me.vx + mr_me.vz * mr_me.vz)
+    still = v < 0.3
+    if k == MR_WS_WALK then
+        mr_wish_part += v * 0.1
+        if mr_wish_part < 1.0 then return MR_NONE end
+        n = mr_wish_part as u64
+        mr_wish_part -= n as f64
+        return mr_wish_add(w, k, n)
+    end
+    if mr_cave_now != 0 or not still then return MR_NONE end
+    reg = mr_region_at(w, mr_me.x, mr_me.z)
+    match k
+    case MR_WS_SUNSET then
+        if reg != MR_R_DUNES or mr_hour < 18.2 or mr_hour > 19.6 then return MR_NONE end
+    case MR_WS_TOWN then
+        if reg != MR_R_RIDGES or mr_hour < 18.9 or mr_hour > 21.6 then return MR_NONE end
+    case MR_WS_FOUNTAIN then
+        if mr_hour < MR_BLOW_FROM or mr_hour > MR_BLOW_TILL or not mr_vent_near(60.0) then return MR_NONE end
+    case MR_WS_QUIET then
+        if not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 300.0) then return MR_NONE end
+    else return MR_NONE
+    end
+    return mr_wish_add(w, k, 1)
+end
+
+-- Where today's wish leads, into x and z; false while it has no place of its own.
+proc mr_wish_place(w: @MrWorld, x: @f64, z: @f64) -> bool in any
+    match mr_wish_now()
+    case MR_WS_SUNSET then
+        x^ <- w.cx[MR_R_DUNES]
+        z^ <- w.cz[MR_R_DUNES]
+    case MR_WS_DEEP then
+        p = mr_day % MR_PITS
+        mr_spot_way(p, x, z)
+        if mr_cave_now == p + 1 then
+            x^ <- mr_wonder_x
+            z^ <- mr_wonder_z
+        end
+    case MR_WS_TOWN then return mr_sight_place(MR_R_RIDGES, MR_SI_GREAT, 10.0, x, z)
+    case MR_WS_FOUNTAIN then return mr_sight_place(MR_R_ICE, MR_SI_VENT, 9.0, x, z)
+    else return false
+    end
+    return true
+end

@@ -1,0 +1,304 @@
+-- TamX Mars' saved world: the seed, where everything stands and the numbers of the stay, as words of 64 bits behind a mark, a format and a checksum, in one file for each of three slots; a damaged file is refused, one from a newer version left alone, and a file of the first format goes on with a fresh stay on its day. It also holds the player's settings as short lines. It uses no services, so the host tests try it.
+
+use "play.tmxl"
+
+const MR_SLOTS: u64 = 3
+const MR_PREFS_NAME: str = "tamxmars.cfg"
+const MR_SAVE_MARK: str = "TXMARS\x1a\n"
+-- The second format adds the stay's table behind the first one's words, the third what the screens remember, the fourth the caves, the signs and the feast; new words come only at its end.
+const MR_SAVE_FORMAT: u64 = 4
+const MR_SAVE_HEAD: u64 = 32
+const MR_SAVE_FIELDS: u64 = 13
+const MR_SAVE_WORDS: u64 = MR_SAVE_FIELDS + MR_G_WORDS
+const MR_SAVE_WORDS_2: u64 = MR_SAVE_FIELDS + MR_G_WORDS_2
+const MR_SAVE_WORDS_3: u64 = MR_SAVE_FIELDS + MR_G_WORDS_3
+const MR_SAVE_BYTES: u64 = MR_SAVE_HEAD + MR_SAVE_WORDS * 8
+-- No saved world is longer, in any format.
+const MR_SAVE_MAX: u64 = 65536
+
+-- What reading a file says: a good world, none, a damaged one, or one of a newer format.
+const MR_SV_GOOD: u64 = 0
+const MR_SV_NONE: u64 = 1
+const MR_SV_DAMAGED: u64 = 2
+const MR_SV_NEWER: u64 = 3
+
+-- A saved world beside its table: places in millimetres, headings in millionths of a turn's radian, the hour in thousandths, and the format it was read in.
+record MrSave
+    seed     : u64
+    day      : u64
+    hour     : u64
+    me_x     : u64
+    me_z     : u64
+    me_yaw   : u64
+    rv_x     : u64
+    rv_z     : u64
+    rv_yaw   : u64
+    riding   : u64
+    suit     : u64
+    look     : u64
+    played   : u64
+    format   : u64
+end
+
+-- The player's settings: the volumes from 0 to 10, the mouse's speed from 1 to 10, the suit's colour, the language with 2 for none chosen yet, the slot played last, and whether the music plays.
+record MrPrefs
+    music   : u64
+    effects : u64
+    mouse   : u64
+    suit    : u64
+    lang    : u64
+    slot    : u64
+    tune    : u64
+end
+
+-- The file of slot 0 to 2.
+proc mr_save_name(slot: u64) -> str in any
+    match slot
+    case 0 then return "tamxmars-1.save"
+    case 1 then return "tamxmars-2.save"
+    else return "tamxmars-3.save"
+    end
+    return ""
+end
+
+proc mr_put64(p: @u8, at: u64, v: u64) in any
+    for i in 0 .. 8 do p[at + i] <- (v >> (i * 8)) as u8 end
+end
+
+proc mr_get64(p: @u8, at: u64) -> u64 in any
+    var v: u64 = 0
+    for i in 0 .. 8 do v <- v | (p[at + i] as u64) << (i * 8) end
+    return v
+end
+
+-- The checksum of a saved world: its format, its length and every byte behind the head.
+proc mr_save_sum(p: @u8, format: u64, n: u64) -> u64 in any
+    var s = 0xCBF29CE484222325 xor mr_stir(format << 32 | n)
+    for i in MR_SAVE_HEAD .. MR_SAVE_HEAD + n do s <- (s xor p[i] as u64) * 0x100000001B3 end
+    return mr_stir(s)
+end
+
+-- An angle as a number from 0 on, and back.
+proc mr_angle_out(a: f64) -> u64 in any
+    return ((mr_wrap(a) + MR_PI) * 1000000.0) as u64
+end
+
+proc mr_angle_in(v: u64) -> f64 in any
+    return v as f64 / 1000000.0 - MR_PI
+end
+
+-- The places and the hour as they are now; the local date of this play goes into the stay's table.
+proc mr_save_take(w: @MrWorld, suit: u64, played: u64, today: u64, s: @MrSave) in any
+    mr_night_mark(today)
+    s.format <- MR_SAVE_FORMAT
+    s.seed <- w.seed
+    s.day <- mr_day
+    s.hour <- (mr_hour * 1000.0) as u64
+    s.riding <- 0
+    if mr_mode == MR_M_RIDE or mr_mode == MR_M_IN then s.riding <- 1 end
+    s.me_x <- (mr_me.x * 1000.0) as u64
+    s.me_z <- (mr_me.z * 1000.0) as u64
+    s.me_yaw <- mr_angle_out(mr_me.yaw)
+    s.rv_x <- (mr_rv.x * 1000.0) as u64
+    s.rv_z <- (mr_rv.z * 1000.0) as u64
+    s.rv_yaw <- mr_angle_out(mr_rv.yaw)
+    s.suit <- suit
+    s.look <- mr_angle_out(mr_eye.want_yaw)
+    s.played <- played
+end
+
+-- Puts the stay, the figure, the rover, the hour and the camera where a saved world left them, on a world already built from its seed; g is the table it was read with.
+proc mr_save_give(w: @MrWorld, s: @MrSave, g: @u64) in any
+    mr_start(w)
+    mr_day <- s.day
+    mr_hour <- s.hour as f64 / 1000.0
+    if s.format == 1 then
+        mr_stay_new(w, 0)
+    else
+        for k in 0 .. MR_G_WORDS do mr_g[k] <- g[k] end
+        mr_stay_use(w)
+    end
+    mr_rover_place(w, s.rv_x as f64 / 1000.0, s.rv_z as f64 / 1000.0, mr_angle_in(s.rv_yaw))
+    if s.riding != 0 then
+        mr_g[MR_G_CAVE] <- 0
+        mr_mode <- MR_M_RIDE
+        mr_sit()
+    else
+        x = s.me_x as f64 / 1000.0
+        z = s.me_z as f64 / 1000.0
+        -- Who saved in a cave goes on there; the rover stands outside already.
+        if mr_g[MR_G_CAVE] != 0 then mr_cave_open(w, mr_g[MR_G_CAVE] - 1) end
+        mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, MR_STEP_UP)
+        mr_walker_place(w, mr_out_x, mr_out_z, mr_angle_in(s.me_yaw))
+    end
+    mr_eye_place(w, mr_angle_in(s.look))
+end
+
+-- Writes a saved world and the table g into p, which holds MR_SAVE_BYTES; its length.
+proc mr_save_write(s: @MrSave, g: @u64, p: @u8) -> u64 in any
+    var v: [u64; 13]
+    v[0] <- s.seed
+    v[1] <- s.day
+    v[2] <- s.hour
+    v[3] <- s.me_x
+    v[4] <- s.me_z
+    v[5] <- s.me_yaw
+    v[6] <- s.rv_x
+    v[7] <- s.rv_z
+    v[8] <- s.rv_yaw
+    v[9] <- s.riding
+    v[10] <- s.suit
+    v[11] <- s.look
+    v[12] <- s.played
+    for i in 0 .. MR_SAVE_FIELDS do mr_put64(p, MR_SAVE_HEAD + i * 8, v[i]) end
+    for k in 0 .. MR_G_WORDS do mr_put64(p, MR_SAVE_HEAD + (MR_SAVE_FIELDS + k) * 8, g[k]) end
+    n = MR_SAVE_WORDS * 8
+    for i in 0 .. 8 do p[i] <- MR_SAVE_MARK.bytes[i] end
+    mr_put64(p, 8, MR_SAVE_FORMAT)
+    mr_put64(p, 16, n)
+    mr_put64(p, 24, mr_save_sum(p, MR_SAVE_FORMAT, n))
+    return MR_SAVE_HEAD + n
+end
+
+-- How many words a file of a format holds behind its head, 0 for none.
+proc mr_save_len(format: u64) -> u64 in any
+    match format
+    case 1 then return MR_SAVE_FIELDS
+    case 2 then return MR_SAVE_WORDS_2
+    case 3 then return MR_SAVE_WORDS_3
+    case 4 then return MR_SAVE_WORDS
+    else return 0
+    end
+    return 0
+end
+
+-- Whether a table holds only what a stay can: every word within its bounds, the cargo within the baskets, and every job with a place left to go to.
+proc mr_g_sound(g: @u64) -> bool in any
+    for k in 0 .. MR_G_WORDS do
+        if g[k] > mr_g_most(k) then return false end
+    end
+    for k in 0 .. MR_JOBS do
+        j = &g[MR_G_JOBS + k * MR_JOB_WORDS]
+        kind = j[MR_J_KIND]
+        if kind != MR_JK_TRACKS and kind != MR_JK_GATES and kind != MR_JK_PANELS then continue end
+        if j[MR_J_MANY] > 4 or (j[MR_J_DONE] == 0 and j[MR_J_STEP] >= j[MR_J_MANY]) then return false end
+    end
+    return true
+end
+
+-- Reads the n bytes at p as a saved world into s and its table into g, MR_G_WORDS words; s counts only when the answer is MR_SV_GOOD, and g is left alone by a file of the first format.
+proc mr_save_read(p: @u8, n: u64, s: @MrSave, g: @u64) -> u64 in any
+    if n < MR_SAVE_HEAD or n > MR_SAVE_MAX then return MR_SV_DAMAGED end
+    for i in 0 .. 8 do
+        if p[i] != MR_SAVE_MARK.bytes[i] then return MR_SV_DAMAGED end
+    end
+    format = mr_get64(p, 8)
+    len = mr_get64(p, 16)
+    if len != n - MR_SAVE_HEAD or mr_get64(p, 24) != mr_save_sum(p, format, len) then return MR_SV_DAMAGED end
+    if format > MR_SAVE_FORMAT then return MR_SV_NEWER end
+    if format == 0 or len != mr_save_len(format) * 8 then return MR_SV_DAMAGED end
+    var v: [u64; 13]
+    for i in 0 .. MR_SAVE_FIELDS do v[i] <- mr_get64(p, MR_SAVE_HEAD + i * 8) end
+    -- Whole numbers that no stay could hold are refused even behind a right checksum.
+    most = (MR_SPAN * 1000.0) as u64
+    turn = (MR_TAU * 1000000.0) as u64 + 1
+    if v[1] == 0 or v[1] > 1000000000 or v[2] >= 24000 or v[9] > 1 then return MR_SV_DAMAGED end
+    if v[3] > most or v[4] > most or v[6] > most or v[7] > most or v[5] > turn or v[8] > turn or v[11] > turn then return MR_SV_DAMAGED end
+    if format > 1 then
+        for k in 0 .. MR_G_WORDS do
+            g[k] <- 0
+            if MR_SAVE_FIELDS + k < len / 8 then g[k] <- mr_get64(p, MR_SAVE_HEAD + (MR_SAVE_FIELDS + k) * 8) end
+        end
+        if not mr_g_sound(g) then return MR_SV_DAMAGED end
+    end
+    s.format <- format
+    s.seed <- v[0]
+    s.day <- v[1]
+    s.hour <- v[2]
+    s.me_x <- v[3]
+    s.me_z <- v[4]
+    s.me_yaw <- v[5]
+    s.rv_x <- v[6]
+    s.rv_z <- v[7]
+    s.rv_yaw <- v[8]
+    s.riding <- v[9]
+    s.suit <- v[10]
+    s.look <- v[11]
+    s.played <- v[12]
+    return MR_SV_GOOD
+end
+
+proc mr_prefs_default(f: @MrPrefs) in any
+    f.music <- 8
+    f.effects <- 8
+    f.mouse <- 5
+    f.suit <- 0
+    f.lang <- 2
+    f.slot <- 0
+    f.tune <- 1
+end
+
+-- Adds a line of a word and a number up to 99 to p at n; the length after it.
+proc mr_prefs_line(p: @u8, n: u64, word: str, v: u64) -> u64 in any
+    var at = n
+    for i in 0 .. word.len do p[at + i] <- word.bytes[i] end
+    at += word.len
+    p[at] <- ' '
+    at += 1
+    if v >= 10 then
+        p[at] <- '0' + (v / 10 % 10) as u8
+        at += 1
+    end
+    p[at] <- '0' + (v % 10) as u8
+    p[at + 1] <- '\n'
+    return at + 2
+end
+
+-- Writes the settings as lines into p, at most 80 bytes; their length.
+proc mr_prefs_write(f: @MrPrefs, p: @u8) -> u64 in any
+    var n = mr_prefs_line(p, 0, "music", f.music)
+    n <- mr_prefs_line(p, n, "effects", f.effects)
+    n <- mr_prefs_line(p, n, "mouse", f.mouse)
+    n <- mr_prefs_line(p, n, "suit", f.suit)
+    if f.lang < 2 then n <- mr_prefs_line(p, n, "lang", f.lang) end
+    n <- mr_prefs_line(p, n, "slot", f.slot)
+    return mr_prefs_line(p, n, "tune", f.tune)
+end
+
+-- The number after word at the start of a line of the n bytes at p, or old where there is none up to most.
+proc mr_prefs_find(p: @u8, n: u64, word: str, most: u64, old: u64) -> u64 in any
+    var at: u64 = 0
+    while at + word.len + 1 < n do
+        var same = p[at + word.len] == ' '
+        for i in 0 .. word.len do
+            if p[at + i] != word.bytes[i] then same <- false end
+        end
+        if same then
+            var v: u64 = 0
+            var digits: u64 = 0
+            var i = at + word.len + 1
+            while i < n and digits < 3 and p[i] >= '0' and p[i] <= '9' do
+                v <- v * 10 + (p[i] - '0') as u64
+                digits += 1
+                i += 1
+            end
+            if digits > 0 and v <= most then return v end
+            return old
+        end
+        while at < n and p[at] != '\n' do at += 1 end
+        at += 1
+    end
+    return old
+end
+
+-- Reads the settings' lines, each word on its own, over what f holds.
+proc mr_prefs_read(p: @u8, n: u64, f: @MrPrefs) in any
+    f.music <- mr_prefs_find(p, n, "music", 10, f.music)
+    f.effects <- mr_prefs_find(p, n, "effects", 10, f.effects)
+    f.mouse <- mr_prefs_find(p, n, "mouse", 10, f.mouse)
+    if f.mouse == 0 then f.mouse <- 1 end
+    f.suit <- mr_prefs_find(p, n, "suit", 5, f.suit)
+    f.lang <- mr_prefs_find(p, n, "lang", 1, f.lang)
+    f.slot <- mr_prefs_find(p, n, "slot", MR_SLOTS - 1, f.slot)
+    f.tune <- mr_prefs_find(p, n, "tune", 1, f.tune)
+end

@@ -1,0 +1,419 @@
+-- Host test of TamX Mars' caves and of what never changes again: 1 the checksums of the finds, the modules' places, the sights and the caves of the seeds 1 to 3, the same on every processor; 2 the key for ahead, which alone follows the passage down into the hall; 3 walks by chance that never leave a room, never get stuck and never put the camera behind a wall; 4 the way in, all the way down and back with the keys, the dark without headlights, the finds taken once, the wonder, and the ways out: the daylight, the rope and the end of the energy; 5 a stay saved and loaded below; 6 the pictures of every cave at every hour, inside their window and within their triangles. stay_test.tmxl searches the rooms of 200 worlds.
+
+use "act.tmxl"
+use "bot.tmxl"
+
+-- From 1.0.0 on these never change: the land of mars_test.tmxl, and here what lies and stands in it.
+static t_sums : [u64; 9] = [17302261669995277401, 1065354461494357867, 4985241641685619349, 18029444723214138130, 10821259829577636742, 10653006996042820888, 1819916667833783165, 3921933229541638991, 9553810587855311654]
+static t_rng : MrRng
+static t_in : MrInput
+static t_px : [u32; 660000]
+static t_zb : [u32; 660000]
+const T_GUARD: u64 = 2048
+const T_MARK: u32 = 0xA5A5A5A5
+static t_file : [u8; 8192]
+static t_rec : MrSave
+static t_g : [u64; MR_G_WORDS]
+
+-- A failure: the test's number, a place in it and a world.
+proc t_fail(test: u64, at: u64, s: u64) -> u64 in any
+    return (test * 1000 + at) * 1000 + s
+end
+
+proc t_enter(s: u64) in any
+    w = &mr_world
+    mr_world_make(w, s)
+    mr_world_fill(w)
+    mr_start(w)
+    mr_stay_new(w, 20000)
+    mr_stream(&t_rng, s, 970)
+    mr_stay_on <- true
+    mr_page_open(MR_PG_PLAY)
+end
+
+-- The finds and the modules' places of a world in millimetres.
+proc t_sum_things(w: @MrWorld) -> u64 in any
+    var s: u64 = 0xCBF29CE484222325
+    for i in 0 .. MR_FINDS do
+        s <- (s xor (mr_find[i].x * 1000.0) as u64 xor ((mr_find[i].z * 1000.0) as u64) << 24 xor mr_find[i].kind << 56) * 0x100000001B3
+    end
+    for m in 0 .. MR_MODS do s <- (s xor (mr_mod_x(w, m) * 1000.0) as u64 xor ((mr_mod_z(w, m) * 1000.0) as u64) << 24) * 0x100000001B3 end
+    for t in 0 .. MR_TALES do s <- (s xor (mr_tale_x[t] * 1000.0) as u64 xor ((mr_tale_z[t] * 1000.0) as u64) << 24) * 0x100000001B3 end
+    return s
+end
+
+proc t_frozen() -> u64 in any
+    w = &mr_world
+    for s in 0 .. 3 do
+        t_enter(s + 1)
+        var got: [u64; 3]
+        got[0] <- t_sum_things(w)
+        got[1] <- mr_sights_sum()
+        got[2] <- mr_caves_sum(w)
+        for k in 0 .. 3 do
+            if got[k] != t_sums[s * 3 + k] then return got[k] end
+        end
+    end
+    return 0
+end
+
+proc t_clear() in any
+    t_in.ahead <- 0.0
+    t_in.side <- 0.0
+    t_in.look_x <- 0.0
+    t_in.look_y <- 0.0
+    t_in.run <- false
+    t_in.jump <- false
+    t_in.use_it <- false
+    t_in.call <- false
+end
+
+-- Whether the figure and the camera are where they may be in a room.
+proc t_inside(w: @MrWorld) -> u64 in any
+    p = &mr_me
+    e = &mr_eye
+    if mr_room_clear(p.x, p.z) < MR_FOOT_R - 0.05 then return 1 end
+    if p.y < mr_ground(w, p.x, p.z) - 0.001 or p.y + 1.5 > mr_room_roof(p.x, p.z) + 0.6 then return 2 end
+    if mr_room_clear(e.x, e.z) < 0.02 then return 3 end
+    if e.y > mr_room_roof(e.x, e.z) or e.y < mr_ground(w, e.x, e.z) then return 4 end
+    if mr_room_kind == MR_CV_LAKE and not mr_far(p.x, p.z, mr_hall_x, mr_hall_z, MR_LAKE_R - 0.6) then return 5 end
+    return 0
+end
+
+-- 2: in at least nine of ten caves ahead alone leads into the hall within half a minute.
+proc t_ahead() -> u64 in any
+    w = &mr_world
+    var came: u64 = 0
+    for s in 1 ..= 8 do
+        t_enter(s)
+        for k in 0 .. MR_PITS do
+            mr_cave_enter(w, k)
+            t_clear()
+            t_in.ahead <- 1.0
+            for q in 0 .. 1800 do
+                mr_ev_n <- 0
+                mr_step(w, &t_in)
+                if not mr_far(mr_me.x, mr_me.z, mr_hall_x, mr_hall_z, mr_rp_r[mr_hall_from + 2] + 1.0) then
+                    came += 1
+                    break
+                end
+            end
+        end
+    end
+    if came < 22 then return t_fail(2, 1, came) end
+    return 0
+end
+
+-- 3: a thousand walks in the caves of five worlds.
+proc t_walks() -> u64 in any
+    w = &mr_world
+    for s in 1 ..= 5 do
+        t_enter(s)
+        mr_g[MR_G_UPS] <- 0x3F
+        for n in 0 .. 210 do
+            if n % 70 == 0 then mr_cave_enter(w, n / 70) end
+            i = MR_ROOM_FIRST + mr_next(&t_rng) % (mr_room_n - MR_ROOM_FIRST - 2)
+            x = mr_rp_x[i] + mr_range(&t_rng, -9.0, 9.0)
+            z = mr_rp_z[i] + mr_range(&t_rng, -9.0, 9.0)
+            mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, 0.0)
+            mr_walker_place(w, mr_out_x, mr_out_z, 0.0)
+            mr_eye_place(w, mr_range(&t_rng, -3.0, 3.0))
+            if t_inside(w) == 1 then return t_fail(3, 1, s) end
+            t_clear()
+            for q in 0 .. 120 do
+                if q % 24 == 0 then
+                    g = mr_next(&t_rng)
+                    t_in.ahead <- (g % 3) as f64 - 1.0
+                    t_in.side <- ((g >> 8) % 3) as f64 - 1.0
+                    t_in.run <- (g >> 16) & 1 == 0
+                    t_in.jump <- (g >> 20) % 3 == 0
+                    t_in.look_x <- mr_range(&t_rng, -0.06, 0.06)
+                    t_in.look_y <- mr_range(&t_rng, -0.03, 0.03)
+                end
+                mr_ev_n <- 0
+                mr_step(w, &t_in)
+                mr_wonder_step(MR_DT)
+                e = t_inside(w)
+                if e != 0 then return t_fail(3, 10 + e, s) end
+            end
+            -- It gets a metre away in one of eight directions.
+            ax = mr_me.x
+            az = mr_me.z
+            var off = false
+            for d in 0 .. 8 do
+                t_clear()
+                t_in.ahead <- mr_cos(d as f64 * MR_PI / 4.0)
+                t_in.side <- mr_sin(d as f64 * MR_PI / 4.0)
+                for q in 0 .. 50 do
+                    mr_ev_n <- 0
+                    mr_step(w, &t_in)
+                end
+                if mr_far(mr_me.x, mr_me.z, ax, az, 1.0) then
+                    off <- true
+                    break
+                end
+            end
+            if not off then return t_fail(3, 20, s) end
+        end
+    end
+    return 0
+end
+
+-- One tick as the window plays it, the keys of the screens included.
+proc t_tick() in any
+    w = &mr_world
+    mr_time_step(MR_DT, 1.0)
+    mr_ev_n <- 0
+    mr_ti_n <- 0
+    if t_in.use_it and mr_do_use(w) then t_in.use_it <- false end
+    if t_in.call and mr_cave_now != 0 then
+        mr_rope(w)
+        t_in.call <- false
+    end
+    mr_step(w, &t_in)
+    mr_rules_step(w, MR_DT)
+    mr_screens_step(w, MR_DT)
+    t_in.use_it <- false
+    t_in.call <- false
+end
+
+-- Walks straight at (x, z) until near metres are left, with a step aside where something is in the way.
+proc t_go(x: f64, z: f64, near: f64) -> bool in any
+    for q in 0 .. 1500 do
+        if not mr_far(mr_me.x, mr_me.z, x, z, near) then
+            t_clear()
+            for i in 0 .. 12 do t_tick() end
+            return true
+        end
+        t_clear()
+        t_in.look_x <- mr_clampf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.want_yaw), -0.2, 0.2)
+        t_in.ahead <- 1.0
+        if q % 200 > 150 then t_in.side <- 1.0 end
+        t_tick()
+    end
+    return false
+end
+
+-- Follows the path between two of its points.
+proc t_path(from: u64, to: u64) -> bool in any
+    var i = from
+    while i != to do
+        for q in 0 .. 4 do
+            if i < to then i += 1 elif i > to then i -= 1 end
+        end
+        var x = mr_rp_x[i]
+        var z = mr_rp_z[i]
+        -- The path leads along the lake, not through it.
+        if mr_room_kind == MR_CV_LAKE and not mr_far(x, z, mr_hall_x, mr_hall_z, MR_LAKE_R + 1.0) then
+            x <- mr_wonder_x
+            z <- mr_wonder_z
+        end
+        if not t_go(x, z, 1.3) then return false end
+    end
+    return true
+end
+
+proc t_press() in any
+    t_in.use_it <- true
+    t_tick()
+    t_tick()
+end
+
+-- 4: with the keys alone into each of three worlds' caves and out again.
+proc t_visit() -> u64 in any
+    w = &mr_world
+    mr_prefs_default(&mr_prefs)
+    for s in 21 ..= 23 do
+        for k in 0 .. MR_PITS do
+            t_enter(s)
+            mr_day <- 12
+            mr_weather <- MR_WE_CLEAR
+            mr_rover_place(w, mr_mouth_x[k] - mr_sin(mr_mouth_yaw[k]) * 3.0, mr_mouth_z[k] - mr_cos(mr_mouth_yaw[k]) * 3.0, 0.0)
+            rx = mr_rv.x
+            mr_walker_place(w, mr_mouth_x[k], mr_mouth_z[k], mr_mouth_yaw[k])
+            mr_eye_place(w, mr_mouth_yaw[k])
+            mr_spark_k <- MR_NONE
+            if mr_here(w) != MR_H_MOUTH or mr_hint(w) != MR_W_HINT_DOWN then return t_fail(4, 1, s) end
+            -- Without lights it is dark, and nothing can be taken.
+            t_press()
+            if mr_cave_now != k + 1 or mr_g[MR_G_CAVE] != k + 1 or not mr_g_sound(&mr_g[0]) then return t_fail(4, 2, s) end
+            if not t_path(MR_ROOM_IN, mr_hall_from) then return t_fail(4, 3, s) end
+            f = &mr_find[MR_FINDS + 3]
+            mr_walker_place(w, f.x, f.z, 0.0)
+            t_press()
+            if mr_g[MR_G_CARGO_N] != 0 or not mr_find_there(MR_FINDS + 3, mr_day) then return t_fail(4, 4, s) end
+            if mr_wonder_here() or mr_at_rover() then return t_fail(4, 5, s) end
+            -- The rope: R from anywhere below.
+            t_in.call <- true
+            t_tick()
+            if mr_cave_now != 0 or mr_cave_near() != k + 1 or mr_rv.x != rx then return t_fail(4, 6, s) end
+            t_press()
+            mr_g[MR_G_UPS] <- 0x3F
+            -- What waits outside shows as the way out, what waits here as itself.
+            j = mr_task(0)
+            for i in 0 .. MR_JOB_WORDS do j[i] <- 0 end
+            j[MR_J_KIND] <- MR_JK_CAVE
+            j[MR_J_WHAT] <- k
+            j[MR_J_MANY] <- 1
+            mr_g[MR_G_GOAL] <- 1
+            mr_goal_look(w)
+            if not mr_goal_on or mr_goal_x != mr_spot_x then return t_fail(4, 7, s) end
+            mr_job_put(mr_task(1), 0, w.base_x, w.base_z)
+            mr_task(1)[MR_J_KIND] <- MR_JK_SENSOR
+            mr_task(1)[MR_J_DONE] <- 0
+            mr_g[MR_G_GOAL] <- 2
+            mr_goal_look(w)
+            if not mr_goal_on or mr_goal_x != mr_rp_x[MR_ROOM_OUT] then return t_fail(4, 8, s) end
+            if not t_path(MR_ROOM_IN, mr_hall_from + 5) or not t_go(mr_spot_x, mr_spot_z, 1.5) then return t_fail(4, 9, s) end
+            if mr_region_t <= 0.0 and mr_region != MR_REGIONS + 1 + mr_room_kind then return t_fail(4, 10, s) end
+            t_press()
+            if not mr_job_done(0) then return t_fail(4, 11, s) end
+            if not t_go(mr_wonder_x, mr_wonder_z, 1.5) then return t_fail(4, 12, s) end
+            for i in 0 .. MR_DEEP_FINDS do mr_g[MR_G_DEEP + k * MR_DEEP_FINDS + i] <- 99 end
+            if mr_here(w) != MR_H_WONDER then return t_fail(4, 13, s) end
+            for i in 0 .. 60 * 14 do t_tick() end
+            if mr_room_kind == MR_CV_GARDEN and (mr_guest_n < 3 or mr_guest_n > 14) then return t_fail(4, 14, s) end
+            if mr_room_kind != MR_CV_GARDEN and mr_calm_r < 12.0 then return t_fail(4, 15, s) end
+            know = mr_g[MR_G_KNOW]
+            t_press()
+            if not mr_bit(MR_G_WONDERS, mr_room_kind) or mr_g[MR_G_KNOW] != know + MR_KNOW_DEEP then return t_fail(4, 16, s) end
+            for i in 0 .. MR_DEEP_FINDS do mr_g[MR_G_DEEP + k * MR_DEEP_FINDS + i] <- 0 end
+            -- All eight fit into the larger baskets; the goods come back after a week, the keepsake never.
+            if mr_scan(mr_me.x, mr_me.z, 200.0, mr_day) != MR_DEEP_FINDS then return t_fail(4, 17, s) end
+            for i in 0 .. MR_DEEP_FINDS do
+                q = &mr_find[MR_FINDS + i]
+                mr_walker_place(w, q.x, q.z, 0.0)
+                mr_spark_k <- MR_NONE
+                for n in 0 .. 3 do
+                    if mr_find_there(MR_FINDS + i, mr_day) then t_press() end
+                end
+                if mr_find_there(MR_FINDS + i, mr_day) then return t_fail(4, 30 + i, s) end
+                if mr_find_there(MR_FINDS + i, mr_day + MR_DEEP_REGROW) == (i == MR_DEEP_FINDS - 1) then return t_fail(4, 18, s) end
+            end
+            if mr_g[MR_G_CARGO_N] != MR_DEEP_FINDS then return t_fail(4, 19, s) end
+            -- Back up on foot to the daylight.
+            mr_walker_place(w, mr_rp_x[mr_room_n - 8], mr_rp_z[mr_room_n - 8], 0.0)
+            if not t_path(mr_room_n - 8, MR_ROOM_OUT) then return t_fail(4, 20, s) end
+            if mr_here(w) != MR_H_OUT then return t_fail(4, 21, s) end
+            t_press()
+            if mr_cave_now != 0 or mr_g[MR_G_CAVE] != 0 then return t_fail(4, 22, s) end
+            mr_lab_unload(w)
+            if not mr_bit(MR_G_SHELF, MR_KEEPS_LAND + mr_room_kind) then return t_fail(4, 23, s) end
+            -- Out of energy below: the rover brings one home all the same.
+            mr_cave_enter(w, k)
+            mr_g[MR_G_ENERGY] <- 10
+            t_clear()
+            t_tick()
+            if not mr_tired() then return t_fail(4, 24, s) end
+            mr_home_pass(w)
+            if mr_cave_now != 0 or mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 5.0) then return t_fail(4, 25, s) end
+        end
+    end
+    return 0
+end
+
+-- 5: saved below, loaded below, at the same place, with the rover outside where it stood and the way out open.
+proc t_saved() -> u64 in any
+    w = &mr_world
+    for s in 5 ..= 8 do
+        t_enter(s)
+        mr_g[MR_G_UPS] <- 0x3F
+        for k in 0 .. MR_PITS do
+            mr_rover_place(w, mr_mouth_x[k], mr_mouth_z[k], 0.5)
+            ry = mr_rv.y
+            mr_cave_enter(w, k)
+            i = mr_hall_from + 3 + k
+            mr_push_out(w, mr_rp_x[i], mr_rp_z[i], 0.0, MR_FOOT_R, 0.0)
+            mr_walker_place(w, mr_out_x, mr_out_z, 1.0)
+            x = mr_me.x
+            z = mr_me.z
+            y = mr_me.y
+            mr_save_take(w, 2, 99, 20001, &t_rec)
+            n = mr_save_write(&t_rec, &mr_g[0], &t_file[0])
+            -- Another world's room stands before it is loaded again.
+            mr_cave_leave(w)
+            mr_room_make(w, (k + 1) % MR_PITS)
+            if mr_save_read(&t_file[0], n, &t_rec, &t_g[0]) != MR_SV_GOOD then return t_fail(5, 1, s) end
+            mr_save_give(w, &t_rec, &t_g[0])
+            if mr_cave_now != k + 1 or mr_room_cave != k then return t_fail(5, 2, s) end
+            if mr_absf(mr_me.x - x) > 0.01 or mr_absf(mr_me.z - z) > 0.01 or mr_absf(mr_me.y - y) > 0.01 then return t_fail(5, 3, s) end
+            if mr_absf(mr_rv.y - ry) > 0.01 then return t_fail(5, 4, s) end
+            if t_inside(w) != 0 then return t_fail(5, 5, s) end
+            mr_cave_leave(w)
+            if mr_cave_near() != k + 1 then return t_fail(5, 6, s) end
+            -- A stay without a cave in its table begins outside.
+            t_g[MR_G_CAVE] <- 0
+            mr_cave_enter(w, k)
+            mr_save_give(w, &t_rec, &t_g[0])
+            if mr_cave_now != 0 then return t_fail(5, 7, s) end
+        end
+        t_g[MR_G_CAVE] <- 4
+        if mr_save_read(&t_file[0], mr_save_write(&t_rec, &t_g[0], &t_file[0]), &t_rec, &mr_g[0]) != MR_SV_DAMAGED then return t_fail(5, 8, s) end
+    end
+    return 0
+end
+
+-- 6: the pictures.
+proc t_pictures() -> u64 in any
+    w = &mr_world
+    var ws: [u64; 4]
+    var hs: [u64; 4]
+    ws[0] <- 1024
+    hs[0] <- 640
+    ws[1] <- 274
+    hs[1] <- 571
+    ws[2] <- 610
+    hs[2] <- 240
+    ws[3] <- 333
+    hs[3] <- 201
+    mr_shapes_init()
+    mr_stars_init()
+    for s in 1 ..= 4 do
+        t_enter(s)
+        for n in 0 .. 36 do
+            k = n % 3
+            mr_g[MR_G_UPS] <- 0x3F
+            if n % 12 > 8 then mr_g[MR_G_UPS] <- 0 end
+            mr_g[MR_G_TALE] <- MR_TALE_DEEP
+            mr_cave_enter(w, k)
+            i = 4 + (n * 17 + s * 5) % (mr_room_n - 9)
+            mr_push_out(w, mr_rp_x[i], mr_rp_z[i], 0.0, MR_FOOT_R, 0.0)
+            mr_walker_place(w, mr_out_x, mr_out_z, 0.0)
+            mr_eye_place(w, n as f64 * 1.7)
+            mr_eye.want_pitch <- (n % 5) as f64 * 0.2 - 0.5
+            for q in 0 .. 30 do mr_eye_step(w) end
+            mr_hour <- (n % 24) as f64
+            mr_ev_n <- 0
+            for q in 0 .. 400 do mr_wonder_step(MR_DT) end
+            if n % 4 == 0 then mr_scan_here(w) end
+            mr_sway += 1.3
+            q = n % 4
+            m = ws[q] * hs[q]
+            for i in 0 .. T_GUARD do
+                t_px[i] <- T_MARK
+                t_px[T_GUARD + m + i] <- T_MARK
+            end
+            e = &mr_eye
+            mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, ws[q], hs[q])
+            mr_scene(w, n, true)
+            if mr_tris >= 13000 or mr_spots >= MR_SPOTS or mr_flip then return t_fail(6, n, mr_tris) end
+            mr_raster_all(&t_px[T_GUARD], &t_zb[0])
+            for i in 0 .. T_GUARD do
+                if t_px[i] != T_MARK or t_px[T_GUARD + m + i] != T_MARK then return t_fail(6, 100 + n, s) end
+            end
+        end
+    end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    mr_words_init()
+    -- The walks end in a cave, which the worlds made after it must not notice.
+    var e = t_ahead()
+    if e == 0 then e <- t_walks() end
+    if e == 0 then e <- t_frozen() end
+    if e == 0 then e <- t_visit() end
+    if e == 0 then e <- t_saved() end
+    if e == 0 then e <- t_pictures() end
+    return e
+end

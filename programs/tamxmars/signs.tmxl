@@ -1,0 +1,373 @@
+-- TamX Mars' small things around the base as one sees them: the signs of the others and the patterns at the place of the stones, what a night left at the door, the laid table with its lanterns, the lamps from house to house, and the light far out. It only fills raster.tmxl's lists.
+
+use "houses.tmxl"
+use "traces.tmxl"
+
+const MR_SIGN_SHOWS: f64 = 90.0
+const MR_C_PEBBLE: u32 = 0xD8B49C
+-- The posts between the houses that carry the lamps, their metres from the middle, and the lamps on each line.
+const MR_POST_R: f64 = 32.5
+const MR_POST_H: f64 = 4.6
+const MR_BULBS: u64 = 6
+
+-- The feast's lights: for the curious like stars, for the careful like embers, for the builder like gold, else in every colour.
+static mr_lamp_tone : [u32; 8] = [0xB8CCFF, 0xFFC890, 0xFFD070, 0xFF9C80, 0x90E0C0, 0xFFE08C, 0xA0B8FF, 0xF0A0D0]
+-- The last two patterns, a pebble each as x and y from 0 to 15 in a byte: the rover, and two figures side by side.
+static mr_rover_dots : [u8; 22] = [0x31, 0x71, 0xB1, 0x3B, 0x7B, 0xBB, 0x24, 0x28, 0x54, 0x58, 0x84, 0x88, 0xB4, 0xB8, 0xD6, 0x26, 0x69, 0x99, 0x9D, 0xAE, 0x8F, 0x46]
+static mr_two_dots : [u8; 30] = [0x1B, 0x1D, 0x3A, 0x3E, 0x5B, 0x5D, 0x33, 0x35, 0x37, 0x15, 0x55, 0x20, 0x40, 0x06, 0x66, 0xB7, 0xC9, 0xD7, 0xC5, 0xC3, 0xB2, 0xD2, 0xA0, 0xE0, 0xA5, 0xE5, 0x98, 0xF8, 0xC7, 0x3C]
+
+-- A pebble of some size on the ground, x to the right and z ahead of a place turned by yaw.
+proc mr_pebble(w: @MrWorld, px: f64, pz: f64, yaw: f64, x: f64, z: f64, size: f64, tone: u32, grain: u64) in any
+    s = mr_sin(yaw)
+    c = mr_cos(yaw)
+    gx = px + c * x + s * z
+    gz = pz - s * x + c * z
+    mr_at(gx, mr_ground(w, gx, gz), gz)
+    mr_turn_y(grain as f64)
+    mr_lump(0.0, size * 0.42, 0.0, size, 0.72, grain % 6, mr_scale(tone, 0.90 + (grain % 5) as f64 * 0.045), 0.02)
+end
+
+-- A neat small print that points along a heading.
+proc mr_small_print(w: @MrWorld, x: f64, z: f64, dx: f64, dz: f64) in any
+    if mr_far(x, z, mr_cam_x, mr_cam_z, 46.0) or (x - mr_cam_x) * mr_fd_x + (z - mr_cam_z) * mr_fd_z < 0.0 then return end
+    mr_strip_at(w, x, z, dx, dz, 0.07, 0.11, 150)
+    mr_strip_at(w, x + dx * 0.17, z + dz * 0.17, dx, dz, 0.10, 0.03, 160)
+end
+
+-- The prints of today's sign: once around the dome and the lab, or from far away to a place where they end.
+proc mr_draw_sign_prints(w: @MrWorld) in any
+    k = mr_sign_now()
+    mr_kind <- MR_K_SHADE
+    if k == MR_SG_PRINTS and not mr_far(w.base_x, w.base_z, mr_cam_x, mr_cam_z, 80.0) then
+        for i in 0 .. 120 do
+            a = i as f64 * MR_TAU / 120.0
+            off = (((i & 1) * 2) as f64 - 1.0) * 0.16
+            mr_small_print(w, w.base_x + 6.0 + mr_sin(a) * (17.5 + off), w.base_z + 8.0 + mr_cos(a) * (12.5 + off), mr_cos(a), -mr_sin(a) * 0.71)
+        end
+    end
+    if k == MR_SG_END and mr_shows(w, mr_sign_x, mr_sign_z, 26.0, 80.0) then
+        s = mr_sin(mr_sign_yaw)
+        c = mr_cos(mr_sign_yaw)
+        for i in 0 .. 44 do
+            d = i as f64 * 0.72
+            off = (((i & 1) * 2) as f64 - 1.0) * 0.16 + mr_sin(d * 0.22) * 1.1 * mr_minf(d / 8.0, 1.0)
+            mr_small_print(w, mr_sign_x - s * d + c * off, mr_sign_z - c * d - s * off, s, c)
+        end
+    end
+    mr_kind <- MR_K_SOLID
+end
+
+-- Today's sign, whatever of it is more than a print.
+proc mr_draw_sign(w: @MrWorld) in any
+    k = mr_sign_now()
+    x = mr_sign_x
+    z = mr_sign_z
+    if k == MR_NONE or not mr_shows(w, x, z, 4.0, MR_SIGN_SHOWS) then return end
+    yaw = mr_sign_yaw
+    match k
+    case MR_SG_RING then
+        for i in 0 .. 7 do mr_pebble(w, x, z, 0.0, mr_sin(i as f64 * 0.8976) * 0.85, mr_cos(i as f64 * 0.8976) * 0.85, 0.15, MR_C_PEBBLE, i + 2) end
+        mr_on_ground(w, x, z)
+        for i in 0 .. 3 do mr_chip(i as f64 * 0.09 - 0.09, 0.05, (i & 1) as f64 * 0.08, 0.05, 0.05, 0.05, i as f64, 0.0, 0xFFF8F4, 0.10) end
+    case MR_SG_PANEL then
+        mr_at(w.base_x + 25.0, w.base_y + 1.45, w.base_z - 6.0)
+        mr_turn_x(0.55)
+        mr_box(0.0, 0.085, 0.0, 2.25, 0.012, 1.30, 1.0, 1.0, 0x4C94DC, 0.10)
+        mr_lump(0.5, 0.17, -0.5, 0.12, 0.8, 2, MR_C_PEBBLE, 0.04)
+    case MR_SG_STACK then
+        mr_on_ground(w, x, z)
+        var y = 0.0
+        for i in 0 .. 5 do
+            size = 0.11 + i as f64 * 0.055
+            mr_lump(mr_sin(i as f64 * 2.0) * 0.03, y + size * 0.55, 0.0, size, 0.68, i, mr_scale(MR_C_PEBBLE, 0.82 + (i & 1) as f64 * 0.16), 0.02)
+            y += size * 1.02
+        end
+    case MR_SG_ROW then
+        for i in 0 .. 10 do mr_pebble(w, x, z, yaw, mr_sin(i as f64 * 1.9) * 0.04, i as f64 * 0.55, 0.13, MR_C_PEBBLE, i + 1) end
+    case MR_SG_LEAF then
+        mr_at(w.base_x + 10.2, w.base_y + 1.02, w.base_z + 5.4)
+        mr_turn_y(0.7)
+        mr_box(0.0, 0.015, 0.0, 0.10, 0.008, 0.20, 0.5, 1.0, MR_C_LEAF, 0.16)
+        mr_box(0.0, 0.026, -0.05, 0.010, 0.006, 0.24, 1.0, 1.0, 0x9CD880, 0.16)
+    case MR_SG_SORTED then
+        for i in 0 .. 9 do
+            if i != 6 then mr_pebble(w, x, z, yaw, (i as f64 - 4.0) * (0.22 + i as f64 * 0.022), 0.0, 0.05 + i as f64 * 0.022, MR_C_PEBBLE, i + 3) end
+        end
+    case MR_SG_SPIRAL then
+        for i in 0 .. 30 do
+            a = i as f64 * 0.62
+            q = 0.16 + i as f64 * 0.052
+            mr_pebble(w, x, z, yaw, mr_sin(a) * q, mr_cos(a) * q, 0.085 + i as f64 * 0.0016, MR_C_PEBBLE, i)
+        end
+    case MR_SG_HOUSE then
+        mr_on_ground(w, x, z)
+        mr_turn_y(yaw)
+        mr_box(0.0, 0.10, 0.0, 0.17, 0.11, 0.14, 0.92, 0.92, 0xC08C70, 0.0)
+        mr_box(0.0, 0.075, 0.135, 0.045, 0.075, 0.012, 1.0, 1.0, 0x3C2420, 0.02 + 0.5 * mr_night)
+        for i in 0 .. 2 do
+            side = i as f64 * 2.0 - 1.0
+            mr_push()
+            mr_move(side * 0.085, 0.265, 0.0)
+            mr_turn_z(-side * 0.62)
+            mr_box(0.0, 0.0, 0.0, 0.125, 0.022, 0.19, 0.95, 0.95, mr_scale(0xD8AC8C, 1.0 - 0.10 * i as f64), 0.0)
+            mr_pop()
+        end
+        for i in 0 .. 6 do mr_pebble(w, x, z, yaw, mr_sin(i as f64) * 0.05, 0.28 + i as f64 * 0.17, 0.045, MR_C_PEBBLE, i + 4) end
+    else
+    end
+end
+
+-- The place of the stones with the pattern of the day, and the stone just laid beside it.
+proc mr_draw_stones(w: @MrWorld) in any
+    n = mr_g[MR_G_STONES]
+    x = w.base_x + MR_STONES_X
+    z = w.base_z + MR_STONES_Z
+    if n == 0 or not mr_shows(w, x, z, 3.0, MR_SIGN_SHOWS) then return end
+    own = mr_mix(mr_suit_color[mr_last_suit % MR_SUITS], 0xE0D0C8, 120)
+    if mr_g[MR_G_STONES_DAY] == mr_day then mr_pebble(w, x, z, 0.0, 1.5, -0.2, 0.14, own, 3) end
+    match n
+    case 1 then
+        for i in 0 .. 3 do mr_pebble(w, x, z, 0.0, (i as f64 - 1.5) * 0.42, 0.0, 0.14, MR_C_PEBBLE, i + 1) end
+    case 2 then
+        for i in 0 .. 4 do
+            var tone = MR_C_PEBBLE
+            if i == 3 then tone <- own end
+            mr_pebble(w, x, z, 0.0, (i & 1) as f64 * 0.6 - 0.3, (i >> 1) as f64 * 0.6 - 0.3, 0.14, tone, i + 1)
+        end
+    case 3 then
+        for i in 0 .. 10 do
+            var tone = MR_C_PEBBLE
+            if i % 5 == 0 then tone <- own end
+            mr_pebble(w, x, z, 0.0, mr_sin(i as f64 * 0.6283) * 0.85, mr_cos(i as f64 * 0.6283) * 0.85, 0.13, tone, i)
+        end
+    case 4 then
+        for i in 0 .. 19 do
+            if i < 12 then
+                mr_pebble(w, x, z, 0.0, mr_sin(i as f64 * 0.5236) * 0.80 - 0.40, mr_cos(i as f64 * 0.5236) * 0.80, 0.12, MR_C_PEBBLE, i)
+            else
+                mr_pebble(w, x, z, 0.0, mr_sin(i as f64 * 0.8976) * 0.42 + 0.92, mr_cos(i as f64 * 0.8976) * 0.42, 0.10, own, i)
+            end
+        end
+    case 5 then
+        for i in 0 .. 18 do mr_pebble(w, x, z, 0.0, i as f64 * 0.15 - 1.3, mr_sin(i as f64 * 0.75) * 0.30 + mr_sin(i as f64 * 0.31) * 0.18, 0.085 + (i % 3) as f64 * 0.022, MR_C_PEBBLE, i) end
+    case 6 then
+        mr_pebble(w, x, z, 0.0, 0.0, 0.0, 0.22, own, 1)
+        for i in 0 .. 10 do
+            a = (i as f64 * 36.0 + 18.0) * MR_PI / 180.0
+            mr_pebble(w, x, z, 0.0, mr_cos(a) * 1.05, mr_sin(a) * 1.05, 0.10 + (i % 3) as f64 * 0.02, MR_C_PEBBLE, i)
+            mr_pebble(w, x, z, 0.0, mr_cos(a) * 1.05 + 0.09, mr_sin(a) * 1.05 + 0.10, 0.07, MR_C_PEBBLE, i + 5)
+        end
+    case 7 then
+        for i in 0 .. 22 do
+            var tone = MR_C_PEBBLE
+            if i < 6 then tone <- 0x6C6470 end
+            if i > 17 and i < 21 then tone <- 0xF08A4C end
+            mr_pebble(w, x, z, 0.0, ((mr_rover_dots[i] >> 4) as f64 - 7.0) * 0.16, ((mr_rover_dots[i] & 15) as f64 - 7.0) * 0.14, 0.095, tone, i as u64)
+        end
+    else
+        for i in 0 .. 30 do
+            var tone = MR_C_PEBBLE
+            if i < 6 then tone <- 0xF4ECE0 end
+            if i == 29 then tone <- own end
+            if i == 28 then tone <- 0x68E0C8 end
+            mr_pebble(w, x, z, 0.0, ((mr_two_dots[i] >> 4) as f64 - 7.5) * 0.17, ((mr_two_dots[i] & 15) as f64 - 7.0) * 0.15, 0.085, tone, i as u64)
+        end
+    end
+end
+
+-- What a night left at the door, for the day after it.
+proc mr_draw_left(w: @MrWorld) in any
+    k = mr_left_now()
+    if k == MR_NONE or mr_far(w.base_x, w.base_z, mr_cam_x, mr_cam_z, 70.0) then return end
+    match k
+    case 1 then mr_pebble(w, w.base_x + 1.5, w.base_z + 1.0, 0.0, 0.0, 0.0, 0.32, 0xB87C60, 4)
+    case 4 then
+        for i in 0 .. 14 do
+            a = i as f64 * 2.4
+            t = 0.5 + (i % 5) as f64 * 0.2
+            e = mr_sin(mr_sway * 1.7 + i as f64 * 1.3)
+            if e > 0.3 then mr_spot_world(w.base_x + mr_sin(a) * mr_cos(t) * 6.15, w.base_y + mr_sin(t) * 4.75, w.base_z + 10.0 + mr_cos(a) * mr_cos(t) * 6.15, 0.16, 0xE4F4FF, (e - 0.3) * 260.0, MR_P_LIGHT) end
+        end
+    case 5 then
+        mr_at(w.base_x - 1.9, w.base_y, w.base_z + 2.9)
+        mr_tube(0.0, 0.0, -0.02, 0.50, 0.50, 0.34, 0.06, 0.06, 9, 0xB4482C, 0.04, 0)
+    case 8 then
+        mr_pebble(w, w.base_x + 4.4, w.base_z - 9.5, 0.0, 0.0, 0.0, 0.26, 0x5C5864, 4)
+        for i in 0 .. 9 do mr_pebble(w, w.base_x + 4.4, w.base_z - 9.5, 0.0, mr_sin(i as f64 * 0.7) * 0.75, mr_cos(i as f64 * 0.7) * 0.75, 0.09, 0xA86048, i) end
+    case 18 then
+        for i in 0 .. 5 do
+            mr_on_ground(w, w.base_x - 3.4 + i as f64 * 0.42, w.base_z - 0.6 + (i & 1) as f64 * 0.30)
+            mr_tube(0.0, 0.0, -0.05, 0.17, 0.17, 0.20 + (i % 3) as f64 * 0.12, 0.17, 0.17, 6, 0x6C6066, 0.0, 1)
+        end
+    else
+    end
+end
+
+-- The lamp tone number i of the side the feast takes its light from.
+proc mr_lantern_tone(lean: u64, i: u64) -> u32 in any
+    if lean > 2 then return mr_lamp_tone[(i * 3 + 1) % 8] end
+    if i % 4 == 3 then return mr_mix(mr_lamp_tone[lean], 0xFFFFFF, 90) end
+    return mr_lamp_tone[lean]
+end
+
+-- The posts with their lines of lamps from house to house, once the station stands; the lamps shine from dusk on.
+proc mr_draw_garlands(w: @MrWorld) in any
+    if mr_g[MR_G_FINISHED] == 0 or mr_far(w.base_x, w.base_z, mr_cam_x, mr_cam_z, 260.0) then return end
+    on = mr_lanterns()
+    lean = mr_lean()
+    for i in 0 .. 10 do
+        a = i as f64 * 0.62832
+        b = a + 0.62832
+        x0 = w.base_x + mr_cos(a) * MR_POST_R
+        z0 = w.base_z + mr_sin(a) * MR_POST_R
+        x1 = w.base_x + mr_cos(b) * MR_POST_R
+        z1 = w.base_z + mr_sin(b) * MR_POST_R
+        if mr_seen(x0, w.base_y + 2.3, z0, 3.0) then
+            mr_at(x0, w.base_y, z0)
+            mr_box(0.0, MR_POST_H * 0.5, 0.0, 0.06, MR_POST_H * 0.5, 0.06, 0.7, 0.7, MR_C_PLANK, 0.0)
+        end
+        for q in 0 .. MR_BULBS do
+            t = (q as f64 + 0.5) / MR_BULBS as f64
+            x = mr_lerpf(x0, x1, t)
+            z = mr_lerpf(z0, z1, t)
+            y = w.base_y + MR_POST_H - 0.1 - 1.5 * 4.0 * t * (1.0 - t) + mr_sin(mr_sway * 0.9 + (i + q) as f64) * 0.05
+            if not mr_seen(x, y, z, 1.2) then continue end
+            tone = mr_lantern_tone(lean, i * MR_BULBS + q)
+            if not mr_far(x, z, mr_cam_x, mr_cam_z, 60.0) then
+                mr_at(x, y, z)
+                mr_box(0.0, 0.0, 0.0, 0.085, 0.11, 0.085, 0.6, 0.6, tone, 0.10 + 0.90 * on)
+            end
+            if on > 0.02 then mr_spot_world(x, y, z, 0.75, tone, 120.0 * on, MR_P_LIGHT) end
+        end
+    end
+end
+
+-- The table before the dome, laid for the feast: two benches, plates and cups, a lantern at each corner, and what the player leaned to around it.
+proc mr_draw_table(w: @MrWorld) in any
+    if mr_g[MR_G_FINISHED] == 0 or (mr_g[MR_G_FEAST] != 0 and mr_g[MR_G_FEAST] != mr_day) then return end
+    x = w.base_x + MR_TABLE_X
+    z = w.base_z + MR_TABLE_Z
+    if not mr_shows(w, x, z, 5.0, 170.0) then return end
+    on = mr_lanterns()
+    -- By daylight the lights only glow, and their round grows with the dark.
+    soft = on * (0.35 + 0.65 * mr_night)
+    lean = mr_lean()
+    mr_at(x, w.base_y, z)
+    mr_box(0.0, 0.80, 0.0, 1.75, 0.05, 0.52, 1.0, 1.0, 0xD8A468, 0.02)
+    mr_box(0.0, 0.83, 0.0, 1.20, 0.028, 0.30, 1.0, 1.0, 0xF4ECE0, 0.04)
+    for i in 0 .. 4 do mr_box((((i & 1) * 2) as f64 - 1.0) * 1.55, 0.38, (((i >> 1) * 2) as f64 - 1.0) * 0.40, 0.05, 0.38, 0.05, 1.0, 1.0, MR_C_PLANK, 0.0) end
+    for i in 0 .. 2 do
+        side = (i as f64 * 2.0 - 1.0) * 1.05
+        mr_box(0.0, 0.44, side, 1.65, 0.04, 0.20, 1.0, 1.0, 0xB87C50, 0.0)
+        mr_box(-1.4, 0.20, side, 0.05, 0.20, 0.16, 1.0, 1.0, MR_C_DARK, 0.0)
+        mr_box(1.4, 0.20, side, 0.05, 0.20, 0.16, 1.0, 1.0, MR_C_DARK, 0.0)
+    end
+    for i in 0 .. 6 do
+        px = (i % 3) as f64 * 1.05 - 1.05
+        pz = (((i / 3) * 2) as f64 - 1.0) * 0.34
+        mr_tube(px, pz, 0.85, 0.13, 0.13, 0.875, 0.15, 0.15, 8, 0xE8F0F0, 0.06, 1)
+        mr_tube(px + 0.26, pz, 0.85, 0.05, 0.05, 0.98, 0.065, 0.065, 6, mr_lantern_tone(3, i), 0.08, 0)
+    end
+    -- A cake, and beside it a stone that looks like one.
+    mr_tube(-0.10, 0.0, 0.86, 0.19, 0.19, 1.00, 0.19, 0.19, 9, 0xF0C8A0, 0.05, 1)
+    mr_lump(0.48, 0.94, 0.0, 0.14, 0.7, 2, 0xC89070, 0.02)
+    for i in 0 .. 4 do
+        px = (((i & 1) * 2) as f64 - 1.0) * 2.7
+        pz = (((i >> 1) * 2) as f64 - 1.0) * 2.1
+        tone = mr_lantern_tone(lean, i)
+        mr_box(px, 1.0, pz, 0.04, 1.0, 0.04, 1.0, 1.0, MR_C_PLANK, 0.0)
+        mr_box(px, 2.05, pz, 0.16, 0.20, 0.16, 0.7, 0.7, tone, 0.16 + 0.84 * on)
+    end
+    if on > 0.02 then
+        for i in 0 .. 4 do mr_spot_world(x + (((i & 1) * 2) as f64 - 1.0) * 2.7, w.base_y + 2.05, z + (((i >> 1) * 2) as f64 - 1.0) * 2.1, 1.25, mr_lantern_tone(lean, i), 105.0 * soft, MR_P_LIGHT) end
+    end
+    if lean == MR_L_CARE or lean == 3 then
+        for i in 0 .. 16 do
+            a = i as f64 * 0.3927
+            px = x + mr_sin(a) * 5.4
+            pz = z + mr_cos(a) * 5.4
+            mr_pebble(w, px, pz, 0.0, 0.18, 0.0, 0.10, MR_C_PEBBLE, i)
+            mr_at(px, w.base_y, pz)
+            mr_box(0.0, 0.07, 0.0, 0.05, 0.07, 0.05, 0.8, 0.8, 0xFFE8C0, 0.2 + 0.8 * on)
+            if on > 0.02 then mr_spot_world(px, w.base_y + 0.2, pz, 0.45, mr_lantern_tone(lean, i), 110.0 * soft, MR_P_LIGHT) end
+        end
+        mr_at(x - 2.3, w.base_y, z)
+        mr_tube(0.0, 0.0, 0.0, 0.24, 0.24, 0.36, 0.30, 0.30, 7, 0xB86040, 0.0, 1)
+        mr_lump(0.0, 0.62, 0.0, 0.34, 1.1, 1, MR_C_LEAF, 0.06)
+        mr_ball(0.12, 0.96, 0.08, 0.08, 6, 0xF8C0D0, 0.22)
+    end
+    if lean == MR_L_BUILD or lean == 3 then
+        -- Pennants on a line over the table.
+        for i in 0 .. 9 do
+            t = (i as f64 + 0.5) / 9.0
+            mr_at(x + (t - 0.5) * 5.4, w.base_y + 2.35 - 4.0 * t * (1.0 - t) * 0.45, z + 2.1)
+            mr_turn_x(mr_sin(mr_sway * 1.9 + i as f64) * 0.18)
+            mr_box(0.0, -0.16, 0.0, 0.14, 0.15, 0.008, 1.0, 1.0, mr_suit_color[i % MR_SUITS], 0.10)
+        end
+    end
+    if lean == MR_L_CURIOUS or lean == 3 then
+        -- A small telescope on three legs.
+        mr_at(x + 3.6, w.base_y, z + 2.8)
+        for i in 0 .. 3 do
+            mr_push()
+            mr_turn_y(i as f64 * 2.094)
+            mr_move(0.0, 0.55, 0.24)
+            mr_turn_x(-0.40)
+            mr_box(0.0, 0.0, 0.0, 0.025, 0.60, 0.025, 1.0, 1.0, MR_C_PLANK, 0.0)
+            mr_pop()
+        end
+        mr_move(0.0, 1.15, 0.0)
+        mr_turn_y(0.6)
+        mr_turn_x(0.7 - MR_HALF_PI)
+        mr_tube(0.0, 0.0, -0.45, 0.08, 0.08, 0.55, 0.11, 0.11, 8, MR_C_WALL, 0.04, 3)
+        mr_tube(0.0, 0.0, 0.50, 0.13, 0.13, 0.62, 0.13, 0.13, 8, MR_C_SUNNY, 0.10, 1)
+    end
+end
+
+-- The light far out on its hill.
+proc mr_draw_far_light() in any
+    a = mr_light_now()
+    if a <= 0.02 then return end
+    dx = mr_far_x - mr_cam_x
+    dz = mr_far_z - mr_cam_z
+    d = float.sqrt(dx * dx + dz * dz)
+    mr_spot_world(mr_far_x, mr_far_y, mr_far_z, 0.8 + d * 0.0060, 0xC8FFE8, 235.0 * a, MR_P_LIGHT)
+    mr_spot_world(mr_far_x, mr_far_y, mr_far_z, 2.0 + d * 0.0220, 0x70D8B0, 90.0 * a, MR_P_LIGHT)
+end
+
+-- Everything of these around the base and out in the land.
+proc mr_draw_signs(w: @MrWorld) in any
+    mr_draw_sign(w)
+    mr_draw_stones(w)
+    mr_draw_left(w)
+    mr_draw_garlands(w)
+    mr_draw_table(w)
+end
+
+-- The camera of the feast: a slow arc before the table, with the dome and its lights behind.
+proc mr_feast_eye(w: @MrWorld, turn: f64, high: bool) in any
+    e = &mr_eye
+    x = w.base_x + MR_TABLE_X
+    z = w.base_z + MR_TABLE_Z
+    a = MR_PI + 0.75 * mr_sin(turn * 0.055 + 0.5)
+    var d = 10.5
+    var look = -0.12
+    if high then
+        d <- 13.0
+        look <- -0.20
+    end
+    e.x <- x + mr_sin(a) * d
+    e.z <- z + mr_cos(a) * d
+    e.y <- w.base_y + 3.3 + 0.4 * mr_sin(turn * 0.08)
+    e.yaw <- mr_wrap(a + MR_PI)
+    e.pitch <- look
+end
+
+-- Sets the figure and the rover at the table.
+proc mr_feast_seat(w: @MrWorld) in any
+    x = w.base_x + MR_TABLE_X
+    z = w.base_z + MR_TABLE_Z
+    mr_rv.coming <- false
+    mr_rover_place(w, x + 4.9, z + 0.2, -MR_HALF_PI)
+    mr_walker_place(w, x - 0.4, z - 1.75, 0.0)
+end

@@ -1,0 +1,779 @@
+-- TamX Mars' calm display over the land: the day and the hour, the energy and the cargo, the compass with the goal, what E would do here, the messages that come and go one after the other, the short hints of the first days, and the moment of a photograph. It also finds out what E means where the figure stands. It knows the game's state but no services, so the host tests draw it and play with it.
+
+use "fields.tmxl"
+use "save.tmxl"
+use "sound.tmxl"
+
+-- The pages: none while one plays, those before a stay, the menu during one, and those of the stay.
+const MR_PG_PLAY: u64 = 0
+const MR_PG_LANG: u64 = 1
+const MR_PG_TITLE: u64 = 2
+const MR_PG_SLOTS: u64 = 3
+const MR_PG_SETTINGS: u64 = 4
+const MR_PG_NAME: u64 = 5
+const MR_PG_AWAY: u64 = 6
+const MR_PG_KEYS: u64 = 7
+const MR_PG_PAUSE: u64 = 8
+const MR_PG_MORNING: u64 = 9
+const MR_PG_BOARD: u64 = 10
+const MR_PG_LAB: u64 = 11
+const MR_PG_BUILD: u64 = 12
+const MR_PG_EVENT: u64 = 13
+const MR_PG_NOTES: u64 = 14
+const MR_PG_FEAST: u64 = 15
+
+-- What E means here: nothing, what the rules do by themselves, the glimmer that waits, the lab, the board, a place to build, the dome's door, the rover.
+const MR_H_NONE: u64 = 0
+const MR_H_RULE: u64 = 1
+const MR_H_SPARK: u64 = 2
+const MR_H_LAB: u64 = 3
+const MR_H_BOARD: u64 = 4
+const MR_H_BUILD: u64 = 5
+const MR_H_DOOR: u64 = 6
+const MR_H_ROVER: u64 = 7
+-- And the mouth of a cave (mr_here_at is the cave), the way out of it, its wonder, a sign of the others, the place of the stones, the laid table.
+const MR_H_MOUTH: u64 = 8
+const MR_H_OUT: u64 = 9
+const MR_H_WONDER: u64 = 10
+const MR_H_SIGN: u64 = 11
+const MR_H_STONES: u64 = 12
+const MR_H_TABLE: u64 = 13
+const MR_SPARK_NEAR: f64 = 4.2
+
+-- The short hints, as bits of MR_G_TAUGHT.
+const MR_TE_GO: u64 = 0
+const MR_TE_SCAN: u64 = 1
+const MR_TE_ROVER: u64 = 2
+const MR_TE_LAB: u64 = 3
+const MR_TE_MAP: u64 = 4
+const MR_TE_SLEEP: u64 = 5
+const MR_TE_BUILD: u64 = 6
+const MR_TE_ENERGY: u64 = 7
+const MR_TE_EVENT: u64 = 8
+const MR_TE_BOARD: u64 = 9
+const MR_TE_DEEP: u64 = 10
+const MR_TE_DEEP_DARK: u64 = 11
+
+const MR_SAY_MOST: u64 = 240
+-- The seconds without a message before a hint.
+const MR_TEACH_QUIET: f64 = 2.0
+const MR_SAYS: u64 = 8
+-- The photograph that a job takes: its points, and the seconds it is shown.
+const MR_PHOTO_W: u64 = 160
+const MR_PHOTO_H: u64 = 104
+const MR_PHOTO_SECS: f64 = 6.0
+
+-- A message that waits: its heading or MR_NONE, and its text.
+record MrSaying
+    head : u64
+    text : u64
+end
+
+static mr_page : u64 = 2
+-- Whether a stay runs behind the page, and whether it is only a visit that nothing saves.
+static mr_stay_on : bool
+static mr_visit : bool
+static mr_prefs : MrPrefs
+-- Whether fingers play, so that their buttons show, and whether the mouse turns the camera.
+static mr_touch_on : bool
+static mr_mouse_on : bool
+-- The share of the light while a night passes or a world begins, from 0 to 1.
+static mr_light : f64
+-- The message shown at the top: its letters, its heading, its seconds left and in all, and those that wait behind it.
+static mr_say_buf : [u8; MR_SAY_MOST]
+static mr_say_n : u64
+static mr_say_head : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_say_t : f64
+static mr_say_all : f64
+static mr_waiting : [MrSaying; 8]
+static mr_waits : u64
+-- The short word over the line of the hint, which answers at once what was just done.
+static mr_low_buf : [u8; MR_SAY_MOST]
+static mr_low_n : u64
+static mr_low_t : f64
+static mr_low_all : f64
+-- The region last named and since when the figure is in another.
+static mr_region : u64
+static mr_region_t : f64
+static mr_region_new : f64
+static mr_teach_t : f64
+-- What mr_here found: the kind of the rules' use, or the module.
+static mr_here_at : u64
+static mr_hint_name : u64
+-- The photograph: whether the next picture is one, its points, its seconds left, the flash's, and its motif.
+static mr_snap_next : bool
+static mr_photo : [u32; 16640]
+static mr_photo_t : f64
+static mr_flash_t : f64
+static mr_photo_what : u64
+
+-- Shows a message at the top now.
+proc mr_say_show(head: u64, k: u64) in any
+    mr_say_n <- mr_leastu(mr_line_set(k, MR_NONE, 0), MR_SAY_MOST)
+    for i in 0 .. mr_say_n do mr_say_buf[i] <- mr_line[i] end
+    mr_say_head <- head
+    mr_say_all <- 3.6 + mr_say_n as f64 * 0.055
+    mr_say_t <- mr_say_all
+end
+
+-- Shows a text under a heading, MR_NONE for none, at the top as soon as those before it are through.
+proc mr_say_big_one(head: u64, k: u64) in any
+    if mr_say_t <= 0.0 and mr_waits == 0 then
+        mr_say_show(head, k)
+        return
+    end
+    if mr_waits >= MR_SAYS then return end
+    mr_waiting[mr_waits].head <- head
+    mr_waiting[mr_waits].text <- k
+    mr_waits += 1
+end
+
+-- Answers what was just done with a short word over the hint, with the text name in place of % and v in place of #.
+proc mr_say_with(k: u64, name: u64, v: u64) in any
+    mr_low_n <- mr_leastu(mr_line_set(k, name, v), MR_SAY_MOST)
+    for i in 0 .. mr_low_n do mr_low_buf[i] <- mr_line[i] end
+    mr_low_all <- 2.2 + mr_low_n as f64 * 0.045
+    mr_low_t <- mr_low_all
+end
+
+proc mr_say(k: u64) in any
+    mr_say_with(k, MR_NONE, 0)
+end
+
+proc mr_say_clear() in any
+    mr_say_t <- 0.0
+    mr_low_t <- 0.0
+    mr_waits <- 0
+end
+
+-- Passes secs seconds of the messages.
+proc mr_say_step(secs: f64) in any
+    if mr_low_t > 0.0 then mr_low_t -= secs end
+    if mr_say_t > 0.0 then mr_say_t -= secs end
+    if mr_say_t > 0.0 or mr_waits == 0 then return end
+    mr_say_show(mr_waiting[0].head, mr_waiting[0].text)
+    mr_waits -= 1
+    for i in 0 .. mr_waits do
+        mr_waiting[i].head <- mr_waiting[i + 1].head
+        mr_waiting[i].text <- mr_waiting[i + 1].text
+    end
+    mr_fx_play(MR_FX_NOTE, 100, 90, 128)
+end
+
+-- Writes a text of the language shown; the x after it.
+proc mr_write(x: i64, y: i64, k: u64, scale: u64, color: u32, a: u32) -> i64 in any
+    return mr_text(x, y, mr_word(k), mr_word_len(k), scale, color, a)
+end
+
+-- Writes a text of the language shown with its middle at x.
+proc mr_write_mid(x: i64, y: i64, k: u64, scale: u64, color: u32, a: u32) in any
+    mr_write(x - (mr_word_len(k) * 4 * scale) as i64, y, k, scale, color, a)
+end
+
+-- A number without zeros in front, two digits at least where two says so; the x after it.
+proc mr_num(x: i64, y: i64, v: u64, two: bool, scale: u64, color: u32, a: u32) -> i64 in any
+    var buf: [u8; 20]
+    var n: u64 = 20
+    var left = v
+    loop
+        n -= 1
+        buf[n] <- '0' + (left % 10) as u8
+        left /= 10
+        if left == 0 or n == 0 then break end
+    end
+    if two and n > 18 then
+        n <- 18
+        buf[18] <- '0'
+    end
+    return mr_text(x, y, &buf[n], 20 - n, scale, color, a)
+end
+
+-- What E means where the figure stands; what it would take or where it would build goes to mr_here_at. Of several things near by it is the one the figure looks at.
+proc mr_here(w: @MrWorld) -> u64 in any
+    mr_here_at <- 0
+    if mr_mode != MR_M_FOOT then return MR_H_NONE end
+    k = mr_use_here(w)
+    if k != MR_U_NOTHING and k != MR_U_LAB then
+        mr_here_at <- k
+        return MR_H_RULE
+    end
+    if mr_cave_now != 0 then
+        if mr_wonder_here() then return MR_H_WONDER end
+        if mr_cave_way_out() then return MR_H_OUT end
+        return MR_H_NONE
+    end
+    if mr_spark_k != MR_NONE and not mr_far(mr_me.x, mr_me.z, mr_spark_x, mr_spark_z, MR_SPARK_NEAR) then return MR_H_SPARK end
+    p = mr_cave_near()
+    if p != 0 then
+        mr_here_at <- p - 1
+        return MR_H_MOUTH
+    end
+    var best = 9.0
+    var what = MR_H_NONE
+    var x = 0.0
+    var z = 0.0
+    mr_lab_at(w, &x, &z)
+    if not mr_far(mr_me.x, mr_me.z, x, z, MR_LAB_NEAR) then
+        -- The lab's wall lies behind the spot before it.
+        best <- mr_here_turn(x, z + 1.6)
+        if mr_lab_wants() then best -= 1.5 end
+        what <- MR_H_LAB
+    end
+    x <- w.base_x + MR_BOARD_X
+    z <- w.base_z + MR_BOARD_Z
+    if not mr_far(mr_me.x, mr_me.z, x, z - 1.0, MR_BOARD_NEAR) and mr_here_turn(x, z) < best then
+        best <- mr_here_turn(x, z)
+        what <- MR_H_BOARD
+    end
+    if mr_at_door(w) and mr_here_turn(w.base_x, w.base_z + 4.0) < best then
+        best <- mr_here_turn(w.base_x, w.base_z + 4.0)
+        what <- MR_H_DOOR
+    end
+    if mr_at_rover() and mr_here_turn(mr_rv.x, mr_rv.z) < best then
+        best <- mr_here_turn(mr_rv.x, mr_rv.z)
+        what <- MR_H_ROVER
+    end
+    if mr_sign_here() and mr_here_turn(mr_sign_x, mr_sign_z) < best then
+        best <- mr_here_turn(mr_sign_x, mr_sign_z)
+        what <- MR_H_SIGN
+    end
+    if mr_stones_here(w) and mr_here_turn(w.base_x + MR_STONES_X, w.base_z + MR_STONES_Z) < best then
+        best <- mr_here_turn(w.base_x + MR_STONES_X, w.base_z + MR_STONES_Z)
+        what <- MR_H_STONES
+    end
+    if mr_feast_by(w) and mr_here_turn(w.base_x + MR_TABLE_X, w.base_z + MR_TABLE_Z) < best then what <- MR_H_TABLE end
+    if what != MR_H_NONE then return what end
+    for m in 0 .. MR_MODS do
+        if not mr_far(mr_me.x, mr_me.z, mr_mod_x(w, m), mr_mod_z(w, m), MR_BUILD_NEAR) then
+            mr_here_at <- m
+            return MR_H_BUILD
+        end
+    end
+    return MR_H_NONE
+end
+
+-- How far the figure would have to turn and go to (x, z): the angle and a little of the way.
+proc mr_here_turn(x: f64, z: f64) -> f64 in any
+    dx = x - mr_me.x
+    dz = z - mr_me.z
+    return mr_absf(mr_wrap(mr_atan2(dx, dz) - mr_me.yaw)) + float.sqrt(dx * dx + dz * dz) * 0.12
+end
+
+-- What stands at the bottom: what E would do here, or what the mouse waits for; MR_NONE for nothing.
+proc mr_hint(w: @MrWorld) -> u64 in any
+    mr_hint_name <- MR_NONE
+    if mr_mode == MR_M_RIDE then
+        if mr_rv.free_t > 0.0 then return MR_W_HINT_FREE end
+        if mr_absf(mr_rv.v) < 0.5 then return MR_W_HINT_OUT end
+        return MR_NONE
+    end
+    match mr_here(w)
+    case MR_H_RULE then
+        match mr_here_at
+        case MR_U_FIND then
+            mr_hint_name <- MR_W_KIND + mr_find[mr_use_at].kind
+            return MR_W_HINT_TAKE
+        case MR_U_TALE then return MR_W_HINT_TALE
+        else return MR_W_JOB_ACT + mr_task(mr_use_at)[MR_J_KIND]
+        end
+    case MR_H_SPARK then return MR_W_HINT_LOOK
+    case MR_H_LAB then
+        if mr_lab_wants() then return MR_W_HINT_LAB end
+        return MR_W_HINT_INSIDE
+    case MR_H_BOARD then return MR_W_HINT_BOARD
+    case MR_H_BUILD then
+        mr_hint_name <- MR_W_MOD + mr_here_at
+        if mr_stands(mr_here_at) then return MR_W_HINT_VISIT end
+        return MR_W_HINT_BUILD
+    case MR_H_DOOR then return MR_W_HINT_SLEEP
+    case MR_H_ROVER then return MR_W_HINT_IN
+    case MR_H_MOUTH then return MR_W_HINT_DOWN
+    case MR_H_OUT then return MR_W_HINT_UP
+    case MR_H_WONDER then return MR_W_HINT_JUST
+    case MR_H_SIGN then return MR_W_HINT_LOOK
+    case MR_H_STONES then
+        if mr_stones_open() then return MR_W_HINT_STONE end
+        return MR_W_HINT_LOOK
+    case MR_H_TABLE then
+        if mr_feast_hour() then return MR_W_HINT_SIT end
+        return MR_W_HINT_TONIGHT
+    else
+    end
+    if mr_rv.coming then return MR_W_HINT_CALL end
+    if not mr_mouse_on and not mr_touch_on then return MR_W_HINT_CLICK end
+    return MR_NONE
+end
+
+-- Gives a short hint once in a stay.
+proc mr_teach(bit: u64, k: u64) in any
+    if mr_say_t > 0.0 or mr_bit(MR_G_TAUGHT, bit) then return end
+    mr_bit_set(MR_G_TAUGHT, bit)
+    mr_say_big_one(MR_NONE, k)
+end
+
+-- Looks whether one of the short hints is of use now; one at a time, and after a moment of quiet.
+proc mr_teach_step(w: @MrWorld, secs: f64) in any
+    if mr_say_t > 0.0 then mr_teach_t <- 0.0 end
+    mr_teach_t += secs
+    if mr_teach_t < MR_TEACH_QUIET then return end
+    mr_teach_t <- 0.0
+    walked = mr_g[MR_G_DID + MR_DID_WALK]
+    if not mr_bit(MR_G_TAUGHT, MR_TE_GO) then
+        if mr_touch_on then mr_teach(MR_TE_GO, MR_W_T_GO_FINGER) else mr_teach(MR_TE_GO, MR_W_T_GO) end
+        return
+    end
+    if mr_cave_now != 0 then
+        if mr_up_has(MR_UP_LIGHTS) then mr_teach(MR_TE_DEEP, MR_W_T_DEEP) else mr_teach(MR_TE_DEEP_DARK, MR_W_T_DEEP_DARK) end
+        return
+    end
+    if mr_spark_k != MR_NONE then mr_teach(MR_TE_EVENT, MR_W_T_EVENT) end
+    if mr_g[MR_G_TALE] == 0 and mr_g[MR_G_BROUGHT] + mr_g[MR_G_CARGO_N] >= mr_tale_what[0] then mr_teach(MR_TE_LAB, MR_W_T_LAB) end
+    if walked > 14 and mr_g[MR_G_DID + MR_DID_SCAN] == 0 then mr_teach(MR_TE_SCAN, MR_W_T_SCAN) end
+    if walked > 45 and mr_g[MR_G_DID + MR_DID_DRIVE] == 0 and mr_mode == MR_M_FOOT then mr_teach(MR_TE_ROVER, MR_W_T_ROVER) end
+    if mr_g[MR_G_BROUGHT] > 0 then
+        if mr_touch_on then mr_teach(MR_TE_MAP, MR_W_T_MAP_FINGER) else mr_teach(MR_TE_MAP, MR_W_T_MAP) end
+    end
+    if mr_g[MR_G_MATS] != 0 and mr_parts_done() == 0 then mr_teach(MR_TE_BUILD, MR_W_T_BUILD) end
+    if mr_hour > 18.8 then mr_teach(MR_TE_SLEEP, MR_W_T_SLEEP) end
+    if mr_energy() < 35.0 then mr_teach(MR_TE_ENERGY, MR_W_T_ENERGY) end
+    if mr_day > 1 and not mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 40.0) then mr_teach(MR_TE_BOARD, MR_W_T_BOARD) end
+end
+
+-- Puts the glimmer of an event that waits a few steps before the figure, on free ground, and takes it away once it is answered; left behind it comes along.
+proc mr_spark_step(w: @MrWorld) in any
+    if mr_ev_now == MR_NONE then
+        mr_spark_k <- MR_NONE
+        return
+    end
+    if mr_spark_k != MR_NONE and not mr_far(mr_me.x, mr_me.z, mr_spark_x, mr_spark_z, 70.0) then return end
+    if mr_cave_now != 0 or mr_mode != MR_M_FOOT or not mr_me.ground then return end
+    for t in 0 .. 24 do
+        a = mr_me.yaw + (((t & 1) * 2) as f64 - 1.0) * t as f64 * 0.22
+        d = 6.0 + (t % 5) as f64 * 1.1
+        x = mr_me.x + mr_sin(a) * d
+        z = mr_me.z + mr_cos(a) * d
+        if t < 20 and mr_push_out(w, x, z, mr_ground(w, x, z), 1.2, 0.0) then continue end
+        mr_spark_x <- mr_clampf(x, MR_MARGIN, MR_SPAN - MR_MARGIN)
+        mr_spark_z <- mr_clampf(z, MR_MARGIN, MR_SPAN - MR_MARGIN)
+        mr_spark_k <- mr_ev_now
+        return
+    end
+end
+
+-- Works out where the goal lies, for the compass, the map and the mark over the land.
+proc mr_goal_look(w: @MrWorld) in any
+    k = mr_goal_now()
+    mr_goal_on <- false
+    if k == MR_NONE then return end
+    mr_goal_on <- mr_goal_place(w, k, &mr_goal_x, &mr_goal_z)
+end
+
+-- The number of the land the figure is in: a region, or behind them and one that stands for none, a cave by its kind.
+proc mr_land_now(w: @MrWorld) -> u64 in any
+    if mr_cave_now != 0 then return MR_REGIONS + 1 + mr_room_kind end
+    return mr_region_at(w, mr_me.x, mr_me.z)
+end
+
+proc mr_land_name(reg: u64) -> u64 in any
+    if reg > MR_REGIONS then return MR_W_CAVE + reg - MR_REGIONS - 1 end
+    return MR_W_REGION + reg
+end
+
+-- Passes secs seconds of everything the display keeps; a region is named once the figure stayed in it for a moment.
+proc mr_screens_step(w: @MrWorld, secs: f64) in any
+    mr_say_step(secs)
+    mr_teach_step(w, secs)
+    mr_spark_step(w)
+    mr_goal_look(w)
+    if mr_photo_t > 0.0 then mr_photo_t -= secs end
+    if mr_flash_t > 0.0 then mr_flash_t -= secs end
+    if mr_region_t > 0.0 then mr_region_t -= secs end
+    reg = mr_land_now(w)
+    if reg == mr_region then
+        mr_region_new <- 0.0
+        return
+    end
+    mr_region_new += secs
+    if mr_region_new > 1.5 then
+        mr_region <- reg
+        mr_region_t <- 5.0
+        mr_region_new <- 0.0
+    end
+end
+
+-- The share of 256 a text shows that has t of all seconds left: in and out softly.
+proc mr_ease(t: f64, all: f64) -> u32 in any
+    return (mr_minf(mr_soft(t / 0.8), mr_soft((all - t) / 0.5)) * 256.0) as u32
+end
+
+-- A text of n letters from a height on, on a soft dark ground, a heading in gold above it, in as many lines as the window needs; up says that the height is that of its end.
+proc mr_draw_note(y: i64, p: @u8, n: u64, head: u64, a: u32, up: bool) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    cols = mr_line_even(p, n, mr_leastu(mr_ow * 92 / 100 / (8 * u) - 2, 52))
+    var rows: u64 = 0
+    var wide: u64 = 0
+    var at: u64 = 0
+    while at < n do
+        end_ = mr_line_end(p, n, at, cols)
+        if end_ - at > wide then wide <- end_ - at end
+        at <- mr_line_next(p, n, end_)
+        rows += 1
+    end
+    if head < MR_WORDS then
+        if mr_word_len(head) > wide then wide <- mr_word_len(head) end
+        rows += 1
+    end
+    mid = (mr_ow / 2) as i64
+    var top = y
+    if up then top -= (rows * 11 * u) as i64 end
+    pw = (wide + 2) * 8 * u
+    mr_panel(mid - (pw / 2) as i64, top - (5 * u) as i64, pw, rows * 11 * u + 7 * u, 132 * a / 256)
+    if head < MR_WORDS then
+        mr_write_mid(mid, top, head, u, MR_C_CHOSEN, a)
+        top += (11 * u) as i64
+    end
+    at <- 0
+    while at < n do
+        end_ = mr_line_end(p, n, at, cols)
+        mr_text(mid - ((end_ - at) * 4 * u) as i64, top, &p[at], end_ - at, u, MR_C_TEXT, a)
+        at <- mr_line_next(p, n, end_)
+        top += (11 * u) as i64
+    end
+end
+
+-- The message at the top, from a height on.
+proc mr_draw_say(y: i64) in any
+    if mr_say_t > 0.0 then mr_draw_note(y, &mr_say_buf[0], mr_say_n, mr_say_head, mr_ease(mr_say_t, mr_say_all), false) end
+end
+
+-- The short word that ends at a height.
+proc mr_draw_low(y: i64) in any
+    if mr_low_t > 0.0 then mr_draw_note(y, &mr_low_buf[0], mr_low_n, MR_NONE, mr_ease(mr_low_t, mr_low_all), true) end
+end
+
+-- The day and the hour in minutes, and the rover's speed while one rides.
+proc mr_draw_clock() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    var r: MrRect
+    mr_clock(mr_ow, mr_oh, u, &r)
+    mr_panel(r.x as i64, r.y as i64, r.w, r.h, 100)
+    y = (r.y + (r.h - 8 * u) / 2) as i64
+    var x = mr_write((r.x + 4 * u) as i64, y, MR_W_DAY, u, MR_C_QUIET, 256)
+    x <- mr_num(x, y, mr_day, false, u, MR_C_TEXT, 256)
+    x <- mr_str(x, y, " ", u, MR_C_TEXT, 256)
+    minutes = (mr_hour * 60.0) as u64
+    x <- mr_num(x, y, minutes / 60, true, u, MR_C_TEXT, 256)
+    x <- mr_str(x, y, ":", u, MR_C_TEXT, 256)
+    mr_num(x, y, minutes % 60, true, u, MR_C_TEXT, 256)
+    if mr_mode != MR_M_RIDE or mr_touch_on then return end
+    x <- mr_ow as i64 - (9 * 8 * u) as i64
+    y2 = mr_oh as i64 - (16 * u) as i64
+    v = (mr_absf(mr_rv.v) * 3.6 + 0.5) as u64
+    if v < 10 then x += (8 * u) as i64 end
+    x <- mr_num(x, y2, v, false, u, MR_C_TEXT, 256)
+    mr_write(x, y2, MR_W_SPEED, u, MR_C_QUIET, 256)
+end
+
+-- The energy as a battery that empties, and the cargo as a row of places, each in the colour of what lies in it.
+proc mr_draw_gauge() in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    var r: MrRect
+    mr_gauge(mr_ow, mr_oh, u, &r)
+    room = mr_cargo_room()
+    r.w <- (42 + room * 7) * u
+    mr_panel(r.x as i64, r.y as i64, r.w, r.h, 100)
+    x = r.x as i64
+    y = r.y as i64
+    e = mr_minf(mr_energy(), 100.0)
+    var color: u32 = 0x8FD9A8
+    if e < 35.0 then color <- 0xFFD27A end
+    if e < MR_LOW then
+        color <- 0xFF9A5C
+        -- Little energy breathes, it does not blink.
+        color <- mr_mix(color, 0x6A4038, (mr_soft(mr_sin(mr_sway * 2.2) * 0.5 + 0.5) * 120.0) as u32)
+    end
+    mr_rect(x + (4 * u) as i64, y + (3 * u) as i64, 28 * u, 7 * u, MR_C_QUIET, 256)
+    mr_rect(x + (32 * u) as i64, y + (5 * u) as i64, 2 * u, 3 * u, MR_C_QUIET, 256)
+    mr_rect(x + (5 * u) as i64, y + (4 * u) as i64, 26 * u, 5 * u, 0x2A2028, 256)
+    fill = (e * 0.01 * (26 * u) as f64 + 0.5) as u64
+    mr_rect(x + (5 * u) as i64, y + (4 * u) as i64, fill, 5 * u, color, 256)
+    n = mr_g[MR_G_CARGO_N]
+    for i in 0 .. room do
+        cx = x + ((39 + i * 7) * u) as i64
+        if i < n then
+            k = mr_g[MR_G_CARGO + i]
+            var c: u32 = 0xFFC0E0
+            if k < MR_GOODS then c <- mr_mix(mr_good_color[k], 0xFFFFFF, 40) end
+            mr_rect(cx, y + (4 * u) as i64, 5 * u, 5 * u, c, 256)
+        else
+            mr_rect(cx, y + (4 * u) as i64, 5 * u, 5 * u, MR_C_QUIET, 60)
+        end
+    end
+end
+
+-- A mark on the compass for a place: where it lies, at the nearer end when it is behind.
+proc mr_compass_x(r: @MrRect, u: u64, x: f64, z: f64) -> f64 in any
+    half = (r.w / 2) as f64 - (6 * u) as f64
+    return (r.x + r.w / 2) as f64 + mr_clampf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.yaw) / 1.35, -1.0, 1.0) * half
+end
+
+-- A square standing on its corner.
+proc mr_diamond(x: i64, y: i64, r: u64, color: u32, a: u32) in any
+    for k in 0 ..= r * 2 do
+        var half = k
+        if k > r then half <- r * 2 - k end
+        mr_rect(x - half as i64, y - r as i64 + k as i64, half * 2 + 1, 1, color, a)
+    end
+end
+
+-- The compass: the winds, small strokes between them, the base as a teal dome, the rover as a dot of the suit's colour and the goal in gold with its metres.
+proc mr_draw_compass(w: @MrWorld) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    var r: MrRect
+    mr_compass(mr_ow, mr_oh, u, &r)
+    mr_panel(r.x as i64, r.y as i64, r.w, r.h, 100)
+    mid = (r.x + r.w / 2) as f64
+    half = (r.w / 2) as f64 - (6 * u) as f64
+    y = (r.y + (r.h - 8 * u) / 2) as i64
+    for i in 0 .. 24 do
+        a = mr_wrap(i as f64 * MR_TAU / 24.0 - mr_eye.yaw) / 1.35
+        if a < -1.0 or a > 1.0 then continue end
+        x = (mid + a * half) as i64
+        if i % 6 == 0 then
+            var c = "N"
+            if i == 6 then
+                if mr_lang == MR_GERMAN then c <- "O" else c <- "E" end
+            end
+            if i == 12 then c <- "S" end
+            if i == 18 then c <- "W" end
+            mr_str(x - (4 * u) as i64, y, c, u, MR_C_TEXT, 256)
+        else
+            mr_rect(x, y + (3 * u) as i64, u, 2 * u, MR_C_QUIET, 200)
+        end
+    end
+    far = (r.y + r.h) as f64 + (4 * u) as f64
+    if mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 25.0) then
+        bx = mr_compass_x(&r, u, w.base_x, w.base_z)
+        mr_dot(bx, far, (3 * u) as f64 + 1.0, 0x1A1420, 200.0)
+        mr_dot(bx, far, (3 * u) as f64, MR_C_HERE, 256.0)
+    end
+    if mr_mode == MR_M_FOOT and mr_far(mr_me.x, mr_me.z, mr_rv.x, mr_rv.z, 12.0) then
+        x = mr_compass_x(&r, u, mr_rv.x, mr_rv.z)
+        mr_dot(x, far, (2 * u) as f64 + 1.0, 0x1A1420, 200.0)
+        mr_dot(x, far, (2 * u) as f64, mr_suit_color[mr_prefs.suit % MR_SUITS], 256.0)
+    end
+    if not mr_goal_on then return end
+    x = mr_compass_x(&r, u, mr_goal_x, mr_goal_z) as i64
+    mr_diamond(x, far as i64, 4 * u + 1, 0x1A1420, 200)
+    mr_diamond(x, far as i64, 4 * u, MR_C_CHOSEN, 256)
+    dx = mr_goal_x - mr_me.x
+    dz = mr_goal_z - mr_me.z
+    d = float.sqrt(dx * dx + dz * dz)
+    if d < 12.0 then return end
+    var metres = d as u64
+    if metres > 100 then metres <- metres / 10 * 10 end
+    mr_line_n <- 0
+    mr_line_number(metres)
+    mr_line_letter(' ')
+    mr_line_letter('M')
+    wide = (mr_line_n * 8 * u) as i64
+    var tx = x - wide / 2
+    if tx < 2 then tx <- 2 end
+    if tx + wide > mr_ow as i64 - 2 then tx <- mr_ow as i64 - 2 - wide end
+    mr_text(tx, far as i64 + (6 * u) as i64, &mr_line[0], mr_line_n, u, MR_C_CHOSEN, 256)
+end
+
+-- The line at the bottom that says what E does here.
+proc mr_draw_hint(w: @MrWorld) in any
+    h = mr_hint(w)
+    if h == MR_NONE then return end
+    u = mr_ui_of(mr_ow, mr_oh)
+    n = mr_line_set(h, mr_hint_name, 0)
+    s = mr_fit(n + 2, u, mr_ow, 96)
+    y = mr_hint_y(mr_ow, mr_oh, u) as i64
+    wide = (n * 8 + 12) * s
+    mid = (mr_ow / 2) as i64
+    mr_panel(mid - (wide / 2) as i64, y - (4 * s) as i64, wide, 16 * s, 130)
+    mr_text(mid - (n * 4 * s) as i64, y, &mr_line[0], n, s, MR_C_TEXT, 256)
+end
+
+-- The job whose motif stands before the camera from the right distance, even when it is not in the middle yet; MR_NONE for none.
+proc mr_motif_near() -> u64 in any
+    if mr_mode != MR_M_FOOT then return MR_NONE end
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] != MR_JK_PHOTO or j[MR_J_DONE] != 0 then continue end
+        x = mr_job_x(j, 0)
+        z = mr_job_z(j, 0)
+        if mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_FAR) or not mr_far(mr_me.x, mr_me.z, x, z, MR_PHOTO_NEAR) then continue end
+        if mr_absf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.want_yaw)) < 0.9 then return k end
+    end
+    return MR_NONE
+end
+
+-- The finder of the camera: four corners that close up and turn gold as the motif comes into their middle.
+proc mr_draw_finder() in any
+    k = mr_motif_near()
+    if k == MR_NONE then return end
+    j = mr_task(k)
+    off = mr_absf(mr_wrap(mr_atan2(mr_job_x(j, 0) - mr_me.x, mr_job_z(j, 0) - mr_me.z) - mr_eye.want_yaw))
+    ready = mr_photo_ready(j)
+    u = mr_ui_of(mr_ow, mr_oh)
+    open = mr_minf(off, 0.9)
+    w = ((0.46 + open * 0.3) * mr_ow as f64) as u64
+    h = ((0.46 + open * 0.3) * mr_oh as f64) as u64
+    x0 = ((mr_ow - w) / 2) as i64
+    y0 = ((mr_oh - h) / 2) as i64
+    x1 = x0 + w as i64
+    y1 = y0 + h as i64
+    long = 12 * u
+    var c = MR_C_TEXT
+    var a: u32 = 150
+    if ready then
+        c <- MR_C_CHOSEN
+        a <- 256
+    end
+    for i in 0 .. 4 do
+        var x = x0
+        var y = y0
+        if i & 1 != 0 then x <- x1 - long as i64 end
+        if i & 2 != 0 then y <- y1 - u as i64 end
+        mr_rect(x, y, long, u, c, a)
+        x <- x0
+        y <- y0
+        if i & 1 != 0 then x <- x1 - u as i64 end
+        if i & 2 != 0 then y <- y1 - long as i64 end
+        mr_rect(x, y, u, long, c, a)
+    end
+end
+
+-- Takes the middle of the picture as the photograph, before anything is written over it.
+proc mr_snap_take() in any
+    if not mr_snap_next then return end
+    mr_snap_next <- false
+    var w = mr_ow * 62 / 100
+    var h = w * MR_PHOTO_H / MR_PHOTO_W
+    if h > mr_oh * 80 / 100 then
+        h <- mr_oh * 80 / 100
+        w <- h * MR_PHOTO_W / MR_PHOTO_H
+    end
+    x0 = (mr_ow - w) / 2
+    y0 = (mr_oh - h) / 2
+    for y in 0 .. MR_PHOTO_H do
+        for x in 0 .. MR_PHOTO_W do
+            at = (y0 + y * h / MR_PHOTO_H) * mr_ow + x0 + x * w / MR_PHOTO_W
+            mr_photo[y * MR_PHOTO_W + x] <- mr_mean(mr_out[at], mr_out[at + 1])
+        end
+    end
+    mr_photo_t <- MR_PHOTO_SECS
+    mr_flash_t <- 0.45
+end
+
+-- A letter in ink, without the dark edge that writing over the land has.
+proc mr_ink(x: i64, y: i64, c: u8, scale: u64, color: u32) in any
+    if c < 32 then return end
+    for row in 0 .. 8 do
+        bits = mr_font[(c - 32) as u64 * 8 + row] as u64
+        for col in 0 .. 8 do
+            if bits & (0x80 >> col) != 0 then mr_rect(x + (col * scale) as i64, y + (row * scale) as i64, scale, scale, color, 256) end
+        end
+    end
+end
+
+-- The photograph in its white frame with what it shows, slid in from the left and out again, and the flash before it.
+proc mr_draw_photo() in any
+    if mr_flash_t > 0.0 then mr_rect(0, 0, mr_ow, mr_oh, 0xFFFFFF, (mr_soft(mr_flash_t / 0.45) * 220.0) as u32) end
+    if mr_photo_t <= 0.0 then return end
+    u = mr_ui_of(mr_ow, mr_oh)
+    var s = u
+    if mr_ow < 420 or mr_oh < 300 then s <- 0 end
+    var w = MR_PHOTO_W * s
+    var h = MR_PHOTO_H * s
+    if s == 0 then
+        w <- MR_PHOTO_W * 2 / 3
+        h <- MR_PHOTO_H * 2 / 3
+    end
+    in_ = mr_minf(mr_soft((MR_PHOTO_SECS - mr_photo_t) / 0.5), mr_soft(mr_photo_t / 0.6))
+    e = 5 * u
+    x = (12 * u) as i64 - ((1.0 - in_) * (w + 40 * u) as f64) as i64
+    y = (mr_oh * 44 / 100) as i64
+    p = mr_word(MR_W_MOTIF + mr_photo_what)
+    n = mr_word_len(MR_W_MOTIF + mr_photo_what)
+    cols = mr_line_even(p, n, (w + e) / (8 * u))
+    foot = mr_line_count(p, n, cols) * 10 * u + 2 * u
+    mr_rect(x - e as i64 + 3, y - e as i64 + 3, w + 2 * e, h + 2 * e + foot, 0x140E18, 110)
+    mr_rect(x - e as i64, y - e as i64, w + 2 * e, h + 2 * e + foot, 0xF6F0E6, 256)
+    for yy in 0 .. h do
+        for xx in 0 .. w do
+            px = x + xx as i64
+            py = y + yy as i64
+            if px < 0 or py < 0 or px >= mr_ow as i64 or py >= mr_oh as i64 then continue end
+            mr_out[py as u64 * mr_ow + px as u64] <- mr_photo[(yy * MR_PHOTO_H / h) * MR_PHOTO_W + xx * MR_PHOTO_W / w]
+        end
+    end
+    var at: u64 = 0
+    var ty = y + (h + 4 * u) as i64
+    while at < n do
+        end_ = mr_line_end(p, n, at, cols)
+        for i in at .. end_ do mr_ink(x + (w / 2) as i64 - ((end_ - at) * 4 * u) as i64 + ((i - at) * 8 * u) as i64, ty, p[i], u, 0x6A4A3C) end
+        at <- mr_line_next(p, n, end_)
+        ty += (10 * u) as i64
+    end
+end
+
+-- Whether E does something here that its button should shine for.
+proc mr_use_shines(h: u64) -> bool in any
+    return h != MR_NONE and h != MR_W_HINT_TONIGHT and h != MR_W_HINT_CALL and h != MR_W_HINT_FREE and h != MR_W_HINT_CLICK
+end
+
+-- The fingers' buttons: soft rounds with the letters of the keys they stand for, the arrow of the jump, the book and the menu.
+proc mr_draw_buttons(w: @MrWorld) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    shines = mr_use_shines(mr_hint(w))
+    var r: MrRect
+    for k in 0 .. MR_BUTTONS do
+        mr_button(k, mr_ow, mr_oh, &r)
+        cx = r.x as f64 + r.w as f64 * 0.5
+        cy = r.y as f64 + r.h as f64 * 0.5
+        rad = r.w as f64 * 0.5
+        if k == MR_B_USE and shines then mr_dot(cx, cy, rad + 1.0, MR_C_CHOSEN, 210.0) else mr_dot(cx, cy, rad, 0xF6ECDC, 60.0) end
+        mr_dot(cx, cy, rad - 2.0, 0x1E1722, 120.0)
+        if k == MR_B_JUMP or k >= MR_B_BOOK then
+            var sign = MR_IC_JUMP
+            if k == MR_B_BOOK then sign <- MR_IC_BOOK end
+            if k == MR_B_MENU then sign <- MR_IC_MENU end
+            var s: u64 = 1
+            while (s + 1) * 18 < r.w do s += 1 end
+            mr_sign(r.x + (r.w - 16 * s) / 2, r.y + (r.h - 16 * s) / 2, sign, s, MR_C_TEXT, 230)
+            continue
+        end
+        var c = "E"
+        if k == MR_B_SCAN then c <- "F" end
+        if k == MR_B_CALL then c <- "R" end
+        var s: u64 = 2
+        while (s + 1) * 14 < r.w do s += 1 end
+        mr_str((r.x + r.w / 2) as i64 - (4 * s) as i64 + (s / 2) as i64, (r.y + r.h / 2) as i64 - (4 * s) as i64 + (s / 2) as i64, c, s, MR_C_TEXT, 230)
+    end
+end
+
+-- Everything of the display while one plays.
+proc mr_draw_hud(w: @MrWorld) in any
+    u = mr_ui_of(mr_ow, mr_oh)
+    mr_draw_finder()
+    mr_draw_clock()
+    mr_draw_gauge()
+    mr_draw_compass(w)
+    mr_draw_photo()
+    y = mr_say_y(mr_ow, mr_oh, u) as i64
+    var below = y
+    if mr_region_t > 0.0 and mr_region != MR_REGIONS and mr_photo_t <= 0.0 then
+        name = mr_land_name(mr_region)
+        s = mr_fit(mr_word_len(name), 2 * u, mr_ow, 80)
+        mr_write_mid((mr_ow / 2) as i64, y, name, s, MR_C_TITLE, mr_ease(mr_region_t, 5.0))
+        below <- y + (12 * s) as i64 + (mr_soft(mr_region_t / 0.8) * (4 * u) as f64) as i64
+    end
+    mr_draw_say(below)
+    mr_draw_low(mr_hint_y(mr_ow, mr_oh, u) as i64 - (10 * u) as i64)
+    mr_draw_hint(w)
+    if mr_touch_on then mr_draw_buttons(w) end
+end

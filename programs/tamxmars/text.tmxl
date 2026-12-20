@@ -1,0 +1,1246 @@
+-- TamX Mars' words: every text a player reads stands here and nowhere else, each as a key with its English and its German side by side, in UTF-8; at the start they are turned into the font's letters once. In a text % stands for a name and # for a number, set in label form, so that no name has to be bent.
+
+use "/lib/ui/utf8.tmxl"
+use "stay.tmxl"
+
+const MR_ENGLISH: u64 = 0
+const MR_GERMAN: u64 = 1
+
+-- The fields texts stand in, with the most letters each holds: a name, a menu's row, one line of a phone, the help of a PC, an answer, a note of a few lines and a story.
+const MR_F_NAME: u64 = 0
+const MR_F_ROW: u64 = 1
+const MR_F_LINE: u64 = 2
+const MR_F_HELP: u64 = 3
+const MR_F_ANSWER: u64 = 4
+const MR_F_NOTE: u64 = 5
+const MR_F_STORY: u64 = 6
+const MR_FIELDS: u64 = 7
+static mr_field_most : [u64; 7] = [22, 22, 34, 68, 40, 115, 125]
+
+const MR_W_TITLE: u64 = 0
+const MR_W_UNDER: u64 = 1
+const MR_W_CONTINUE: u64 = 2
+const MR_W_NEW: u64 = 3
+const MR_W_SUIT: u64 = 4
+const MR_W_MUSIC: u64 = 5
+const MR_W_EFFECTS: u64 = 6
+const MR_W_MOUSE: u64 = 7
+const MR_W_LANG: u64 = 8
+const MR_W_LANG_NAME: u64 = 9
+const MR_W_QUIT: u64 = 10
+const MR_W_RESUME: u64 = 11
+const MR_W_SAVE: u64 = 12
+const MR_W_LEAVE: u64 = 13
+const MR_W_PAUSED: u64 = 14
+const MR_W_NO: u64 = 15
+const MR_W_KEYS_1: u64 = 16
+const MR_W_KEYS_2: u64 = 17
+const MR_W_HINT_IN: u64 = 18
+const MR_W_HINT_OUT: u64 = 19
+const MR_W_HINT_SLEEP: u64 = 20
+const MR_W_HINT_FREE: u64 = 21
+const MR_W_HINT_CALL: u64 = 22
+const MR_W_LOST: u64 = 23
+const MR_W_HINT_CLICK: u64 = 24
+const MR_W_HINT_TAKE: u64 = 25
+const MR_W_HINT_LAB: u64 = 26
+const MR_W_HINT_TALE: u64 = 27
+const MR_W_SHAPING: u64 = 28
+const MR_W_SAVED: u64 = 29
+const MR_W_NOT_SAVED: u64 = 30
+const MR_W_NO_SAVES: u64 = 31
+const MR_W_DAY: u64 = 32
+const MR_W_SPEED: u64 = 33
+const MR_W_KNOW: u64 = 34
+const MR_W_BOARD: u64 = 35
+const MR_W_STATION: u64 = 36
+const MR_W_ROVER: u64 = 37
+const MR_W_NAME_ASK: u64 = 38
+const MR_W_MORNING: u64 = 39
+const MR_W_FOUND: u64 = 40
+const MR_W_FULL: u64 = 41
+const MR_W_DARK: u64 = 42
+const MR_W_KEEP: u64 = 43
+const MR_W_STEP: u64 = 44
+const MR_W_SCAN: u64 = 45
+const MR_W_SCAN_NONE: u64 = 46
+const MR_W_PROBE: u64 = 47
+const MR_W_LOW: u64 = 48
+const MR_W_TIRED: u64 = 49
+const MR_W_FINISHED: u64 = 50
+const MR_W_LATER: u64 = 51
+const MR_W_OPENS: u64 = 52
+-- The station's news of a morning, in the order of their bits.
+const MR_W_NEWS: u64 = 53
+-- The strengths, the parts of a module, the heats and what a try says, each in the order of its numbers.
+const MR_W_STRENGTH: u64 = 57
+const MR_W_PART: u64 = 61
+const MR_W_HEAT: u64 = 64
+const MR_W_TRY: u64 = 67
+const MR_W_REGION: u64 = 74
+-- What a region the rover is not ready for says, from the delta on.
+const MR_W_STRAIN: u64 = MR_W_REGION + MR_REGIONS
+const MR_W_COLOR: u64 = MR_W_STRAIN + 4
+const MR_W_WEATHER: u64 = MR_W_COLOR + 6
+const MR_W_WEATHER_NOTE: u64 = MR_W_WEATHER + 6
+-- The raw materials and behind them the keepsakes.
+const MR_W_KIND: u64 = MR_W_WEATHER_NOTE + 6
+const MR_W_KIND_NOTE: u64 = MR_W_KIND + MR_KINDS
+const MR_W_MAT: u64 = MR_W_KIND_NOTE + MR_KINDS
+const MR_W_MAT_NOTE: u64 = MR_W_MAT + MR_MATS
+const MR_W_MAT_HINT: u64 = MR_W_MAT_NOTE + MR_MATS
+const MR_W_MOD: u64 = MR_W_MAT_HINT + MR_MATS
+const MR_W_MOD_NOTE: u64 = MR_W_MOD + MR_MODS
+const MR_W_MOD_HELP: u64 = MR_W_MOD_NOTE + MR_MODS
+const MR_W_UP: u64 = MR_W_MOD_HELP + MR_MODS
+const MR_W_UP_NOTE: u64 = MR_W_UP + MR_UPS
+const MR_W_JOB: u64 = MR_W_UP_NOTE + MR_UPS
+const MR_W_JOB_TEXT: u64 = MR_W_JOB + MR_JOB_KINDS
+const MR_W_JOB_DONE: u64 = MR_W_JOB_TEXT + MR_JOB_KINDS
+const MR_W_JOB_ACT: u64 = MR_W_JOB_DONE + MR_JOB_KINDS
+const MR_W_MOTIF: u64 = MR_W_JOB_ACT + MR_JOB_KINDS
+const MR_W_TALE: u64 = MR_W_MOTIF + 6
+const MR_W_TALE_TEXT: u64 = MR_W_TALE + MR_TALES
+const MR_W_TALE_DONE: u64 = MR_W_TALE_TEXT + MR_TALES
+const MR_W_EVENT: u64 = MR_W_TALE_DONE + MR_TALES
+-- Three answers to each event and what follows each; the third of an event with two is empty.
+const MR_W_ANSWER: u64 = MR_W_EVENT + MR_EVENTS
+const MR_W_AFTER: u64 = MR_W_ANSWER + MR_EVENTS * 3
+const MR_W_NIGHT: u64 = MR_W_AFTER + MR_EVENTS * 3
+-- The texts of the screens: the menus and slots, the pages of the lab and the notebook, building, the short hints of the first days, and the keys with what they do.
+const MR_W_SCREENS: u64 = MR_W_NIGHT + MR_NIGHTS
+const MR_W_WORLDS: u64 = MR_W_SCREENS + 0
+const MR_W_SETTINGS: u64 = MR_W_SCREENS + 1
+const MR_W_KEYS: u64 = MR_W_SCREENS + 2
+const MR_W_BACK: u64 = MR_W_SCREENS + 3
+const MR_W_ON: u64 = MR_W_SCREENS + 4
+const MR_W_OFF: u64 = MR_W_SCREENS + 5
+const MR_W_PLACE: u64 = MR_W_SCREENS + 6
+const MR_W_EMPTY: u64 = MR_W_SCREENS + 7
+const MR_W_START_HERE: u64 = MR_W_SCREENS + 8
+const MR_W_ASK_AWAY: u64 = MR_W_SCREENS + 9
+const MR_W_YES_AWAY: u64 = MR_W_SCREENS + 10
+const MR_W_BROKEN: u64 = MR_W_SCREENS + 11
+const MR_W_NO_NAME: u64 = MR_W_SCREENS + 12
+const MR_W_BEGIN: u64 = MR_W_SCREENS + 13
+const MR_W_GO_OUT: u64 = MR_W_SCREENS + 14
+const MR_W_GO_ON: u64 = MR_W_SCREENS + 15
+const MR_W_YOUR_SUIT: u64 = MR_W_SCREENS + 16
+const MR_W_PICK_NAME: u64 = MR_W_SCREENS + 17
+const MR_W_NAME_1: u64 = MR_W_SCREENS + 18
+const MR_W_NAME_2: u64 = MR_W_SCREENS + 19
+const MR_W_NAME_3: u64 = MR_W_SCREENS + 20
+const MR_W_NAME_4: u64 = MR_W_SCREENS + 21
+const MR_W_NAME_5: u64 = MR_W_SCREENS + 22
+const MR_W_NAME_6: u64 = MR_W_SCREENS + 23
+const MR_W_LANG_EN: u64 = MR_W_SCREENS + 24
+const MR_W_LANG_DE: u64 = MR_W_SCREENS + 25
+const MR_W_AWAY: u64 = MR_W_SCREENS + 26
+const MR_W_FROM_NEWER: u64 = MR_W_SCREENS + 27
+const MR_W_STAYS: u64 = MR_W_SCREENS + 28
+const MR_W_PAGES: u64 = MR_W_SCREENS + 29
+const MR_W_TAB_LENS: u64 = MR_W_PAGES + 0
+const MR_W_TAB_OVEN: u64 = MR_W_PAGES + 1
+const MR_W_TAB_BOOK: u64 = MR_W_PAGES + 2
+const MR_W_TAB_ROVER: u64 = MR_W_PAGES + 3
+const MR_W_TAB_SHELF: u64 = MR_W_PAGES + 4
+const MR_W_TAB_MAP: u64 = MR_W_PAGES + 5
+const MR_W_TAB_JOBS: u64 = MR_W_PAGES + 6
+const MR_W_TAB_GOODS: u64 = MR_W_PAGES + 7
+const MR_W_TAB_SEEN: u64 = MR_W_PAGES + 8
+const MR_W_LENS_HOW: u64 = MR_W_PAGES + 9
+const MR_W_LENS_PICK: u64 = MR_W_PAGES + 10
+const MR_W_LENS_NONE: u64 = MR_W_PAGES + 11
+const MR_W_LENS_ALL: u64 = MR_W_PAGES + 12
+const MR_W_LENS_NEXT: u64 = MR_W_PAGES + 13
+const MR_W_GAIN_KNOW: u64 = MR_W_PAGES + 14
+const MR_W_GAIN_ENERGY: u64 = MR_W_PAGES + 15
+const MR_W_GAIN_GOOD: u64 = MR_W_PAGES + 16
+const MR_W_GAIN_MIXED: u64 = MR_W_PAGES + 17
+const MR_W_OVEN_HOW: u64 = MR_W_PAGES + 18
+const MR_W_OVEN_NONE: u64 = MR_W_PAGES + 19
+const MR_W_OVEN_MORE: u64 = MR_W_PAGES + 20
+const MR_W_BAKE: u64 = MR_W_PAGES + 21
+const MR_W_BAKING: u64 = MR_W_PAGES + 22
+const MR_W_TRIED_IT: u64 = MR_W_PAGES + 23
+const MR_W_KNOWN_IT: u64 = MR_W_PAGES + 24
+const MR_W_SECRET: u64 = MR_W_PAGES + 25
+const MR_W_TRIED: u64 = MR_W_PAGES + 26
+const MR_W_FIT: u64 = MR_W_PAGES + 27
+const MR_W_FITTED: u64 = MR_W_PAGES + 28
+const MR_W_STILL_OUT: u64 = MR_W_PAGES + 29
+const MR_W_NOT_MET: u64 = MR_W_PAGES + 30
+const MR_W_LIES_IN: u64 = MR_W_PAGES + 31
+const MR_W_STORY: u64 = MR_W_PAGES + 32
+const MR_W_SHOW_WAY: u64 = MR_W_PAGES + 33
+const MR_W_WAY_SHOWN: u64 = MR_W_PAGES + 34
+const MR_W_AS_YOU_LIKE: u64 = MR_W_PAGES + 35
+const MR_W_SEEN_NONE: u64 = MR_W_PAGES + 36
+const MR_W_YOU_DID: u64 = MR_W_PAGES + 37
+const MR_W_AT_NIGHT: u64 = MR_W_PAGES + 38
+const MR_W_ON_THE_WAY: u64 = MR_W_PAGES + 39
+const MR_W_YOU: u64 = MR_W_PAGES + 40
+const MR_W_BASE: u64 = MR_W_PAGES + 41
+const MR_W_HINT_WORD: u64 = MR_W_PAGES + 42
+const MR_W_NOT_LENSED: u64 = MR_W_PAGES + 43
+const MR_W_BUILDING: u64 = MR_W_PAGES + 44
+const MR_W_LIKES: u64 = MR_W_BUILDING + 0
+const MR_W_BUILD: u64 = MR_W_BUILDING + 1
+const MR_W_REBUILD: u64 = MR_W_BUILDING + 2
+const MR_W_STANDS: u64 = MR_W_BUILDING + 3
+const MR_W_NO_MATS: u64 = MR_W_BUILDING + 4
+const MR_W_HOUSE_UP: u64 = MR_W_BUILDING + 5
+const MR_W_HINT_BOARD: u64 = MR_W_BUILDING + 6
+const MR_W_HINT_INSIDE: u64 = MR_W_BUILDING + 7
+const MR_W_HINT_BUILD: u64 = MR_W_BUILDING + 8
+const MR_W_HINT_VISIT: u64 = MR_W_BUILDING + 9
+const MR_W_HINT_LOOK: u64 = MR_W_BUILDING + 10
+const MR_W_PRESS_KEYS: u64 = MR_W_BUILDING + 11
+const MR_W_TEACH: u64 = MR_W_BUILDING + 12
+const MR_W_T_GO: u64 = MR_W_TEACH + 0
+const MR_W_T_SCAN: u64 = MR_W_TEACH + 1
+const MR_W_T_ROVER: u64 = MR_W_TEACH + 2
+const MR_W_T_LAB: u64 = MR_W_TEACH + 3
+const MR_W_T_MAP: u64 = MR_W_TEACH + 4
+const MR_W_T_SLEEP: u64 = MR_W_TEACH + 5
+const MR_W_T_BUILD: u64 = MR_W_TEACH + 6
+const MR_W_T_ENERGY: u64 = MR_W_TEACH + 7
+const MR_W_T_EVENT: u64 = MR_W_TEACH + 8
+const MR_W_T_BOARD: u64 = MR_W_TEACH + 9
+const MR_W_T_GO_FINGER: u64 = MR_W_TEACH + 10
+const MR_W_T_MAP_FINGER: u64 = MR_W_TEACH + 11
+const MR_W_HELP: u64 = MR_W_TEACH + 12
+const MR_W_K_GO: u64 = MR_W_HELP + 0
+const MR_W_K_LOOK: u64 = MR_W_HELP + 1
+const MR_W_K_RUN: u64 = MR_W_HELP + 2
+const MR_W_K_JUMP: u64 = MR_W_HELP + 3
+const MR_W_K_USE: u64 = MR_W_HELP + 4
+const MR_W_K_SCAN: u64 = MR_W_HELP + 5
+const MR_W_K_CALL: u64 = MR_W_HELP + 6
+const MR_W_K_MAP: u64 = MR_W_HELP + 7
+const MR_W_K_BOOK: u64 = MR_W_HELP + 8
+const MR_W_K_MENU: u64 = MR_W_HELP + 9
+const MR_W_K_FULL: u64 = MR_W_HELP + 10
+const MR_W_D_GO: u64 = MR_W_HELP + 11
+const MR_W_D_LOOK: u64 = MR_W_HELP + 12
+const MR_W_D_RUN: u64 = MR_W_HELP + 13
+const MR_W_D_JUMP: u64 = MR_W_HELP + 14
+const MR_W_D_USE: u64 = MR_W_HELP + 15
+const MR_W_D_SCAN: u64 = MR_W_HELP + 16
+const MR_W_D_CALL: u64 = MR_W_HELP + 17
+const MR_W_D_MAP: u64 = MR_W_HELP + 18
+const MR_W_D_BOOK: u64 = MR_W_HELP + 19
+const MR_W_D_MENU: u64 = MR_W_HELP + 20
+const MR_W_D_FULL: u64 = MR_W_HELP + 21
+const MR_W_F_LEFT: u64 = MR_W_HELP + 22
+const MR_W_F_RIGHT: u64 = MR_W_HELP + 23
+const MR_W_DF_LEFT: u64 = MR_W_HELP + 24
+const MR_W_DF_RIGHT: u64 = MR_W_HELP + 25
+const MR_W_DF_BOOK: u64 = MR_W_HELP + 26
+const MR_W_F_ARROW: u64 = MR_W_HELP + 27
+const MR_W_F_BOOK: u64 = MR_W_HELP + 28
+-- The caves with their wonders, the signs of the others, the feast and the wishes after it.
+const MR_W_CAVES: u64 = MR_W_HELP + 29
+const MR_W_CAVE: u64 = MR_W_CAVES + 0
+const MR_W_WONDER: u64 = MR_W_CAVES + 3
+const MR_W_SIGN: u64 = MR_W_CAVES + 6
+const MR_W_STONES: u64 = MR_W_CAVES + 18
+const MR_W_STONE_LAID: u64 = MR_W_CAVES + 26
+const MR_W_STONES_NEW: u64 = MR_W_CAVES + 27
+const MR_W_HINT_DOWN: u64 = MR_W_CAVES + 28
+const MR_W_HINT_UP: u64 = MR_W_CAVES + 29
+const MR_W_HINT_JUST: u64 = MR_W_CAVES + 30
+const MR_W_HINT_STONE: u64 = MR_W_CAVES + 31
+const MR_W_HINT_SIT: u64 = MR_W_CAVES + 32
+const MR_W_HINT_TONIGHT: u64 = MR_W_CAVES + 33
+const MR_W_ROPE: u64 = MR_W_CAVES + 34
+const MR_W_T_DEEP: u64 = MR_W_CAVES + 35
+const MR_W_T_DEEP_DARK: u64 = MR_W_CAVES + 36
+const MR_W_BELOW: u64 = MR_W_CAVES + 37
+const MR_W_ODD: u64 = MR_W_CAVES + 38
+const MR_W_FEAST_SOON: u64 = MR_W_CAVES + 39
+const MR_W_FEAST_NAME: u64 = MR_W_CAVES + 40
+const MR_W_FEAST_TEXT: u64 = MR_W_CAVES + 41
+const MR_W_FEAST: u64 = MR_W_CAVES + 42
+const MR_W_FEAST_ALL: u64 = MR_W_CAVES + 58
+const MR_W_CREDIT: u64 = MR_W_CAVES + 60
+const MR_W_FEAST_AFTER: u64 = MR_W_CAVES + 61
+const MR_W_WISH: u64 = MR_W_CAVES + 62
+const MR_W_WISH_TEXT: u64 = MR_W_CAVES + 70
+const MR_W_WISH_DONE: u64 = MR_W_CAVES + 78
+const MR_W_WISH_LATER: u64 = MR_W_CAVES + 86
+const MR_W_KEPT_IN: u64 = MR_W_CAVES + 87
+const MR_WORDS: u64 = MR_W_CAVES + 88
+
+const MR_LETTERS: u64 = 65536
+
+-- The language shown, the letters of every text one after the other, where each begins and how long it is in both languages, and the field it stands in.
+static mr_lang : u64
+static mr_letter : [u8; MR_LETTERS]
+static mr_letter_n : u64
+static mr_word_at : [u32; MR_WORDS * 2]
+static mr_word_n : [u16; MR_WORDS * 2]
+static mr_word_f : [u8; MR_WORDS]
+static mr_word_next : u64
+-- How many texts broke a rule while they were taken in: out of their group's place, or with a letter the font lacks.
+static mr_word_bad : u64
+static mr_line : [u8; 400]
+static mr_line_n : u64
+
+-- Takes one language's text in, letter by letter.
+proc mr_word_in(k: u64, lang: u64, s: str) in any
+    at = k * 2 + lang
+    mr_word_at[at] <- mr_letter_n as u32
+    var i: u64 = 0
+    var n: u64 = 0
+    while i < s.len and mr_letter_n < MR_LETTERS do
+        len = ui_utf8_len_at(&s.bytes[0], s.len, i)
+        c = ui_utf8_cell(&s.bytes[i], len)
+        if c == UI_UTF8_BAD and s.bytes[i] != '?' then mr_word_bad += 1 end
+        mr_letter[mr_letter_n] <- c
+        mr_letter_n += 1
+        n += 1
+        i += len
+    end
+    mr_word_n[at] <- n as u16
+end
+
+-- The next text of the group, in its field.
+proc mr_t(field: u64, en: str, de: str) in any
+    k = mr_word_next
+    if k >= MR_WORDS then
+        mr_word_bad += 1
+        return
+    end
+    mr_word_f[k] <- field as u8
+    mr_word_in(k, MR_ENGLISH, en)
+    mr_word_in(k, MR_GERMAN, de)
+    mr_word_next += 1
+end
+
+-- The next text begins the group that starts at key k.
+proc mr_group(k: u64) in any
+    if mr_word_next != k then mr_word_bad += 1 end
+    mr_word_next <- k
+end
+
+-- The letters of a text in the language shown, and their number.
+proc mr_word(k: u64) -> @u8 in any
+    return &mr_letter[mr_word_at[k * 2 + mr_lang]]
+end
+
+proc mr_word_len(k: u64) -> u64 in any
+    return mr_word_n[k * 2 + mr_lang] as u64
+end
+
+proc mr_line_letter(c: u8) in any
+    if mr_line_n >= 400 then return end
+    mr_line[mr_line_n] <- c
+    mr_line_n += 1
+end
+
+proc mr_line_number(v: u64) in any
+    if v >= 10 then mr_line_number(v / 10) end
+    mr_line_letter('0' + (v % 10) as u8)
+end
+
+proc mr_line_word(k: u64) in any
+    p = mr_word(k)
+    for i in 0 .. mr_word_len(k) do mr_line_letter(p[i]) end
+end
+
+-- Writes a text into mr_line, with the text name in place of % and v in place of #; its length.
+proc mr_line_set(k: u64, name: u64, v: u64) -> u64 in any
+    mr_line_n <- 0
+    p = mr_word(k)
+    for i in 0 .. mr_word_len(k) do
+        if p[i] == '%' and name < MR_WORDS then
+            mr_line_word(name)
+        elif p[i] == '#' then
+            mr_line_number(v)
+        else
+            mr_line_letter(p[i])
+        end
+    end
+    return mr_line_n
+end
+
+-- Where the line of at most cols letters ends that begins at letter from of the n at p: at the last space that fits, so that no word is cut unless it alone is longer.
+proc mr_line_end(p: @u8, n: u64, from: u64, cols: u64) -> u64 in any
+    if n - from <= cols then return n end
+    for i in from + 1 ..= from + cols reverse do
+        if p[i] == ' ' then return i end
+    end
+    return from + cols
+end
+
+-- Where the next line begins after one that ended at end_.
+proc mr_line_next(p: @u8, n: u64, end_: u64) -> u64 in any
+    if end_ < n and p[end_] == ' ' then return end_ + 1 end
+    return end_
+end
+
+-- How many lines of cols letters the n letters at p take.
+proc mr_line_count(p: @u8, n: u64, cols: u64) -> u64 in any
+    var at: u64 = 0
+    var lines: u64 = 0
+    while at < n do
+        at <- mr_line_next(p, n, mr_line_end(p, n, at, cols))
+        lines += 1
+    end
+    return lines
+end
+
+-- The fewest letters to a line that still take no more lines than cols letters do, so that lines in the middle end up about as long as each other.
+proc mr_line_even(p: @u8, n: u64, cols: u64) -> u64 in any
+    lines = mr_line_count(p, n, cols)
+    var c = cols
+    if lines < 2 then return c end
+    while c > 12 and mr_line_count(p, n, c - 1) == lines do c -= 1 end
+    return c
+end
+
+-- Takes every text in; called once at the start.
+proc mr_words_init() in any
+    mr_letter_n <- 0
+    mr_word_next <- 0
+    mr_word_bad <- 0
+    mr_words_menu()
+    mr_words_talk()
+    mr_words_land()
+    mr_words_goods()
+    mr_words_keeps()
+    mr_words_mats()
+    mr_words_station()
+    mr_words_jobs()
+    mr_words_tales()
+    mr_words_events()
+    mr_words_answers()
+    mr_words_after()
+    mr_words_nights()
+    mr_words_screens()
+    mr_words_pages()
+    mr_words_building()
+    mr_words_teach()
+    mr_words_help()
+    mr_words_caves()
+    mr_words_feast()
+    mr_group(MR_WORDS)
+end
+
+proc mr_words_menu() in any
+    f = MR_F_ROW
+    mr_group(MR_W_TITLE)
+    mr_t(MR_F_NAME, "TAMX MARS", "TAMX MARS")
+    mr_t(MR_F_LINE, "A QUIET EXPEDITION", "EINE RUHIGE EXPEDITION")
+    mr_t(f, "CONTINUE", "WEITER")
+    mr_t(f, "NEW WORLD", "NEUE WELT")
+    mr_t(f, "SUIT", "ANZUG")
+    mr_t(f, "MUSIC", "MUSIK")
+    mr_t(f, "EFFECTS", "KLÄNGE")
+    mr_t(f, "MOUSE", "MAUS")
+    mr_t(f, "LANGUAGE", "SPRACHE")
+    mr_t(f, "ENGLISH", "DEUTSCH")
+    mr_t(f, "QUIT", "BEENDEN")
+    mr_t(f, "RESUME", "WEITERSPIELEN")
+    mr_t(f, "SAVE", "SPEICHERN")
+    mr_t(f, "SAVE AND LEAVE", "SPEICHERN UND GEHEN")
+    mr_t(f, "RESTING", "KLEINE RAST")
+    mr_t(f, "NO, KEEP IT", "NEIN, BEHALTEN")
+    mr_t(MR_F_HELP, "WASD OR ARROWS: GO   MOUSE: LOOK   SHIFT: RUN   SPACE: JUMP", "WASD/PFEILE: GEHEN   MAUS: UMSEHEN   UMSCHALT: LAUFEN   LEER: SPRUNG")
+    mr_t(MR_F_HELP, "E: USE, GET IN   F: SCANNER   R: CALL THE ROVER   ESC: MENU", "E: BENUTZEN, EINSTEIGEN   F: SCANNER   R: ROVER RUFEN   ESC: MENÜ")
+    f2 = MR_F_LINE
+    mr_t(f2, "E  GET IN", "E  EINSTEIGEN")
+    mr_t(f2, "E  GET OUT", "E  AUSSTEIGEN")
+    mr_t(f2, "E  SLEEP UNTIL MORNING", "E  BIS ZUM MORGEN SCHLAFEN")
+    mr_t(f2, "THE ROVER PULLS ITSELF FREE", "DER ROVER ZIEHT SICH FREI")
+    mr_t(f2, "THE ROVER IS ON ITS WAY", "DER ROVER IST UNTERWEGS")
+    mr_t(f2, "THE ROVER FINDS NO WAY HERE", "DER ROVER FINDET NICHT HIERHER")
+    mr_t(f2, "CLICK TO LOOK AROUND", "KLICKEN ZUM UMSEHEN")
+    mr_t(f2, "E  TAKE: %", "E  NEHMEN: %")
+    mr_t(f2, "E  BRING IT INTO THE LAB", "E  INS LABOR BRINGEN")
+    mr_t(f2, "E  LOOK AROUND HERE", "E  HIER UMSEHEN")
+    mr_t(f2, "THE WORLD TAKES SHAPE", "DIE WELT NIMMT FORM AN")
+    mr_t(f2, "SAVED", "GESPEICHERT")
+    mr_t(f2, "THE WORLD COULD NOT BE SAVED", "DAS SPEICHERN GING NICHT")
+    mr_t(f2, "THIS WORLD WILL NOT BE SAVED", "DIESE WELT WIRD NICHT GESPEICHERT")
+    mr_t(f, "DAY ", "TAG ")
+    mr_t(f, " KM/H", " KM/H")
+    mr_t(f, "KNOWLEDGE", "WISSEN")
+    mr_t(f, "BOARD", "AUFTRAGSBRETT")
+    mr_t(f, "NEW STATION", "NEUE STATION")
+    mr_t(f, "ROVER", "ROVER")
+end
+
+proc mr_words_talk() in any
+    n = MR_F_NOTE
+    mr_group(MR_W_NAME_ASK)
+    mr_t(n, "What is your rover's name? It is listening already.", "Wie heißt dein Rover? Er hört schon zu.")
+    mr_t(n, "Good morning. Day: #.", "Guten Morgen. Tag: #.")
+    mr_t(n, "Found: %.", "Gefunden: %.")
+    mr_t(n, "Full to the brim. Off to the lab.", "Randvoll. Ab ins Labor.")
+    mr_t(n, "Too dark to find anything. Headlights would help.", "Zu dunkel, um etwas zu finden. Scheinwerfer würden helfen.")
+    mr_t(n, "New on the shelf: %.", "Neu im Regal: %.")
+    mr_t(n, "One step further.", "Ein Stück weiter.")
+    mr_t(n, "Finds close by: #.", "Funde in der Nähe: #.")
+    mr_t(n, "The scanner sees dust and quiet. Both of good quality.", "Der Scanner sieht Staub und Stille. Beides in guter Qualität.")
+    mr_t(n, "There it lies, the lost probe.", "Da liegt sie ja, die verlorene Sonde.")
+    mr_t(n, "Little energy left. Home is nice too.", "Wenig Energie. Daheim ist es auch schön.")
+    mr_t(n, "The rover takes you home. Everything is still there.", "Der Rover bringt dich heim. Es ist alles noch da.")
+    mr_t(n, "The new station is finished. It is even more beautiful than the plan.", "Die neue Station ist fertig. Sie ist noch schöner als der Plan.")
+    mr_t(n, "The story goes on tomorrow.", "Die Geschichte geht morgen weiter.")
+    mr_t(n, "Opens with knowledge: #.", "Öffnet sich mit Wissen: #.")
+    mr_group(MR_W_NEWS)
+    mr_t(n, "Something blooms in the greenhouse. You look at it for longer than planned.", "Im Gewächshaus blüht etwas. Du schaust länger hin als geplant.")
+    mr_t(n, "The well has brought up ice over night.", "Der Brunnen hat über Nacht Eis heraufgeholt.")
+    mr_t(n, "The telescope was awake all night. Now you know more.", "Das Fernrohr war die ganze Nacht wach. Jetzt weißt du mehr.")
+    mr_t(n, "From the tower you see something glinting, far out.", "Vom Turm aus siehst du weit draußen etwas glänzen.")
+    r = MR_F_ROW
+    mr_group(MR_W_STRENGTH)
+    mr_t(r, "WARM", "WARM")
+    mr_t(r, "BRIGHT", "HELL")
+    mr_t(r, "FIRM", "FEST")
+    mr_t(r, "BEAUTIFUL", "SCHÖN")
+    mr_group(MR_W_PART)
+    mr_t(r, "WALL", "WAND")
+    mr_t(r, "ROOF", "DACH")
+    mr_t(r, "FLOOR", "BODEN")
+    mr_group(MR_W_HEAT)
+    mr_t(r, "COLD", "KALT")
+    mr_t(r, "WARM", "WARM")
+    mr_t(r, "HOT", "HEISS")
+    mr_group(MR_W_TRY)
+    mr_t(n, "One more sample, then the oven is happy.", "Eine Probe fehlt noch, dann ist der Ofen zufrieden.")
+    mr_t(n, "New in the book: %.", "Neu im Buch: %.")
+    mr_t(n, "Almost. A little too cold.", "Fast. Ein wenig zu kalt.")
+    mr_t(n, "Almost. A little too hot.", "Fast. Ein wenig zu heiß.")
+    mr_t(n, "That turned into dust with a story.", "Daraus wurde Staub mit Geschichte.")
+    mr_t(n, "Still works: %.", "Klappt immer noch: %.")
+    mr_t(n, "Twice the same stays the same.", "Zweimal dasselbe bleibt dasselbe.")
+end
+
+proc mr_words_land() in any
+    r = MR_F_NAME
+    n = MR_F_NOTE
+    mr_group(MR_W_REGION)
+    mr_t(r, "LANDING PLAIN", "LANDEEBENE")
+    mr_t(r, "SEA OF DUNES", "DÜNENMEER")
+    mr_t(r, "OLD DELTA", "ALTES DELTA")
+    mr_t(r, "CITY OF RIDGES", "STADT DER GRATE")
+    mr_t(r, "FIELD OF LAVA", "LAVAFELD")
+    mr_t(r, "EDGE OF THE ICE", "EISRAND")
+    mr_group(MR_W_STRAIN)
+    mr_t(n, "The clay sticks to the wheels, that takes energy. Grip wheels would enjoy it here.", "Der Lehm klebt an den Rädern, das kostet Energie. Griffige Räder hätten hier ihre Freude.")
+    mr_t(n, "Up, down and up again. That takes energy. A climbing gear would help.", "Rauf, runter, wieder rauf. Das kostet Energie. Ein Kletterfahrwerk würde helfen.")
+    mr_t(n, "Dark rock on dark rock. The rover feels its way, that takes energy. Headlights would help.", "Dunkler Stein auf dunklem Stein. Der Rover tastet sich voran, das kostet Energie. Scheinwerfer würden helfen.")
+    mr_t(n, "Brrr, say the batteries. The cold takes energy. A heating would be nice out here.", "Brrr, sagen die Batterien. Die Kälte kostet Energie. Eine Heizung wäre hier draußen schön.")
+    mr_group(MR_W_COLOR)
+    mr_t(r, "BLUE", "BLAU")
+    mr_t(r, "ORANGE", "ORANGE")
+    mr_t(r, "GREEN", "GRÜN")
+    mr_t(r, "ROSE", "ROSA")
+    mr_t(r, "YELLOW", "GELB")
+    mr_t(r, "VIOLET", "VIOLETT")
+    mr_group(MR_W_WEATHER)
+    mr_t(r, "Clear", "Klar")
+    mr_t(r, "Hazy", "Dunstig")
+    mr_t(r, "Dust devils", "Staubteufel")
+    mr_t(r, "Dust storm", "Staubsturm")
+    mr_t(r, "Aurora", "Polarlicht")
+    mr_t(r, "Shooting stars", "Sternschnuppen")
+    mr_group(MR_W_WEATHER_NOTE)
+    mr_t(n, "Clear and still. You can see as far as the day after tomorrow.", "Klar und still. Man sieht bis übermorgen.")
+    mr_t(n, "Haze lies over the land. Today the mountains are only a suggestion.", "Dunst liegt über dem Land. Die Berge sind heute nur ein Vorschlag.")
+    mr_t(n, "Dust devils are about. They only want to play.", "Staubteufel sind unterwegs. Sie wollen nur spielen.")
+    mr_t(n, "A dust storm. A good day to stay in and finally tidy the shelf.", "Staubsturm. Ein guter Tag, um drinnen zu bleiben und endlich das Regal aufzuräumen.")
+    mr_t(n, "Tonight the sky may glow. Whoever stays up gets a seat in the front row.", "Heute Abend könnte der Himmel leuchten. Wer aufbleibt, sitzt in der ersten Reihe.")
+    mr_t(n, "Shooting stars tonight. Have a wish ready, two would be safer.", "Heute Nacht fallen Sternschnuppen. Halt einen Wunsch bereit, besser zwei.")
+end
+
+proc mr_words_goods() in any
+    a = MR_F_NAME
+    n = MR_F_NOTE
+    mr_group(MR_W_KIND)
+    mr_t(a, "Red dust", "Rotstaub")
+    mr_t(a, "Basalt", "Basalt")
+    mr_t(a, "Clay", "Ton")
+    mr_t(a, "Sulphur", "Schwefel")
+    mr_t(a, "Gypsum", "Gips")
+    mr_t(a, "Iron beads", "Eisenkugeln")
+    mr_t(a, "Green sand", "Grünsand")
+    mr_t(a, "Salt", "Salz")
+    mr_t(a, "Ice", "Eis")
+    mr_t(a, "Quartz", "Quarz")
+    mr_t(a, "Meteoric iron", "Meteoreisen")
+    mr_t(a, "Glimmer crystal", "Glimmkristall")
+    mr_t(a, "Heart stone", "Herzstein")
+    mr_t(a, "Round pebble", "Runder Kiesel")
+    mr_t(a, "Old screw", "Alte Schraube")
+    mr_t(a, "Wind-cut stone", "Windschliff")
+    mr_t(a, "Sand rose", "Sandrose")
+    mr_t(a, "Lightning tube", "Blitzröhre")
+    mr_t(a, "Singing sand", "Singender Sand")
+    mr_t(a, "Glass bead", "Glasperle")
+    mr_t(a, "Wave stone", "Wellenstein")
+    mr_t(a, "Spotted stone", "Fleckenstein")
+    mr_t(a, "Rain stone", "Regenstein")
+    mr_t(a, "Not a shell", "Keine Muschel")
+    mr_t(a, "Tiny staircase", "Kleine Treppe")
+    mr_t(a, "Gypsum feather", "Gipsfeder")
+    mr_t(a, "Quartz twins", "Quarzzwillinge")
+    mr_t(a, "Cube stone", "Würfelstein")
+    mr_t(a, "Lava drop", "Lavatropfen")
+    mr_t(a, "Floating stone", "Schwimmstein")
+    mr_t(a, "Golden thread", "Goldfaden")
+    mr_t(a, "Black glass", "Schwarzes Glas")
+    mr_t(a, "Old air", "Alte Luft")
+    mr_t(a, "Frost flower", "Reifblume")
+    mr_t(a, "Stone with a hole", "Lochstein")
+    mr_t(a, "Star dust", "Sternenstaub")
+    mr_t(a, "Glass drop", "Glastropfen")
+    mr_t(a, "Sleeping seed", "Schlafender Samen")
+    mr_t(a, "Lake stone", "Seestein")
+    mr_group(MR_W_KIND_NOTE)
+    mr_t(n, "It is everywhere, also in the coffee. Now it finally has something to do.", "Er ist überall, auch im Kaffee. Jetzt bekommt er endlich eine Aufgabe.")
+    mr_t(n, "Cooled lava, heavy and patient. It has long been waiting for a question.", "Erkaltete Lava, schwer und geduldig. Sie wartet schon lange auf eine Frage.")
+    mr_t(n, "There was water here once. The clay still remembers how soft that was.", "Hier war einmal Wasser. Der Ton weiß noch, wie weich sich das anfühlt.")
+    mr_t(n, "Yellow, crumbly, with a smell of its own. You need not like it, but you will need it.", "Gelb, bröselig, mit eigenem Geruch. Mögen muss man ihn nicht, brauchen schon.")
+    mr_t(n, "White as chalk and just as friendly. It likes to hold things together.", "Weiß wie Kreide und genauso freundlich. Er hält gern etwas zusammen.")
+    mr_t(n, "Small grey beads that the ground gives away. They roll off when you laugh.", "Kleine graue Perlen, die der Boden einfach verschenkt. Beim Lachen rollen sie weg.")
+    mr_t(n, "The only green for miles. The wind has already sorted it for you.", "Das einzige Grün weit und breit. Der Wind hat es schon für dich sortiert.")
+    mr_t(n, "What is left of a sea. A pinch is enough for the memory.", "Der Rest von einem Meer. Eine Prise reicht für die Erinnerung.")
+    mr_t(n, "Very old water in its best shape. Please do not lick it.", "Sehr altes Wasser in Bestform. Bitte nicht daran lecken.")
+    mr_t(n, "Clear as a good thought, and before breakfast about as rare.", "Klar wie ein guter Gedanke und vor dem Frühstück etwa genauso selten.")
+    mr_t(n, "Four billion years on the way, and then it landed right beside the path.", "Vier Milliarden Jahre unterwegs und dann genau neben dem Weg gelandet.")
+    mr_t(n, "It glows a little when you talk to it. The lab calls that a coincidence.", "Er leuchtet ein wenig, wenn man mit ihm spricht. Das Labor nennt es Zufall.")
+end
+
+proc mr_words_keeps() in any
+    n = MR_F_NOTE
+    mr_t(n, "A stone in the shape of a heart. A little crooked on the left, like most hearts.", "Ein Stein in Herzform. Links etwas schief, wie die meisten Herzen.")
+    mr_t(n, "So round that it finds its own way onto the shelf.", "So rund, dass er von allein ins Regal rollt.")
+    mr_t(n, "From a machine that nobody misses. To this day it fits nowhere.", "Von einer Maschine, die niemand vermisst. Sie passt bis heute nirgends.")
+    mr_t(n, "Three edges, cut by the wind. It took its time and signed nothing.", "Drei Kanten, vom Wind geschliffen. Er hat sich Zeit gelassen und nichts unterschrieben.")
+    mr_t(n, "A flower made of sand. It needs no water and forgives everything.", "Eine Blume aus Sand. Sie braucht kein Wasser und verzeiht alles.")
+    mr_t(n, "Lightning struck the dune and left a tube of glass. Quite tidy, really.", "Ein Blitz ist in die Düne gefahren und hat eine Röhre aus Glas dagelassen. Eigentlich ordentlich.")
+    mr_t(n, "A small bag of dune that hums when you tilt it. Always in the same key.", "Ein Beutel Düne, der beim Kippen summt. Immer in derselben Tonart.")
+    mr_t(n, "Tiny, green and perfectly round, as if somebody had made it. Nobody admits it.", "Winzig, grün und vollkommen rund, als hätte sie jemand gemacht. Niemand gibt es zu.")
+    mr_t(n, "Ripples turned to stone. The sea has left, the waves have stayed.", "Wellen, zu Stein geworden. Das Meer ist gegangen, die Wellen sind geblieben.")
+    mr_t(n, "Dotted like a leopard. The lab has three theories and a new favourite.", "Getupft wie ein Leopard. Das Labor hat drei Theorien und ein neues Lieblingsstück.")
+    mr_t(n, "The dents of raindrops, very old. It must have been a grey afternoon.", "Die Abdrücke von Regentropfen, sehr alt. Es muss ein grauer Nachmittag gewesen sein.")
+    mr_t(n, "It looks like a shell. The lab says it is none, and hesitates while saying so.", "Sie sieht aus wie eine Muschel. Das Labor sagt, sie ist keine, und zögert dabei.")
+    mr_t(n, "Six steps of stone, each as high as a thumb. For whom, one wonders.", "Sechs Stufen aus Stein, jede so hoch wie ein Daumen. Man fragt sich, für wen.")
+    mr_t(n, "Light, white and finely striped. So far no bird has asked for it.", "Leicht, weiß und fein gestreift. Bisher hat kein Vogel danach gefragt.")
+    mr_t(n, "Two crystals grown into each other. They agree on everything but the direction.", "Zwei Kristalle, ineinander gewachsen. Sie sind sich einig, nur nicht über die Richtung.")
+    mr_t(n, "A perfect cube, straight out of the rock. It always lands on the same side.", "Ein perfekter Würfel, so aus dem Fels gekommen. Er fällt immer auf dieselbe Seite.")
+    mr_t(n, "Frozen in mid-flight. It still looks a little surprised.", "Mitten im Flug erstarrt. Er sieht immer noch ein wenig überrascht aus.")
+    mr_t(n, "Full of bubbles and light as bread. It floats in coffee, that has been tested.", "Voller Blasen und leicht wie Brot. Er schwimmt im Kaffee, das ist erprobt.")
+    mr_t(n, "The wind drew it out of lava, finer than hair. Please do not sneeze nearby.", "Der Wind hat ihn aus Lava gezogen, feiner als Haar. Bitte nicht in der Nähe niesen.")
+    mr_t(n, "Smooth and dark as a lake at night. You look well rested in it.", "Glatt und dunkel wie ein See bei Nacht. Man sieht ausgeruht darin aus.")
+    mr_t(n, "Ice around a bubble of very old air. When it melts, it sighs.", "Eis um eine Blase sehr alter Luft. Wenn es schmilzt, seufzt es.")
+    mr_t(n, "A flower of frost that does not melt in your hand. It has decided so.", "Eine Blume aus Reif, die in der Hand nicht schmilzt. Das hat sie so beschlossen.")
+    mr_t(n, "Seen through the hole, everything becomes a picture.", "Durch das Loch gesehen wird alles ein Bild.")
+    mr_t(n, "A spoonful of sky, dark and very fine. It lives in a jam jar now.", "Ein Löffel Himmel, dunkel und sehr fein. Er wohnt jetzt im Marmeladenglas.")
+    mr_t(n, "A drop of glass with a spark inside. It is never where you look for it.", "Ein Tropfen Glas mit einem Funken darin. Er ist nie da, wo man ihn sucht.")
+    mr_t(n, "It sleeps in two leaves. You whisper when it is near, just to be safe.", "Er schläft in zwei Blättern. In seiner Nähe flüsterst du, sicher ist sicher.")
+    mr_t(n, "Flat and dark. When you hold it to the light, it holds something back.", "Flach und dunkel. Hältst du ihn ins Licht, hält er etwas zurück.")
+end
+
+proc mr_words_mats() in any
+    a = MR_F_NAME
+    n = MR_F_NOTE
+    mr_group(MR_W_MAT)
+    mr_t(a, "Sulphur concrete", "Schwefelbeton")
+    mr_t(a, "Brick", "Ziegel")
+    mr_t(a, "Bright tile", "Bunte Kachel")
+    mr_t(a, "Clear glass", "Klarglas")
+    mr_t(a, "Stained glass", "Buntglas")
+    mr_t(a, "Basalt fibre", "Basaltfaser")
+    mr_t(a, "Iron beam", "Eisenträger")
+    mr_t(a, "Ice wall", "Eiswand")
+    mr_t(a, "Gypsum plaster", "Gipsputz")
+    mr_t(a, "Garden soil", "Gartenerde")
+    mr_t(a, "Glowing stone", "Leuchtstein")
+    mr_t(a, "Air plastic", "Luftkunststoff")
+    mr_group(MR_W_MAT_NOTE)
+    mr_t(n, "Hard as rock within an hour. Whoever changes their mind melts it down again.", "Nach einer Stunde hart wie Fels. Wer es sich anders überlegt, schmilzt ihn wieder ein.")
+    mr_t(n, "Warm, red and honest. It smells of home before the house stands.", "Warm, rot und ehrlich. Er riecht nach Zuhause, noch bevor das Haus steht.")
+    mr_t(n, "The glaze of salt shines in colours nobody ordered. That is the best of it.", "Die Glasur aus Salz glänzt in Farben, die niemand bestellt hat. Das ist das Beste daran.")
+    mr_t(n, "You see Mars through it, only a little tidier.", "Man sieht den Mars hindurch, nur etwas aufgeräumter.")
+    mr_t(n, "In the morning it paints the floor, all by itself.", "Morgens malt es den Boden an, ganz von allein.")
+    mr_t(n, "Stone, spun like wool. It keeps you warm and never needs shearing.", "Stein, gesponnen wie Wolle. Er hält warm und muss nie geschoren werden.")
+    mr_t(n, "One half from the ground, one half from the sky. It carries both.", "Zur Hälfte aus dem Boden, zur Hälfte vom Himmel. Er trägt beides.")
+    mr_t(n, "The light strolls through and comes out blue on the other side.", "Das Licht spaziert hindurch und kommt auf der anderen Seite blau heraus.")
+    mr_t(n, "Smooth as a quiet day. For the first hour you may still draw in it.", "Glatt wie ein ruhiger Tag. In der ersten Stunde darf man noch hineinmalen.")
+    mr_t(n, "Dark and crumbly. Something could grow here, and it seems to know that.", "Dunkel und krümelig. Hier könnte etwas wachsen, und sie scheint es zu wissen.")
+    mr_t(n, "It glows softly, with music a little brighter. The lab still looks for the switch.", "Er leuchtet sanft, bei Musik etwas heller. Das Labor sucht noch den Schalter.")
+    mr_t(n, "Air and ice, talked into it by a little iron. It weighs almost nothing.", "Luft und Eis, von ein wenig Eisen dazu überredet. Er wiegt fast nichts.")
+    mr_group(MR_W_MAT_HINT)
+    mr_t(n, "Something yellow could hold the red dust together.", "Den Rotstaub könnte etwas Gelbes zusammenhalten.")
+    mr_t(n, "What was once mud and what is always dust: people have baked that for ages.", "Was einmal Schlamm war und was immer Staub ist: Das backt man seit Jahrtausenden.")
+    mr_t(n, "Clay shines when the rest of a sea joins in.", "Ton glänzt, wenn der Rest von einem Meer mitmacht.")
+    mr_t(n, "The clearest crystal melts more easily with a pinch of sea.", "Der klarste Kristall schmilzt leichter mit einer Prise Meer.")
+    mr_t(n, "Clear crystal takes its colour from the only green for miles.", "Klarer Kristall holt sich Farbe vom einzigen Grün weit und breit.")
+    mr_t(n, "Cooled lava can be spun when green sand makes it supple.", "Erkaltete Lava lässt sich spinnen, wenn grüner Sand sie geschmeidig macht.")
+    mr_t(n, "Iron looks for iron: one from the ground, one from the sky.", "Eisen sucht Eisen: eines aus dem Boden, eines vom Himmel.")
+    mr_t(n, "Old water keeps its shape when clear crystal holds its hand.", "Altes Wasser bleibt in Form, wenn klarer Kristall ihm die Hand hält.")
+    mr_t(n, "White powder and red dust: together they become a friendly wall.", "Weißes Pulver und roter Staub: Zusammen wird daraus eine freundliche Wand.")
+    mr_t(n, "Clay and ground lava: every gardener would nod.", "Ton und gemahlene Lava: Da nickt jeder Gärtner.")
+    mr_t(n, "The crystal from the dark wishes for a white bed.", "Der Kristall aus dem Dunkeln wünscht sich ein weißes Bett.")
+    mr_t(n, "Air comes for free. Old water and a few iron beads make something new of it.", "Luft gibt es umsonst. Altes Wasser und ein paar Eisenkugeln machen etwas Neues daraus.")
+end
+
+proc mr_words_station() in any
+    a = MR_F_NAME
+    n = MR_F_NOTE
+    mr_group(MR_W_MOD)
+    mr_t(a, "Living dome", "Wohnkuppel")
+    mr_t(a, "Greenhouse", "Gewächshaus")
+    mr_t(a, "Workshop", "Werkstatt")
+    mr_t(a, "Garage", "Garage")
+    mr_t(a, "Well", "Brunnen")
+    mr_t(a, "Observatory", "Sternwarte")
+    mr_t(a, "Music room", "Musikzimmer")
+    mr_t(a, "Radio mast", "Funkmast")
+    mr_t(a, "Lookout tower", "Aussichtsturm")
+    mr_t(a, "Guest house", "Gästehaus")
+    mr_group(MR_W_MOD_NOTE)
+    mr_t(n, "A round room with space for two armchairs and one very large window.", "Ein rundes Zimmer mit Platz für zwei Sessel und ein sehr großes Fenster.")
+    mr_t(n, "One plant for a start. It has been promised company.", "Für den Anfang eine Pflanze. Ihr wurde Gesellschaft versprochen.")
+    mr_t(n, "Every tool has its place here. So far there are two tools.", "Jedes Werkzeug hat hier seinen Platz. Bisher sind es zwei Werkzeuge.")
+    mr_t(n, "The rover chose the spot itself. It would like a window.", "Den Platz hat sich der Rover selbst ausgesucht. Er hätte gern ein Fenster.")
+    mr_t(n, "It reaches down to the old ice. If you listen closely, it says plop.", "Er reicht bis zum alten Eis hinunter. Wer genau hinhört, hört es plopp machen.")
+    mr_t(n, "A telescope, a stool, a blanket. The universe does not need more.", "Ein Fernrohr, ein Hocker, eine Decke. Mehr braucht das Weltall nicht.")
+    mr_t(n, "The walls hum along, always a little behind.", "Die Wände summen mit, immer ein klein wenig zu spät.")
+    mr_t(n, "It hears farther than it sees. And it sees quite far.", "Er hört weiter, als er sieht. Und er sieht ziemlich weit.")
+    mr_t(n, "Ninety-one steps. At the top everybody falls silent for a moment.", "Einundneunzig Stufen. Oben werden alle kurz still.")
+    mr_t(n, "A bed, a table, two cups. Nobody has announced a visit.", "Ein Bett, ein Tisch, zwei Tassen. Besuch ist nicht angemeldet.")
+    mr_group(MR_W_MOD_HELP)
+    mr_t(n, "You sleep better here: the day begins with more energy. It likes to be warm.", "Hier schläft es sich besser: Der Tag beginnt mit mehr Energie. Sie mag es warm.")
+    mr_t(n, "Every few mornings something blooms and you learn from it. It likes to be bright.", "Alle paar Tage blüht etwas, und du lernst daraus. Es mag es hell.")
+    mr_t(n, "Building takes less material. It likes to be firm.", "Bauen braucht weniger Material. Sie mag es fest.")
+    mr_t(n, "At the base the energy comes back faster. It likes to be firm.", "An der Basis kommt die Energie schneller zurück. Sie mag es fest.")
+    mr_t(n, "Every morning it gives some ice. It likes to be warm.", "Jeden Morgen gibt er etwas Eis. Er mag es warm.")
+    mr_t(n, "After nights of aurora or shooting stars you know more. It likes to be beautiful.", "Nach Nächten mit Polarlicht oder Sternschnuppen weißt du mehr. Sie mag es schön.")
+    mr_t(n, "Well rested, everything takes less energy. It likes to be beautiful.", "Gut erholt kostet alles weniger Energie. Es mag es schön.")
+    mr_t(n, "The scanner reaches farther. It likes to be firm.", "Der Scanner reicht weiter. Er mag es fest.")
+    mr_t(n, "In the morning you see rare finds from up there. It likes to be bright.", "Morgens siehst du von oben seltene Funde. Er mag es hell.")
+    mr_t(n, "What it is good for will show. It likes to be warm.", "Wozu es gut ist, wird sich zeigen. Es mag es warm.")
+    mr_group(MR_W_UP)
+    mr_t(a, "Grip wheels", "Griffige Räder")
+    mr_t(a, "Big basket", "Großer Korb")
+    mr_t(a, "Climbing gear", "Kletterfahrwerk")
+    mr_t(a, "Headlights", "Scheinwerfer")
+    mr_t(a, "Heating", "Heizung")
+    mr_t(a, "Second basket", "Zweiter Korb")
+    mr_group(MR_W_UP_NOTE)
+    mr_t(n, "They hold on to clay and to steeper slopes. Ready for: Old Delta.", "Sie halten sich an Lehm und steileren Hängen fest. Bereit für: Altes Delta.")
+    mr_t(n, "Room for 12 pieces. The rover wears it like a hat.", "Platz für 12 Stücke. Der Rover trägt ihn wie einen Hut.")
+    mr_t(n, "Slopes of 40 degrees, and that with dignity. Ready for: City of Ridges.", "Hänge bis 40 Grad, und das mit Würde. Bereit für: Stadt der Grate.")
+    mr_t(n, "Two lamps against a great deal of dark. Ready for: Field of Lava and its hollows.", "Zwei Lampen gegen sehr viel Dunkel. Bereit für: Lavafeld und seine Höhlen.")
+    mr_t(n, "Warm batteries, warm boots. Ready for: Edge of the Ice.", "Warme Batterien, warme Stiefel. Bereit für: Eisrand.")
+    mr_t(n, "Room for 16 pieces. The rover now looks like moving house.", "Platz für 16 Stücke. Der Rover sieht jetzt nach Umzug aus.")
+end
+
+proc mr_words_jobs() in any
+    a = MR_F_ROW
+    n = MR_F_NOTE
+    l = MR_F_LINE
+    mr_group(MR_W_JOB)
+    mr_t(a, "Supplies", "Nachschub")
+    mr_t(a, "Hold still, please", "Bitte stillhalten")
+    mr_t(a, "An ear to the ground", "Ein Ohr am Boden")
+    mr_t(a, "Lost and found", "Verloren, gefunden")
+    mr_t(a, "Down below", "Tief unten")
+    mr_t(a, "After the tracks", "Den Spuren nach")
+    mr_t(a, "Something small", "Etwas Kleines")
+    mr_t(a, "A narrow matter", "Eine enge Sache")
+    mr_t(a, "Sweeping week", "Kehrwoche")
+    mr_t(a, "Out of the wind", "Raus aus dem Wind")
+    mr_t(a, "Shelf day", "Regaltag")
+    mr_t(a, "A message home", "Nachricht nach Hause")
+    mr_group(MR_W_JOB_TEXT)
+    mr_t(n, "A drawer in the lab is empty. Wanted: %, pieces: #.", "Im Labor ist eine Schublade leer. Gesucht: %, Stück: #.")
+    mr_t(n, "At home they wish for a picture for the calendar. The motif: %.", "Zu Hause wünscht man sich ein Bild für den Kalender. Das Motiv: %.")
+    mr_t(n, "Set up a sensor and let it listen to the ground. It will not pass anything on.", "Stell einen Messfühler auf und lass ihn am Boden horchen. Er erzählt nichts weiter.")
+    mr_t(n, "Somewhere in the circle lies an old probe. The scanner finds it once it is close enough.", "Irgendwo im Kreis liegt eine alte Sonde. Der Scanner findet sie, sobald er nah genug ist.")
+    mr_t(n, "Measure how cool it is down in the hollow. Bring light and some curiosity.", "Miss nach, wie kühl es unten in der Höhle ist. Bring Licht mit und etwas Neugier.")
+    mr_t(n, "Tracks run through the dust, and nobody says it was them. Follow them.", "Da laufen Spuren durch den Staub, und niemand will es gewesen sein. Geh ihnen nach.")
+    mr_t(n, "Out there something very small is growing. Bring a sample to the lab, the rest may stay.", "Da draußen wächst etwas sehr Kleines. Bring eine Probe ins Labor, der Rest darf bleiben.")
+    mr_t(n, "Guide the rover slowly through the gates. It would like to practise.", "Lots den Rover langsam durch die Tore. Er möchte das üben.")
+    mr_t(n, "The panels have vanished under dust. Sweep all four, the storm will carry on afterwards.", "Die Panels sind unter Staub verschwunden. Feg alle vier ab, der Sturm macht danach weiter.")
+    mr_t(n, "The rover does not say so, but right now it would rather stand beside the dome.", "Der Rover sagt es nicht, aber er stünde jetzt lieber neben der Kuppel.")
+    mr_t(n, "Put a sample under the lens once more. On days like this one sees more.", "Leg noch einmal eine Probe unter die Linse. An solchen Tagen sieht man mehr.")
+    mr_t(n, "The mast sends even in a storm. At home they like to hear that you are warm.", "Der Mast sendet auch im Sturm. Zu Hause hört man gern, dass dir warm ist.")
+    mr_group(MR_W_JOB_DONE)
+    mr_t(n, "The drawer is full and closes with a contented click.", "Die Schublade ist voll und schließt mit einem zufriedenen Klick.")
+    mr_t(n, "The motif held perfectly still. A professional.", "Das Motiv hat vollkommen stillgehalten. Ein Profi.")
+    mr_t(n, "The sensor stands and listens. Right now it hears you leaving.", "Der Fühler steht und lauscht. Gerade hört er dich weggehen.")
+    mr_t(n, "The probe has slept for decades. Its display says: five more minutes.", "Die Sonde hat jahrzehntelang geschlafen. Auf dem Display steht: noch fünf Minuten.")
+    mr_t(n, "Cool, still and surprisingly cosy. The echo sends its regards.", "Kühl, still und erstaunlich gemütlich. Das Echo lässt grüßen.")
+    mr_t(n, "The tracks simply end. Neatly, as if somebody had wiped their feet.", "Die Spuren hören einfach auf. Ordentlich, als hätte sich jemand die Schuhe abgeputzt.")
+    mr_t(n, "The sample likes its jar. The lab likes the sample.", "Die Probe mag ihr Glas. Das Labor mag die Probe.")
+    mr_t(n, "Not a scratch. The rover beeps as if it had done it alone.", "Kein Kratzer. Der Rover piept, als wäre er es allein gewesen.")
+    mr_t(n, "All four shine. For about an hour.", "Alle vier glänzen. Für etwa eine Stunde.")
+    mr_t(n, "The rover stands in the shelter and looks gratefully the other way.", "Der Rover steht im Windschatten und schaut dankbar in die andere Richtung.")
+    mr_t(n, "Looked at again and seen anew. That is half of all research.", "Noch einmal angeschaut und neu gesehen. Das ist die halbe Forschung.")
+    mr_t(n, "Sent. The answer takes a while, but it is already on its way.", "Gesendet. Die Antwort braucht etwas, ist aber schon unterwegs.")
+    mr_group(MR_W_JOB_ACT)
+    mr_t(l, "BRING IT INTO THE LAB", "BRING ES INS LABOR")
+    mr_t(l, "E  TAKE THE PICTURE", "E  FOTOGRAFIEREN")
+    mr_t(l, "E  SET UP THE SENSOR", "E  FÜHLER AUFSTELLEN")
+    mr_t(l, "E  WAKE THE PROBE", "E  SONDE WECKEN")
+    mr_t(l, "E  MEASURE", "E  MESSEN")
+    mr_t(l, "E  LOOK AT THE TRACKS", "E  SPUREN ANSEHEN")
+    mr_t(l, "E  TAKE A SAMPLE", "E  PROBE NEHMEN")
+    mr_t(l, "SLOWLY THROUGH THE GATES", "LANGSAM DURCH DIE TORE")
+    mr_t(l, "E  SWEEP THE PANEL", "E  PANEL ABFEGEN")
+    mr_t(l, "PARK BESIDE THE DOME", "NEBEN DER KUPPEL PARKEN")
+    mr_t(l, "PUT A SAMPLE UNDER THE LENS", "EINE PROBE UNTER DIE LINSE LEGEN")
+    mr_t(l, "E  SEND THE MESSAGE", "E  NACHRICHT SENDEN")
+    mr_group(MR_W_MOTIF)
+    mr_t(l, "a stone like a hat", "ein Stein wie ein Hut")
+    mr_t(l, "a sleeping turtle", "eine schlafende Schildkröte")
+    mr_t(l, "a loaf of bread", "ein Laib Brot")
+    mr_t(l, "a sofa without cushions", "ein Sofa ohne Kissen")
+    mr_t(l, "a very big potato", "eine sehr große Kartoffel")
+    mr_t(l, "somebody deep in thought", "jemand, der nachdenkt")
+end
+
+proc mr_words_tales() in any
+    a = MR_F_LINE
+    s = MR_F_STORY
+    mr_group(MR_W_TALE)
+    mr_t(a, "First steps", "Erste Schritte")
+    mr_t(a, "What is all this", "Was ist das alles")
+    mr_t(a, "Baking day", "Backtag")
+    mr_t(a, "A roof above the helmet", "Ein Dach über dem Helm")
+    mr_t(a, "A tone in the sea of dunes", "Ein Ton im Dünenmeer")
+    mr_t(a, "The old shore", "Das alte Ufer")
+    mr_t(a, "A green corner", "Eine grüne Ecke")
+    mr_t(a, "Lines that nobody drew", "Linien, die keiner zog")
+    mr_t(a, "Light downwards", "Licht nach unten")
+    mr_t(a, "A big ear", "Ein großes Ohr")
+    mr_t(a, "The edge of the world", "Der Rand der Welt")
+    mr_t(a, "Room for everyone", "Platz für alle")
+    mr_group(MR_W_TALE_TEXT)
+    mr_t(s, "You have landed, the coffee is warm, the rover is curious. Bring three finds into the lab, whichever you like.", "Du bist gelandet, der Kaffee ist warm, der Rover neugierig. Bring drei Fundstücke ins Labor, egal welche.")
+    mr_t(s, "Put three materials under the lens and slide the lines over each other. The lab likes to know whom it is dealing with.", "Leg drei Stoffe unter die Linse und schieb die Linien übereinander. Das Labor weiß gern, mit wem es zu tun hat.")
+    mr_t(s, "Two materials, a little heat and some patience: find the first building material. Whatever goes wrong leaves a hint.", "Zwei Stoffe, etwas Hitze und ein wenig Geduld: Finde den ersten Werkstoff. Was schiefgeht, lässt einen Hinweis da.")
+    mr_t(s, "Build the living dome: wall, roof and floor, from whatever you like. The ground for it is level already.", "Bau die Wohnkuppel: Wand, Dach und Boden, woraus du magst. Der Platz dafür ist schon eben.")
+    mr_t(s, "At night the microphone recorded a tone, always the same one. It came from the dunes. Go there and listen.", "Das Mikrofon hat nachts einen Ton aufgenommen, immer denselben. Er kam aus den Dünen. Geh hin und hör zu.")
+    mr_t(s, "Where there was water once, the layers lie like pages. Look for the shore in the old delta and read a little.", "Wo einmal Wasser war, liegen die Schichten wie Buchseiten. Such das Ufer im Alten Delta und lies ein wenig.")
+    mr_t(s, "Build the greenhouse. A seed has been waiting in the landing craft, with a note on it: please do not forget.", "Bau das Gewächshaus. In der Landefähre wartet ein Samenkorn, daran ein Zettel: bitte nicht vergessen.")
+    mr_t(s, "From above, the ridges look like the map of a city. Go to the marked crossing and see who has been building there.", "Von oben sehen die Grate aus wie ein Stadtplan. Geh zur markierten Kreuzung und schau, wer da gebaut hat.")
+    mr_t(s, "The field of lava has holes in its roof. Climb down into the marked one and shine your light around.", "Das Lavafeld hat Löcher im Dach. Steig in das markierte hinunter und leuchte einmal herum.")
+    mr_t(s, "Two tones, a swept crossing, a light in the deep. It is time to listen properly: build the radio mast.", "Zwei Töne, eine gefegte Kreuzung, ein Licht in der Tiefe. Zeit, richtig hinzuhören: Bau den Funkmast.")
+    mr_t(s, "The mast names a direction: north, where the ice begins. Go and see what is there.", "Der Mast nennt eine Richtung: Norden, dorthin, wo das Eis anfängt. Sieh nach, was da ist.")
+    mr_t(s, "Finish the station, all ten houses. The guest house too, even if nobody has announced a visit.", "Bau die Station fertig, alle zehn Häuser. Auch das Gästehaus, selbst wenn kein Besuch angemeldet ist.")
+    mr_group(MR_W_TALE_DONE)
+    mr_t(s, "Three finds, three new questions. A good beginning.", "Drei Funde, drei neue Fragen. Ein guter Anfang.")
+    mr_t(s, "The first pages of the notebook are full. One has a coffee stain, that counts too.", "Die ersten Seiten im Notizbuch sind voll. Eine hat einen Kaffeefleck, das zählt auch.")
+    mr_t(s, "One can build with this. The old dome hears it and stands a little straighter.", "Damit kann man bauen. Die alte Kuppel hört das und steht ein wenig gerader.")
+    mr_t(s, "The first room of the new station. The echo moves in at once.", "Der erste Raum der neuen Station. Das Echo zieht sofort ein.")
+    mr_t(s, "The dune hums when you walk on it. That explains the tone. It does not explain the second one.", "Die Düne summt, wenn man auf ihr geht. Das erklärt den Ton. Den zweiten erklärt es nicht.")
+    mr_t(s, "Pebbles lie along the shore, sorted by size. By the water, most likely. Water is very tidy.", "Am Ufer liegen Kiesel, nach Größe geordnet. Vom Wasser, wahrscheinlich. Wasser ist sehr ordentlich.")
+    mr_t(s, "The seed is in the ground. You catch yourself wishing it a good night.", "Das Korn ist in der Erde. Du ertappst dich dabei, ihm gute Nacht zu sagen.")
+    mr_t(s, "Water and time were building here. Only the crossing is strangely clean, as if it had been swept.", "Wasser und Zeit haben hier gebaut. Nur die Kreuzung ist seltsam sauber, wie gefegt.")
+    mr_t(s, "Your light wanders over the wall. At the far end a second one wanders along, a little slower.", "Dein Licht wandert über die Wand. Ganz hinten wandert ein zweites mit, ein wenig langsamer.")
+    mr_t(s, "The mast stands and listens. Between the hiss and the silence there is now something third.", "Der Mast steht und lauscht. Zwischen Rauschen und Stille liegt jetzt etwas Drittes.")
+    mr_t(s, "Under the ice there is a green light. It goes out when you kneel down. Then it comes back.", "Unter dem Eis leuchtet es grün. Es geht aus, als du dich hinkniest. Dann kommt es wieder.")
+    mr_t(s, "The station stands. In the evening there is light in every window, also in one where you did not switch it on.", "Die Station steht. Abends brennt in jedem Fenster Licht, auch in einem, in dem du keins angemacht hast.")
+end
+
+proc mr_words_events() in any
+    s = MR_F_STORY
+    mr_group(MR_W_EVENT)
+    mr_t(s, "Something blinks in a crack in the rock. Three times short, then a pause.", "In einem Felsspalt blinkt etwas. Dreimal kurz, dann Pause.")
+    mr_t(s, "Seven stones lie in a circle. One is missing, you see that at once.", "Sieben Steine liegen im Kreis. Einer fehlt, das sieht man sofort.")
+    mr_t(s, "The rover looks at a stone. It does not beep, it waits.", "Der Rover schaut einen Stein an. Er piept nicht, er wartet.")
+    mr_t(s, "A small dust devil comes closer and stops in front of you. It turns as if it had a question.", "Ein kleiner Staubteufel kommt näher und bleibt vor dir stehen. Er dreht sich, als hätte er eine Frage.")
+    mr_t(s, "Somebody has begun to build a wall here. It is as high as your boot.", "Hier hat jemand angefangen, eine Mauer zu bauen. Sie ist so hoch wie dein Stiefel.")
+    mr_t(s, "An old probe lies in the dust. Its arm is still moving, very slowly. Perhaps it is waving.", "Eine alte Sonde liegt im Staub. Ihr Arm bewegt sich noch, sehr langsam. Vielleicht winkt sie.")
+    mr_t(s, "This stone is warm. The stones beside it are not.", "Dieser Stein ist warm. Die Steine daneben sind es nicht.")
+    mr_t(s, "Small shiny things lie in a hollow in the ground, sorted by size.", "In einer Mulde liegen lauter glänzende Kleinigkeiten, nach Größe sortiert.")
+    mr_t(s, "Something knocks under the ground. Four times, then nothing.", "Unter dem Boden klopft es. Viermal, dann nichts mehr.")
+    mr_t(s, "In the shade of a rock something green is growing, no bigger than a fingernail.", "Im Schatten eines Felsens wächst etwas Grünes, nicht größer als ein Fingernagel.")
+    mr_t(s, "Two tracks lead away from here. One is yours. The other is yours too, but you have never been there.", "Zwei Spuren führen von hier weg. Die eine ist deine. Die andere auch, aber du warst nie dort.")
+    mr_t(s, "The rover suggests a different way. It does not say why.", "Der Rover schlägt einen anderen Weg vor. Er sagt nicht, warum.")
+    mr_t(s, "The radio hisses. In between somebody laughs, or a filter is stuck.", "Im Funk rauscht es. Dazwischen lacht jemand, oder ein Filter klemmt.")
+    mr_t(s, "Both moons are in the sky. The small one is in a hurry.", "Beide Monde stehen am Himmel. Der kleine hat es eilig.")
+    mr_t(s, "A crate from your own landing, fallen from the sky. On the lid it says: do not throw.", "Eine Kiste von deiner eigenen Landung, vom Himmel gefallen. Auf dem Deckel steht: nicht werfen.")
+    mr_t(s, "A wall of rock is so smooth that you see yourself in it. Your reflection waves a little later than you.", "Eine Felswand ist so glatt, dass du dich darin siehst. Dein Spiegelbild winkt etwas später als du.")
+end
+
+proc mr_words_answers() in any
+    a = MR_F_ANSWER
+    mr_group(MR_W_ANSWER)
+    mr_t(a, "Reach inside", "Hineingreifen")
+    mr_t(a, "Leave it alone", "In Ruhe lassen")
+    mr_t(a, "Put a stone beside it", "Einen Stein dazulegen")
+    mr_t(a, "Look for the missing one", "Den fehlenden suchen")
+    mr_t(a, "Draw the circle", "Den Kreis abzeichnen")
+    mr_t(a, "Walk around it", "Außen herumgehen")
+    mr_t(a, "Load the stone", "Den Stein einladen")
+    mr_t(a, "Look along with it", "Mit ihm hinschauen")
+    mr_t(a, "Give it a pat and go on", "Ihn tätscheln und weitergehen")
+    mr_t(a, "Turn along", "Mitdrehen")
+    mr_t(a, "Stand quite still", "Ganz still stehen")
+    mr_t(a, "", "")
+    mr_t(a, "Go on building", "Weiterbauen")
+    mr_t(a, "Measure it", "Nachmessen")
+    mr_t(a, "Leave it to its builder", "Sie dem Erbauer lassen")
+    mr_t(a, "Wave back", "Zurückwinken")
+    mr_t(a, "Lend it some power", "Ihr etwas Strom leihen")
+    mr_t(a, "Read its log", "Ihr Logbuch lesen")
+    mr_t(a, "Put a hand on it", "Die Hand auflegen")
+    mr_t(a, "Take a chip of it", "Ein Stückchen mitnehmen")
+    mr_t(a, "Build it a wind break", "Ihm einen Windschutz bauen")
+    mr_t(a, "Add something shiny", "Etwas Glänzendes dazulegen")
+    mr_t(a, "Write down the order", "Die Reihenfolge notieren")
+    mr_t(a, "Swap one thing", "Ein Teil tauschen")
+    mr_t(a, "Knock back four times", "Viermal zurückklopfen")
+    mr_t(a, "Be quiet and listen", "Leise sein und lauschen")
+    mr_t(a, "Mark the place with stones", "Die Stelle mit Steinen markieren")
+    mr_t(a, "Give it a sip of water", "Ihm einen Schluck Wasser geben")
+    mr_t(a, "Draw it", "Es abzeichnen")
+    mr_t(a, "Build it a little roof", "Ihm ein kleines Dach bauen")
+    mr_t(a, "Follow the other one", "Der anderen folgen")
+    mr_t(a, "Stay on your own", "Bei der eigenen bleiben")
+    mr_t(a, "", "")
+    mr_t(a, "Trust it", "Ihm vertrauen")
+    mr_t(a, "Ask why", "Nachfragen")
+    mr_t(a, "Mark the way with stones", "Den Weg mit Steinen markieren")
+    mr_t(a, "Answer", "Antworten")
+    mr_t(a, "Clean the filter", "Den Filter putzen")
+    mr_t(a, "Listen until it is quiet", "Zuhören, bis es still wird")
+    mr_t(a, "Watch them", "Ihnen zusehen")
+    mr_t(a, "Note the times", "Die Zeiten notieren")
+    mr_t(a, "Build a bench for it", "Dafür eine Bank bauen")
+    mr_t(a, "Open it carefully", "Vorsichtig öffnen")
+    mr_t(a, "Shake it and guess", "Schütteln und raten")
+    mr_t(a, "Make a shelf of the crate too", "Aus der Kiste gleich ein Regal bauen")
+    mr_t(a, "Wave once more", "Noch einmal winken")
+    mr_t(a, "Nod and go on", "Nicken und weitergehen")
+    mr_t(a, "Polish the dull corner", "Die matte Ecke polieren")
+end
+
+proc mr_words_after() in any
+    s = MR_F_STORY
+    mr_group(MR_W_AFTER)
+    mr_t(s, "An old lens, still warm. It does not blink any more. You do, though.", "Eine alte Linse, noch warm. Sie blinkt nicht mehr. Dafür blinzelst du.")
+    mr_t(s, "You walk on. Behind you it blinks once, long. That could have been a thank you.", "Du gehst weiter. Hinter dir blinkt es einmal lang. Das könnte ein Danke gewesen sein.")
+    mr_t(s, "A round one, the best of the day. Tomorrow you will think of it and smile.", "Einen runden, den besten des Tages. Morgen wirst du daran denken und lächeln.")
+    mr_t(s, "The eighth you try fits. For a moment the wind is still.", "Der achte, den du probierst, passt. Einen Moment lang steht der Wind still.")
+    mr_t(s, "On paper it looks like a clock without hands. You write down the time anyway.", "Auf dem Papier sieht er aus wie eine Uhr ohne Zeiger. Die Zeit schreibst du trotzdem dazu.")
+    mr_t(s, "You walk around it in a wide bow. It feels like the polite thing to do.", "Du gehst in weitem Bogen herum. Es fühlt sich höflich an.")
+    mr_t(s, "Underneath lies good basalt. The rover acts as if it had known.", "Darunter liegt guter Basalt. Der Rover tut, als hätte er es gewusst.")
+    mr_t(s, "After a while you see it too: the stone has a face on its left side. A friendly one.", "Nach einer Weile siehst du es auch: Der Stein hat links ein Gesicht. Ein freundliches.")
+    mr_t(s, "The rover comes along. At the next stone it stops again. This may take a while.", "Der Rover kommt mit. Am nächsten Stein hält er wieder an. Das kann dauern.")
+    mr_t(s, "Three rounds together, then it lets go first. You are dizzy and strangely well.", "Drei Runden zusammen, dann lässt er zuerst los. Dir ist schwindlig und seltsam wohl.")
+    mr_t(s, "It comes very close and leaves a pattern in the dust around your boots.", "Er kommt ganz nah und legt ein Muster in den Staub um deine Stiefel.")
+    mr_t(s, "", "")
+    mr_t(s, "Three more stones. Now it is as high as your knee and somebody will be pleased.", "Drei Steine mehr. Jetzt ist sie so hoch wie dein Knie, und jemand wird sich freuen.")
+    mr_t(s, "Each stone is exactly as long as your hand. That can be a coincidence.", "Jeder Stein ist genau so lang wie deine Hand. Das kann Zufall sein.")
+    mr_t(s, "You put the stone that had fallen down back in its place. Not more than that.", "Den heruntergefallenen Stein legst du zurück. Mehr nicht.")
+    mr_t(s, "You wave for as long as it does. That is a while. Nobody is in a hurry.", "Du winkst so lange wie sie. Das dauert. Niemand hat es eilig.")
+    mr_t(s, "It wakes up, sends all its old pictures at once and goes back to sleep, content.", "Sie wacht auf, schickt alle ihre alten Bilder auf einmal und schläft zufrieden wieder ein.")
+    mr_t(s, "The last entry: weather fine, battery low, view very good.", "Der letzte Eintrag: Wetter schön, Batterie leer, Aussicht sehr gut.")
+    mr_t(s, "The warmth goes up to your elbow. Your batteries feel it too.", "Die Wärme geht bis zum Ellenbogen. Deine Batterien spüren sie auch.")
+    mr_t(s, "Sulphur on the inside, yellow as egg yolk. The rest stays warm, as if nothing had happened.", "Innen Schwefel, gelb wie Eidotter. Der Rest bleibt warm, als wäre nichts gewesen.")
+    mr_t(s, "Six stones against the wind. The seventh is just a chair, but a good one.", "Sechs Steine gegen den Wind. Der siebte ist nur ein Stuhl, aber ein guter.")
+    mr_t(s, "You add a bent spoon. The next day, you are sure, it will be in the right place.", "Du legst einen verbogenen Löffel dazu. Morgen liegt er am richtigen Platz, da bist du sicher.")
+    mr_t(s, "First by size, then by shine. Somebody here has a system.", "Erst nach Größe, dann nach Glanz. Hier hat jemand ein System.")
+    mr_t(s, "A button for two iron beads. A fair deal, you hope.", "Ein Knopf gegen zwei Eisenkugeln. Ein fairer Handel, hoffst du.")
+    mr_t(s, "Silence. Then it knocks five times. You did not start that.", "Stille. Dann klopft es fünfmal. Damit hast du nicht angefangen.")
+    mr_t(s, "Very far down something hums. It sounds like somebody at work who likes the work.", "Ganz tief unten summt etwas. Es klingt wie jemand, der gern arbeitet.")
+    mr_t(s, "A small tower of stones. Whoever lives below now knows where above is.", "Ein kleiner Turm aus Steinen. Wer unten wohnt, weiß jetzt, wo oben ist.")
+    mr_t(s, "It straightens up. You could swear it did so at once.", "Es richtet sich auf. Du könntest schwören, sofort.")
+    mr_t(s, "Three leaves, one crooked. You draw the crooked one with special care.", "Drei Blätter, eins davon schief. Das schiefe zeichnest du besonders sorgfältig.")
+    mr_t(s, "Two flat stones, a third on top. Now it lives better than you do.", "Zwei flache Steine, ein dritter obendrauf. Jetzt wohnt es besser als du.")
+    mr_t(s, "It ends at two good finds and a stone that is still warm from sitting.", "Sie endet bei zwei guten Funden und einem Stein, der noch warm vom Sitzen ist.")
+    mr_t(s, "A good track. It knows the way, and at the end there is coffee.", "Eine gute Spur. Sie kennt den Weg, und am Ende gibt es Kaffee.")
+    mr_t(s, "", "")
+    mr_t(s, "Shorter, level and with a view. The rover says nothing, but it says it loudly.", "Kürzer, eben und mit Aussicht. Der Rover sagt nichts, das aber deutlich.")
+    mr_t(s, "It beeps for a long time. As far as you understand, it is about the light there.", "Er piept lange. Soweit du es verstehst, geht es um das Licht dort.")
+    mr_t(s, "Every twenty steps a small heap. The rover counts along.", "Alle zwanzig Schritte ein kleiner Haufen. Der Rover zählt mit.")
+    mr_t(s, "You say hello. After eight seconds somebody says hello, in your voice, only happier.", "Du sagst hallo. Nach acht Sekunden sagt jemand hallo, mit deiner Stimme, nur fröhlicher.")
+    mr_t(s, "Plenty of dust and one hair that is not yours. Now the batteries last longer.", "Viel Staub und ein Haar, das nicht deins ist. Jetzt halten die Batterien länger.")
+    mr_t(s, "In the end there is only the hiss, and it is a good hiss. You sleep well with it.", "Am Ende bleibt nur das Rauschen, und es ist ein gutes Rauschen. Damit schläft man gut.")
+    mr_t(s, "The small one overtakes the big one. The big one lets it.", "Der kleine überholt den großen. Der große lässt ihn.")
+    mr_t(s, "Seven hours for one round. You write it down and underline it, it is that beautiful.", "Sieben Stunden für eine Runde. Du schreibst es auf und unterstreichst es, so schön ist das.")
+    mr_t(s, "A flat stone on two others. The best seats are free this evening.", "Ein flacher Stein auf zwei anderen. Heute Abend sind die besten Plätze noch frei.")
+    mr_t(s, "Everything is in one piece. On top lies a greeting card from the packers.", "Alles ist heil. Obenauf liegt eine Grußkarte vom Packteam.")
+    mr_t(s, "You guess a coffee pot. It is materials. They rattle like one, though.", "Du tippst auf eine Kaffeekanne. Es sind Stoffe. Sie klappern aber wie eine.")
+    mr_t(s, "The contents into the store, the crate onto the wall. Nothing was thrown.", "Der Inhalt ins Lager, die Kiste an die Wand. Geworfen wurde nichts.")
+    mr_t(s, "This time your reflection waves first.", "Diesmal winkt dein Spiegelbild zuerst.")
+    mr_t(s, "It nods too. One respects each other.", "Es nickt auch. Man respektiert sich.")
+    mr_t(s, "Behind the dull corner there is more wall, and in it very many small stars.", "Hinter der matten Ecke ist noch mehr Wand, und darin sehr viele kleine Sterne.")
+end
+
+proc mr_words_nights() in any
+    s = MR_F_STORY
+    mr_group(MR_W_NIGHT)
+    mr_t(s, "Over night a bud has opened on the windowsill. It smells of nothing, but it makes an effort.", "Auf der Fensterbank ist über Nacht eine Blüte aufgegangen. Sie riecht nach nichts, aber sie gibt sich Mühe.")
+    mr_t(s, "The rover has laid a stone in front of the door. Now it looks elsewhere.", "Der Rover hat dir einen Stein vor die Tür gelegt. Jetzt schaut er woandershin.")
+    mr_t(s, "Tracks lead around the base, once all the way. They are small and very neat.", "Spuren führen um die Basis, einmal ganz herum. Sie sind klein und sehr ordentlich.")
+    mr_t(s, "A message from home: the dog has taken over the sofa. Everybody sends their love.", "Eine Nachricht von zu Hause: Der Hund hat das Sofa übernommen. Alle grüßen herzlich.")
+    mr_t(s, "The roof glitters with frost. You scrape some off and put it into the store.", "Das Dach glitzert vom Reif. Du kratzt etwas davon ab und legst es ins Lager.")
+    mr_t(s, "The wind has tidied up. Beside the door lies a heap of red dust, finely sifted.", "Der Wind hat aufgeräumt. Neben der Tür liegt ein Häufchen Rotstaub, fein gesiebt.")
+    mr_t(s, "The scales in the lab show three grams. There is nothing on them.", "Die Waage im Labor zeigt drei Gramm. Es liegt nichts darauf.")
+    mr_t(s, "The rover has washed itself. There is only one spot it could not reach.", "Der Rover hat sich selbst geputzt. Nur an eine Stelle ist er nicht herangekommen.")
+    mr_t(s, "A shooting star came down nearby, politely beside the path.", "Eine Sternschnuppe ist in der Nähe heruntergekommen, höflich neben dem Weg.")
+    mr_t(s, "The recorder holds four minutes of silence. In the third, somebody hums along.", "Auf dem Band sind vier Minuten Stille. In der dritten summt jemand mit.")
+    mr_t(s, "Somebody has sorted the quartz by size. It was not you, and the rover has no hands.", "Jemand hat den Quarz nach Größe sortiert. Du warst es nicht, und der Rover hat keine Hände.")
+    mr_t(s, "It is one degree warmer inside than yesterday. The rover looks innocent.", "Drinnen ist es ein Grad wärmer als gestern. Der Rover schaut unschuldig.")
+    mr_t(s, "In front of the door lies a circle of seven pebbles. In the middle: a little salt.", "Vor der Tür liegt ein Kreis aus sieben Kieseln. In der Mitte: ein wenig Salz.")
+    mr_t(s, "The small moon was so bright that you held a hand over your eyes in your sleep.", "Der kleine Mond war so hell, dass du dir im Schlaf die Hand vor die Augen gehalten hast.")
+    mr_t(s, "The night watch reports: nothing. It reports so three times. It must have been a fine nothing.", "Die Nachtwache meldet: nichts. Sie meldet es dreimal. Es muss ein schönes Nichts gewesen sein.")
+    mr_t(s, "Green sand was caught in the filter. The next dune is two hours away.", "Im Filter hing Grünsand. Die nächste Düne ist zwei Stunden entfernt.")
+    mr_t(s, "An old map has turned up behind the cupboard. It is wrong, but wonderfully drawn.", "Hinter dem Schrank ist eine alte Karte aufgetaucht. Sie stimmt nicht, ist aber wunderschön gezeichnet.")
+    mr_t(s, "You dreamt of a house on Mars. In the morning the sketch lies beside the bed.", "Du hast von einem Haus auf dem Mars geträumt. Am Morgen liegt die Skizze neben dem Bett.")
+    mr_t(s, "The big basalt block has fallen over in the night. Into pieces that are just right.", "Der große Basaltblock ist in der Nacht umgefallen. In genau passende Stücke.")
+    mr_t(s, "It knocked, shortly before five. Nobody was outside, but the dust lay differently.", "Kurz vor fünf hat es geklopft. Draußen war niemand, aber der Staub lag anders.")
+end
+
+proc mr_words_screens() in any
+    mr_group(MR_W_SCREENS)
+    mr_t(MR_F_ROW, "WORLDS", "WELTEN")
+    mr_t(MR_F_ROW, "SETTINGS", "EINSTELLUNGEN")
+    mr_t(MR_F_ROW, "HOW TO PLAY", "STEUERUNG")
+    mr_t(MR_F_ROW, "BACK", "ZURÜCK")
+    mr_t(MR_F_ROW, "ON", "AN")
+    mr_t(MR_F_ROW, "OFF", "AUS")
+    mr_t(MR_F_ROW, "WORLD #", "WELT #")
+    mr_t(MR_F_ROW, "STILL EMPTY", "NOCH LEER")
+    mr_t(MR_F_ROW, "BEGIN HERE", "HIER BEGINNEN")
+    mr_t(MR_F_LINE, "DELETE THIS WORLD FOR GOOD?", "DIESE WELT FÜR IMMER LÖSCHEN?")
+    mr_t(MR_F_ROW, "YES, DELETE IT", "JA, LÖSCHEN")
+    mr_t(MR_F_ROW, "DAMAGED", "BESCHÄDIGT")
+    mr_t(MR_F_ROW, "WITHOUT A NAME", "OHNE NAMEN")
+    mr_t(MR_F_ROW, "OFF WE GO", "LOS GEHT ES")
+    mr_t(MR_F_ROW, "GO OUT", "HINAUSGEHEN")
+    mr_t(MR_F_ROW, "GO ON", "WEITERGEHEN")
+    mr_t(MR_F_ROW, "YOUR SUIT", "DEIN ANZUG")
+    mr_t(MR_F_LINE, "TYPE A NAME OR PICK ONE", "TIPPE EINEN NAMEN ODER WÄHLE")
+    mr_t(MR_F_NAME, "Pebble", "Kiesel")
+    mr_t(MR_F_NAME, "Biscuit", "Krümel")
+    mr_t(MR_F_NAME, "Rumble", "Rumpel")
+    mr_t(MR_F_NAME, "Button", "Knopf")
+    mr_t(MR_F_NAME, "Mocha", "Mokka")
+    mr_t(MR_F_NAME, "Bumblebee", "Hummel")
+    mr_t(MR_F_ROW, "ENGLISH", "ENGLISH")
+    mr_t(MR_F_ROW, "DEUTSCH", "DEUTSCH")
+    mr_t(MR_F_ROW, "DELETE", "LÖSCHEN")
+    mr_t(MR_F_ROW, "NEWER VERSION", "NEUERE VERSION")
+    mr_t(MR_F_ROW, "STAYS AS IT IS", "BLEIBT, WIE SIE IST")
+end
+
+proc mr_words_pages() in any
+    mr_group(MR_W_PAGES)
+    mr_t(MR_F_ROW, "LENS", "LINSE")
+    mr_t(MR_F_ROW, "OVEN", "OFEN")
+    mr_t(MR_F_ROW, "MATERIALS", "WERKSTOFFE")
+    mr_t(MR_F_ROW, "ROVER", "ROVER")
+    mr_t(MR_F_ROW, "SHELF", "REGAL")
+    mr_t(MR_F_ROW, "MAP", "KARTE")
+    mr_t(MR_F_ROW, "JOBS", "AUFTRÄGE")
+    mr_t(MR_F_ROW, "FINDS", "FUNDE")
+    mr_t(MR_F_ROW, "NOTICED", "BEMERKT")
+    mr_t(MR_F_NOTE, "Slide the bright lines onto the pale ones.", "Schieb die hellen Linien auf die blassen.")
+    mr_t(MR_F_NOTE, "What goes under the lens?", "Was soll unter die Linse?")
+    mr_t(MR_F_NOTE, "The lens is bored. Bring something in from outside.", "Die Linse langweilt sich. Bring ihr etwas von draußen mit.")
+    mr_t(MR_F_NOTE, "All of it known already. Looking again is allowed.", "Alles schon bekannt. Noch einmal hinschauen ist erlaubt.")
+    mr_t(MR_F_ROW, "NEXT SAMPLE", "NÄCHSTE PROBE")
+    mr_t(MR_F_NOTE, "Knowledge: +#", "Wissen: +#")
+    mr_t(MR_F_NOTE, "Energy: +#", "Energie: +#")
+    mr_t(MR_F_NOTE, "%: +#", "%: +#")
+    mr_t(MR_F_NOTE, "Pieces for the store: +#", "Stücke fürs Lager: +#")
+    mr_t(MR_F_NOTE, "Two materials and a heat. Whatever goes wrong leaves a hint.", "Zwei Stoffe und eine Hitze. Was schiefgeht, lässt einen Hinweis da.")
+    mr_t(MR_F_NOTE, "Only what has been under the lens goes into the oven.", "In den Ofen kommt nur, was schon unter der Linse lag.")
+    mr_t(MR_F_NOTE, "It takes two. One more find, and the oven can begin.", "Es braucht zwei. Noch ein Fund, und der Ofen kann loslegen.")
+    mr_t(MR_F_ROW, "BAKE", "BACKEN")
+    mr_t(MR_F_NOTE, "The oven hums to itself.", "Der Ofen summt vor sich hin.")
+    mr_t(MR_F_NOTE, "Tried before. It did not become anything.", "Schon probiert. Es ist nichts daraus geworden.")
+    mr_t(MR_F_NOTE, "That makes: %.", "Daraus wird: %.")
+    mr_t(MR_F_NOTE, "An empty page. Somebody will think of something.", "Eine leere Seite. Jemandem wird schon etwas einfallen.")
+    mr_t(MR_F_ROW, "TRIED", "PROBIERT")
+    mr_t(MR_F_ROW, "FIT IT", "EINBAUEN")
+    mr_t(MR_F_ROW, "FITTED", "EINGEBAUT")
+    mr_t(MR_F_NOTE, "Still lying out there somewhere. Region: %.", "Liegt noch irgendwo da draußen. Gegend: %.")
+    mr_t(MR_F_NOTE, "You have not met yet.", "Ihr kennt euch noch nicht.")
+    mr_t(MR_F_ROW, "LIES IN", "LIEGT IN")
+    mr_t(MR_F_ROW, "STORY", "GESCHICHTE")
+    mr_t(MR_F_ROW, "SHOW THE WAY", "WEG ZEIGEN")
+    mr_t(MR_F_ROW, "WAY IS MARKED", "WEG IST MARKIERT")
+    mr_t(MR_F_NOTE, "Take what you like. Nobody is counting.", "Nimm, was dir gefällt. Niemand zählt mit.")
+    mr_t(MR_F_NOTE, "Still empty. Things get noticed along the way.", "Noch leer. Bemerkt wird unterwegs.")
+    mr_t(MR_F_NOTE, "You: %.", "Du: %.")
+    mr_t(MR_F_ROW, "OVER NIGHT", "ÜBER NACHT")
+    mr_t(MR_F_ROW, "ON THE WAY", "UNTERWEGS")
+    mr_t(MR_F_ROW, "YOU", "DU")
+    mr_t(MR_F_ROW, "BASE", "BASIS")
+    mr_t(MR_F_ROW, "HINT", "HINWEIS")
+    mr_t(MR_F_NOTE, "The lens in the lab would like to see it.", "Die Linse im Labor würde das gern sehen.")
+end
+
+proc mr_words_building() in any
+    mr_group(MR_W_BUILDING)
+    mr_t(MR_F_ROW, "LIKES IT", "MAG ES")
+    mr_t(MR_F_ROW, "BUILD", "BAUEN")
+    mr_t(MR_F_ROW, "REBUILD", "UMBAUEN")
+    mr_t(MR_F_ROW, "STANDS", "STEHT")
+    mr_t(MR_F_NOTE, "First a building material, then a house. The oven in the lab helps.", "Erst ein Werkstoff, dann ein Haus. Der Ofen im Labor hilft.")
+    mr_t(MR_F_NOTE, "It stands: %.", "Es steht: %.")
+    mr_t(MR_F_LINE, "E  LOOK AT THE BOARD", "E  AUFTRÄGE ANSEHEN")
+    mr_t(MR_F_LINE, "E  INTO THE LAB", "E  INS LABOR")
+    mr_t(MR_F_LINE, "E  BUILD: %", "E  BAUEN: %")
+    mr_t(MR_F_LINE, "E  VISIT: %", "E  BESUCHEN: %")
+    mr_t(MR_F_LINE, "E  LOOK CLOSER", "E  GENAUER HINSEHEN")
+    mr_t(MR_F_HELP, "ESC: CLOSE   TAB: NEXT PAGE   ARROWS AND ENTER: CHOOSE", "ESC: SCHLIESSEN   TAB: NÄCHSTE SEITE   PFEILE UND ENTER: WÄHLEN")
+end
+
+proc mr_words_teach() in any
+    mr_group(MR_W_TEACH)
+    mr_t(MR_F_NOTE, "W, A, S and D or the arrows take you along. The mouse looks around.", "W, A, S und D oder die Pfeile bringen dich voran. Die Maus schaut sich um.")
+    mr_t(MR_F_NOTE, "F sends out a pulse. What lies around answers with a light.", "F schickt einen Puls los. Was herumliegt, antwortet mit einem Licht.")
+    mr_t(MR_F_NOTE, "The rover is faster than you and glad of company. E gets in, R calls it.", "Der Rover ist schneller als du und freut sich über Gesellschaft. E steigt ein, R ruft ihn.")
+    mr_t(MR_F_NOTE, "Enough for the lab. The golden mark leads there.", "Genug fürs Labor. Das goldene Zeichen führt hin.")
+    mr_t(MR_F_NOTE, "M opens the map, Tab the notebook. Both like to be looked at.", "M öffnet die Karte, Tab das Notizbuch. Beide lassen sich gern ansehen.")
+    mr_t(MR_F_NOTE, "It is getting late. At the door of the dome you sleep until morning.", "Es wird spät. An der Tür der Kuppel schläfst du bis zum Morgen.")
+    mr_t(MR_F_NOTE, "Little flags stand around the base. That is where the new houses will be.", "Rund um die Basis stehen kleine Fähnchen. Dort kommen die neuen Häuser hin.")
+    mr_t(MR_F_NOTE, "Close to the base your energy comes back by itself.", "Nahe der Basis kommt deine Energie von allein zurück.")
+    mr_t(MR_F_NOTE, "Something glimmers close by. Have a look, or leave it be.", "Ganz in der Nähe schimmert etwas. Schau hin oder lass es.")
+    mr_t(MR_F_NOTE, "New jobs hang on the board beside the door, for whoever feels like it.", "Am Brett neben der Tür hängen neue Aufträge, für den, der mag.")
+    mr_t(MR_F_NOTE, "Drag on the left to walk, drag on the right to look around.", "Links ziehen zum Gehen, rechts ziehen zum Umsehen.")
+    mr_t(MR_F_NOTE, "The book at the top holds the map and your notes.", "Im Buch oben stecken die Karte und deine Notizen.")
+end
+
+proc mr_words_help() in any
+    mr_group(MR_W_HELP)
+    mr_t(MR_F_ROW, "WASD, ARROWS", "WASD, PFEILE")
+    mr_t(MR_F_ROW, "MOUSE", "MAUS")
+    mr_t(MR_F_ROW, "SHIFT", "UMSCHALT")
+    mr_t(MR_F_ROW, "SPACE", "LEERTASTE")
+    mr_t(MR_F_ROW, "E", "E")
+    mr_t(MR_F_ROW, "F", "F")
+    mr_t(MR_F_ROW, "R", "R")
+    mr_t(MR_F_ROW, "M", "M")
+    mr_t(MR_F_ROW, "TAB", "TAB")
+    mr_t(MR_F_ROW, "ESC", "ESC")
+    mr_t(MR_F_ROW, "F11", "F11")
+    mr_t(MR_F_LINE, "go and drive", "gehen und fahren")
+    mr_t(MR_F_LINE, "look around", "umsehen")
+    mr_t(MR_F_LINE, "run", "laufen")
+    mr_t(MR_F_LINE, "jump, brake the rover", "springen, Rover bremsen")
+    mr_t(MR_F_LINE, "take, use, get in and out", "nehmen, benutzen, ein, aus")
+    mr_t(MR_F_LINE, "scanner", "Scanner")
+    mr_t(MR_F_LINE, "call the rover", "Rover rufen")
+    mr_t(MR_F_LINE, "map", "Karte")
+    mr_t(MR_F_LINE, "notebook", "Notizbuch")
+    mr_t(MR_F_LINE, "menu and music", "Menü und Musik")
+    mr_t(MR_F_LINE, "whole screen", "ganzer Bildschirm")
+    mr_t(MR_F_ROW, "LEFT HALF", "LINKE HÄLFTE")
+    mr_t(MR_F_ROW, "RIGHT HALF", "RECHTE HÄLFTE")
+    mr_t(MR_F_LINE, "drag: go, far: run", "ziehen: gehen, weit: laufen")
+    mr_t(MR_F_LINE, "drag: look around", "ziehen: umsehen")
+    mr_t(MR_F_LINE, "map and notes", "Karte und Notizen")
+    mr_t(MR_F_ROW, "ARROW", "PFEIL")
+    mr_t(MR_F_ROW, "BOOK", "BUCH")
+end
+
+proc mr_words_caves() in any
+    mr_group(MR_W_CAVES)
+    mr_t(MR_F_NAME, "FOREST OF GLASS", "GLÄSERNER WALD")
+    mr_t(MR_F_NAME, "SKYLIGHT GARDEN", "LICHTGARTEN")
+    mr_t(MR_F_NAME, "THE STILL LAKE", "DER STILLE SEE")
+    mr_t(MR_F_STORY, "You stand still, and stem by stem the glass begins to shine. It seems to like company that does not talk.", "Du stehst still, und Stamm um Stamm beginnt das Glas zu leuchten. Es mag wohl Besuch, der nicht redet.")
+    mr_t(MR_F_STORY, "Moss, flowers and a hole in the sky. Your steps glow for a while. The small ones over there are not yours.", "Moos, Blumen und ein Loch im Himmel. Deine Schritte leuchten eine Weile. Die kleinen dort drüben sind nicht von dir.")
+    mr_t(MR_F_STORY, "The water shows every light in the roof and one more. You count again. One more.", "Das Wasser zeigt jedes Licht an der Decke und eins mehr. Du zählst noch einmal. Eins mehr.")
+    mr_t(MR_F_STORY, "Small neat prints, once around the base. In front of every window they stopped for a moment.", "Kleine, ordentliche Spuren, einmal um die Basis. Vor jedem Fenster sind sie kurz stehen geblieben.")
+    mr_t(MR_F_STORY, "Seven pebbles in a ring, in the middle a little salt. Somebody has laid the table.", "Sieben Kiesel im Kreis, in der Mitte ein wenig Salz. Da hat jemand gedeckt.")
+    mr_t(MR_F_STORY, "One panel has been swept clean. A pebble lies on it, like a receipt.", "Ein Panel ist blank gefegt. Ein Kiesel liegt darauf, wie eine Quittung.")
+    mr_t(MR_F_STORY, "Five stones, the smallest at the bottom. It should not stand. It stands very well.", "Fünf Steine, der kleinste unten. Das dürfte nicht stehen. Es steht sehr gut.")
+    mr_t(MR_F_STORY, "A row of pebbles leads away from the dome. It points at the place for the guest house.", "Eine Reihe Kiesel führt von der Kuppel weg. Sie zeigt auf den Platz fürs Gästehaus.")
+    mr_t(MR_F_STORY, "A green leaf on the crate, still fresh. The nearest tree is 80 million kilometres away.", "Ein grünes Blatt auf der Kiste, noch ganz frisch. Der nächste Baum ist 80 Millionen Kilometer entfernt.")
+    mr_t(MR_F_STORY, "Pebbles, sorted by size. One is missing, and the gap is exactly as large as it would have been.", "Kiesel, nach Größe sortiert. Einer fehlt, und die Lücke ist genau so groß, wie er gewesen wäre.")
+    mr_t(MR_F_STORY, "A spiral of pebbles. You walk along it to the middle and back and feel strangely tidy.", "Eine Spirale aus Kieseln. Du gehst sie ab, bis zur Mitte und zurück, und fühlst dich seltsam aufgeräumt.")
+    mr_t(MR_F_STORY, "The prints come from far away and end here. No stone, no hole, no way back.", "Die Spuren kommen von weit her und hören hier auf. Kein Stein, kein Loch, kein Umkehren.")
+    mr_t(MR_F_STORY, "A house as high as your hand, with a door, a path and a view. Nobody is at home right now.", "Ein Haus, so hoch wie deine Hand, mit Tür, Weg und Aussicht. Gerade ist niemand daheim.")
+    mr_t(MR_F_STORY, "A light on a hill, far out. Three times short, then a pause. There is no lamp out there.", "Ein Licht auf einem Hügel, weit draußen. Dreimal kurz, dann Pause. Dort steht keine Lampe.")
+    mr_t(MR_F_STORY, "Something answered the scanner. An echo would have been quicker.", "Etwas hat dem Scanner geantwortet. Ein Echo wäre schneller gewesen.")
+    mr_t(MR_F_STORY, "Three pebbles in a row, and beside them room for a fourth. They were not here yesterday.", "Drei Kiesel in einer Reihe, daneben Platz für einen vierten. Gestern lagen sie noch nicht da.")
+    mr_t(MR_F_STORY, "Four in a square now, yours in the corner. It looks as if it had always belonged there.", "Jetzt vier im Quadrat, deiner in der Ecke. Er sieht aus, als hätte er schon immer dazugehört.")
+    mr_t(MR_F_STORY, "A circle. Your stones lie in it, turned so that their best side shows.", "Ein Kreis. Deine Steine liegen darin, so gedreht, dass man ihre beste Seite sieht.")
+    mr_t(MR_F_STORY, "Two circles that touch, a large one and a small one.", "Zwei Kreise, die sich berühren, ein großer und ein kleiner.")
+    mr_t(MR_F_STORY, "A wavy line, like a tune that somebody wrote down without paper.", "Eine Wellenlinie, wie eine Melodie, die jemand ohne Papier aufgeschrieben hat.")
+    mr_t(MR_F_STORY, "Ten small heaps in a ring. It takes you a moment: that is your station, seen from above.", "Zehn kleine Häufchen im Kreis. Du brauchst einen Moment: Das ist deine Station, von oben.")
+    mr_t(MR_F_STORY, "Six wheels, a mast, a pennant. The rover looks at it for a long time.", "Sechs Räder, ein Mast, ein Wimpel. Der Rover schaut es lange an.")
+    mr_t(MR_F_STORY, "Two figures made of pebbles. One wears a helmet. The other one does not.", "Zwei Figuren aus Kieseln. Eine trägt einen Helm. Die andere nicht.")
+    mr_t(MR_F_NOTE, "You lay one beside them. It looks right.", "Du legst einen dazu. Es sieht richtig aus.")
+    mr_t(MR_F_NOTE, "At the place with the pebbles something lies differently.", "Am Platz mit den Kieseln liegt etwas anders.")
+    mr_t(MR_F_LINE, "E  GO INSIDE", "E  HINEINGEHEN")
+    mr_t(MR_F_LINE, "E  BACK INTO THE DAYLIGHT", "E  ZURÜCK ANS TAGESLICHT")
+    mr_t(MR_F_LINE, "E  JUST LOOK", "E  EINFACH SCHAUEN")
+    mr_t(MR_F_LINE, "E  LAY A STONE BESIDE THEM", "E  EINEN STEIN DAZULEGEN")
+    mr_t(MR_F_LINE, "E  SIT DOWN", "E  HINSETZEN")
+    mr_t(MR_F_LINE, "TONIGHT THERE IS A FEAST", "HEUTE ABEND WIRD GEFEIERT")
+    mr_t(MR_F_NOTE, "The rover pulls you up by the rope. It enjoys that.", "Der Rover zieht dich am Seil nach oben. Das macht ihm Spaß.")
+    mr_t(MR_F_NOTE, "R reaches the rover from down here too. It pulls you up by the rope.", "R erreicht den Rover auch von hier unten. Er zieht dich am Seil hinauf.")
+    mr_t(MR_F_NOTE, "Very dark. With headlights on the rover, your suit would have a lamp too.", "Sehr dunkel. Mit Scheinwerfern am Rover hätte auch dein Anzug eine Lampe.")
+    mr_t(MR_F_ROW, "BELOW", "UNTEN")
+    mr_t(MR_F_ROW, "ODD", "SELTSAM")
+end
+
+proc mr_words_feast() in any
+    mr_group(MR_W_FEAST_SOON)
+    mr_t(MR_F_NOTE, "Tonight there is a small feast in front of the dome. The table knows already.", "Heute Abend gibt es vor der Kuppel ein kleines Fest. Der Tisch weiß schon Bescheid.")
+    mr_t(MR_F_LINE, "A small feast", "Ein kleines Fest")
+    mr_t(MR_F_STORY, "All ten stand. When it gets dark, sit down at the table in front of the dome. That is all there is to do today.", "Alle zehn stehen. Wenn es dunkel wird, setz dich an den Tisch vor der Kuppel. Mehr ist heute nicht zu tun.")
+    mr_t(MR_F_STORY, "Somebody has hung stars between the houses. Real ones would not have kept still.", "Jemand hat Sterne zwischen die Häuser gehängt. Echte hätten nicht stillgehalten.")
+    mr_t(MR_F_STORY, "You tell of everything you do not know yet. It becomes a long evening and a good list.", "Du erzählst von allem, was du noch nicht weißt. Es wird ein langer Abend und eine gute Liste.")
+    mr_t(MR_F_STORY, "Under the plate lies a question, written in pebbles. You put it into your pocket, for tomorrow.", "Unter dem Teller liegt eine Frage, aus Kieseln geschrieben. Du steckst sie ein, für morgen.")
+    mr_t(MR_F_STORY, "High above something falls and glows. For once you do not wish for an answer.", "Hoch oben fällt etwas und leuchtet. Ausnahmsweise wünschst du dir keine Antwort.")
+    mr_t(MR_F_STORY, "Small lights stand on the ground, each with a stone against the wind.", "Auf dem Boden stehen kleine Lichter, jedes mit einem Stein gegen den Wind.")
+    mr_t(MR_F_STORY, "The plant from the greenhouse has come along. It gets the seat with the best view.", "Die Pflanze aus dem Gewächshaus ist mitgekommen. Sie bekommt den Platz mit der besten Aussicht.")
+    mr_t(MR_F_STORY, "You leave a little of everything at the edge of the light. When you look again, it has been tidied up.", "Am Rand des Lichts lässt du von allem etwas stehen. Als du wieder hinsiehst, ist es aufgeräumt.")
+    mr_t(MR_F_STORY, "Nobody says much. It is the kind of silence one does not have to fill.", "Niemand sagt viel. Es ist die Art von Stille, die man nicht füllen muss.")
+    mr_t(MR_F_STORY, "Lamps hang from house to house. You put them up yourself, and then once more, straight.", "Von Haus zu Haus hängen Lampen. Du hast sie selbst aufgehängt und dann noch einmal, gerade.")
+    mr_t(MR_F_STORY, "The table wobbles. You put nothing under it. A little work has to be left over.", "Der Tisch wackelt. Du legst nichts darunter. Ein wenig Arbeit muss übrig bleiben.")
+    mr_t(MR_F_STORY, "You explain to the rover how the roof was done. It beeps in all the right places.", "Du erklärst dem Rover, wie das mit dem Dach ging. Er piept an den richtigen Stellen.")
+    mr_t(MR_F_STORY, "Behind the houses there is still room. You look at it for longer than at the cake.", "Hinter den Häusern ist noch Platz. Du schaust länger hin als auf den Kuchen.")
+    mr_t(MR_F_STORY, "Lamps in every colour, and no two at the same height. It could not be better.", "Lampen in allen Farben, und keine zwei auf gleicher Höhe. Besser geht es nicht.")
+    mr_t(MR_F_STORY, "There is a bit of everything on the table: salt, ice, a stone that looks like bread, and bread.", "Auf dem Tisch steht von allem etwas: Salz, Eis, ein Stein, der wie Brot aussieht, und Brot.")
+    mr_t(MR_F_STORY, "You want to say what was best and do not get to the end.", "Du willst sagen, was am schönsten war, und wirst nicht fertig.")
+    mr_t(MR_F_STORY, "Both moons come by for a moment, the small one twice.", "Beide Monde schauen kurz vorbei, der kleine zweimal.")
+    mr_t(MR_F_STORY, "The rover stands at the head of the table. It does not eat, but it has brought something.", "Der Rover steht am Kopfende. Er isst nichts, hat aber etwas mitgebracht.")
+    mr_t(MR_F_STORY, "A light is burning in the guest house. On its bench stand two cups, and one of them is steaming.", "Im Gästehaus brennt Licht. Auf der Bank davor stehen zwei Tassen, und eine davon dampft.")
+    mr_t(MR_F_STORY, "TamX Mars, thought up, drawn and set to music for TamXOs. Thank you for your visit. Stay as long as you like.", "TamX Mars, ausgedacht, gezeichnet und vertont für TamXOs. Danke für deinen Besuch. Bleib, solange du magst.")
+    mr_t(MR_F_NOTE, "The lamps stay up. From tomorrow on a wish hangs on the board, just because.", "Die Lampen bleiben hängen. Ab morgen hängt am Brett ein Wunsch, einfach so.")
+    mr_t(MR_F_LINE, "A sunset, please", "Einen Sonnenuntergang, bitte")
+    mr_t(MR_F_LINE, "Down for a while", "Eine Weile nach unten")
+    mr_t(MR_F_LINE, "Window shopping", "Schaufensterbummel")
+    mr_t(MR_F_LINE, "Morning shower", "Morgendusche")
+    mr_t(MR_F_LINE, "On foot", "Zu Fuß")
+    mr_t(MR_F_LINE, "A new coat", "Ein neues Kleid")
+    mr_t(MR_F_LINE, "A full basket", "Ein voller Korb")
+    mr_t(MR_F_LINE, "Nothing at all", "Gar nichts")
+    mr_t(MR_F_NOTE, "Go into the dunes in the evening, stand still and watch how the sun turns blue.", "Geh am Abend in die Dünen, bleib stehen und sieh zu, wie die Sonne blau wird.")
+    mr_t(MR_F_NOTE, "Visit the marked cave and simply look at what is there.", "Besuch die markierte Höhle und schau dir einfach an, was da ist.")
+    mr_t(MR_F_NOTE, "Go to the city of ridges in the evening, when its lights come on, and stand still for a moment.", "Geh am Abend in die Stadt der Grate, wenn dort die Lichter angehen, und bleib kurz stehen.")
+    mr_t(MR_F_NOTE, "Stand near a fountain at the edge of the ice, before half past ten.", "Stell dich vor halb elf zu einer Fontäne am Eisrand.")
+    mr_t(MR_F_NOTE, "Walk 600 metres. The rover has the day off, but it may come along.", "Geh 600 Meter. Der Rover hat heute frei, mitkommen darf er.")
+    mr_t(MR_F_NOTE, "Build one part of a house anew, of something it has not worn lately.", "Bau ein Teil eines Hauses neu, aus etwas, das es lange nicht getragen hat.")
+    mr_t(MR_F_NOTE, "Bring six finds into the lab, whichever you like.", "Bring sechs Fundstücke ins Labor, egal welche.")
+    mr_t(MR_F_NOTE, "Go far out, stand still for half a minute and do nothing.", "Geh weit hinaus, bleib eine halbe Minute stehen und tu nichts.")
+    mr_t(MR_F_NOTE, "Blue, and then gone. Tomorrow it does all of it again.", "Blau, und dann weg. Morgen macht sie das alles noch einmal.")
+    mr_t(MR_F_NOTE, "It was still there. So were you.", "Es war noch da. Du auch.")
+    mr_t(MR_F_NOTE, "Every window lit, and nobody pushes.", "Alle Fenster hell, und niemand drängelt.")
+    mr_t(MR_F_NOTE, "Fresh. Very fresh.", "Frisch. Sehr frisch.")
+    mr_t(MR_F_NOTE, "600 metres and three good thoughts.", "600 Meter und drei gute Gedanken.")
+    mr_t(MR_F_NOTE, "It turns a little in the light. It likes itself.", "Es dreht sich ein wenig im Licht. Es gefällt sich.")
+    mr_t(MR_F_NOTE, "Six, and each of them the best.", "Sechs, und jedes davon das beste.")
+    mr_t(MR_F_NOTE, "Half a minute. It was longer than it sounds.", "Eine halbe Minute. Sie war länger, als sie klingt.")
+    mr_t(MR_F_NOTE, "A new wish comes tomorrow. Today is yours.", "Morgen kommt ein neuer Wunsch. Heute gehört dir.")
+    mr_t(MR_F_LINE, "Kept in /", "Sie liegen in /")
+end

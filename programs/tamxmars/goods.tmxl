@@ -1,0 +1,474 @@
+-- TamX Mars' finds and the lab: where 12 raw materials and 24 keepsakes lie, picking them up and the cargo, the scanner, the analysis with its coloured lines, the book of building materials with their pairs and heats, the knowledge, and the rover's upgrades that open a region each. It uses no services, so the host tests play it.
+
+use "ways.tmxl"
+
+-- Streams of chance of their own, so that the land of a world stays as it was.
+const MR_S_FINDS: u64 = 7
+const MR_S_KEEPS: u64 = 8
+const MR_S_BOOK: u64 = 10
+const MR_S_LINES: u64 = 11
+const MR_S_PROBE: u64 = 12
+
+-- How near one stands to pick a find up, the metres between two finds, the mornings until the wind lays a new one free, and the scanner's metres and seconds.
+const MR_PICK: f64 = 2.4
+const MR_FINDS_APART: f64 = 11.0
+const MR_REGROW: u64 = 4
+const MR_SCAN: f64 = 60.0
+const MR_SCAN_SECS: f64 = 14.0
+const MR_SCAN_HITS: u64 = 96
+const MR_HOLLOW: f64 = 0.75
+
+const MR_KNOW_GOOD: u64 = 3
+const MR_KNOW_KEEP: u64 = 1
+const MR_KNOW_MAT: u64 = 4
+-- The pieces a cargo holds at first and what each basket adds.
+const MR_CARGO_BASE: u64 = 8
+const MR_CARGO_MORE: u64 = 4
+
+const MR_UP_GRIP: u64 = 0
+const MR_UP_BASKET: u64 = 1
+const MR_UP_GEAR: u64 = 2
+const MR_UP_LIGHTS: u64 = 3
+const MR_UP_HEAT: u64 = 4
+const MR_UP_BASKET2: u64 = 5
+
+-- What picking a find up says.
+const MR_P_NOTHING: u64 = 0
+const MR_P_TAKEN: u64 = 1
+const MR_P_FULL: u64 = 2
+const MR_P_DARK: u64 = 3
+
+-- What a try in the oven says: samples missing, a new building material, the right pair too cold or too hot, a pair that makes nothing, a material known before, twice the same.
+const MR_TR_MISSING: u64 = 0
+const MR_TR_NEW: u64 = 1
+const MR_TR_COLD: u64 = 2
+const MR_TR_HOT: u64 = 3
+const MR_TR_NOTHING: u64 = 4
+const MR_TR_KNOWN: u64 = 5
+const MR_TR_SAME: u64 = 6
+
+const MR_ST_WARM: u64 = 0
+const MR_ST_BRIGHT: u64 = 1
+const MR_ST_FIRM: u64 = 2
+const MR_ST_FAIR: u64 = 3
+
+record MrFind
+    x    : f64
+    z    : f64
+    kind : u64
+end
+
+-- The analysis: three coloured layers of lines that slide until they lie on the sample's; how far each is off, which moves, and the seconds it has lain right.
+record MrProbe
+    good  : u64
+    layer : u64
+    off   : [f64; 3]
+    hold  : f64
+    on    : bool
+end
+
+-- The finds of the land, and behind them those of the cave whose room stands.
+static mr_find : [MrFind; MR_FINDS + MR_DEEP_FINDS]
+static mr_finds_lost : u64
+static mr_probe : MrProbe
+-- The last scan: its finds, the seconds it still shows, and from where it went out.
+static mr_scan_hit : [u64; MR_SCAN_HITS]
+static mr_scan_n : u64
+static mr_scan_t : f64
+static mr_scan_x : f64
+static mr_scan_z : f64
+-- What the last try in the oven was about: the building material made, missed or hinted at.
+static mr_bake_mat : u64
+
+-- How many pieces of each raw material a region holds: a row for each region, red dust to glimmer crystal; of those of the plain the first four lie around the base.
+static mr_lay : [u64; 72] = [
+    36, 34, 6, 0, 0, 32, 8, 0, 0, 0, 14, 0,
+    26, 0, 0, 0, 0, 4, 58, 0, 0, 0, 12, 0,
+    8, 0, 52, 0, 0, 10, 0, 40, 0, 0, 0, 0,
+    0, 6, 0, 0, 48, 0, 0, 0, 0, 48, 8, 0,
+    6, 36, 0, 44, 0, 0, 0, 0, 0, 0, 0, 18,
+    0, 0, 0, 0, 6, 0, 0, 0, 60, 8, 12, 0]
+-- The climb a region's finds and places may ask for, with grip wheels in the delta and the climbing gear on the ridges; only the floor of a hollow may ask for more than its region.
+static mr_reg_level : [u64; 6] = [1, 1, 2, 3, 1, 1]
+
+-- The book: the pair of each building material, the same in every world, and its strength, its colour before the world's tint, how much the tint counts in hundredths, and its pattern (0 flat, 1 courses, 2 squares, 3 stripes, 4 specks, 5 clear).
+static mr_pair_a : [u64; 12] = [0, 0, 2, 9, 9, 1, 5, 8, 4, 2, 11, 8]
+static mr_pair_b : [u64; 12] = [3, 2, 7, 7, 6, 6, 10, 9, 0, 1, 4, 5]
+static mr_mat_strength : [u64; 12] = [2, 0, 3, 1, 3, 0, 2, 1, 3, 0, 1, 2]
+static mr_mat_color : [u32; 12] = [0xC9A45C, 0xB4583A, 0xE8DCC8, 0xCFE6EC, 0xA8D4C8, 0x6A6468, 0x8C929C, 0xBFE0F4, 0xF0E4D4, 0x6E4A34, 0xE4F4D0, 0xEDEDE8]
+static mr_mat_tinge : [u64; 12] = [25, 20, 70, 15, 80, 25, 25, 15, 45, 15, 50, 60]
+static mr_mat_pattern : [u64; 12] = [0, 1, 2, 5, 5, 3, 3, 1, 0, 4, 4, 2]
+-- The colour of each raw material, red dust to glimmer crystal.
+static mr_good_color : [u32; 12] = [0xB4482C, 0x4A4448, 0xC8A488, 0xE8D040, 0xF4F0E8, 0x707884, 0x5C9448, 0xF8F0F0, 0xB8E0F8, 0xD8E8F0, 0x585460, 0x7CF0D8]
+static mr_tints : [u32; 8] = [0xD9527E, 0xF08A2C, 0xF0C030, 0x3FA864, 0x1F9C98, 0x2F8FD8, 0x8A63C8, 0xE8E0D0]
+
+-- The upgrades: the knowledge each asks for and its two goods with their numbers.
+static mr_up_know : [u64; 6] = [16, 28, 50, 82, 118, 150]
+static mr_up_a : [u64; 6] = [5, 5, 5, 9, 3, 10]
+static mr_up_an : [u64; 6] = [4, 4, 4, 4, 4, 3]
+static mr_up_b : [u64; 6] = [1, 6, 2, 7, 1, 5]
+static mr_up_bn : [u64; 6] = [2, 4, 4, 2, 4, 4]
+
+-- The hollow of the lava field (x, z) lies in, MR_PITS for none; down there it is dark.
+proc mr_hollow_at(w: @MrWorld, x: f64, z: f64) -> u64 in any
+    for i in 0 .. MR_PITS do
+        if not mr_far(x, z, w.pit_x[i], w.pit_z[i], w.pit_r[i] * MR_HOLLOW) then return i end
+    end
+    return MR_PITS
+end
+
+-- Whether every find before n lies at least d metres from (x, z).
+proc mr_finds_clear(n: u64, x: f64, z: f64, d: f64) -> bool in any
+    for i in 0 .. n do
+        if not mr_far(x, z, mr_find[i].x, mr_find[i].z, d) then return false end
+    end
+    return true
+end
+
+-- Lays find i of a kind somewhere in a region; near says to look close around the base first, for the first steps.
+proc mr_find_lay(w: @MrWorld, r: @MrRng, i: u64, kind: u64, reg: u64, near: bool) in any
+    f = &mr_find[i]
+    f.kind <- kind
+    var x = 0.0
+    var z = 0.0
+    if near then
+        for t in 0 .. 200 do
+            a = mr_range(r, 0.0, MR_TAU)
+            d = mr_range(r, 56.0, 150.0)
+            x <- w.base_x + mr_sin(a) * d
+            z <- w.base_z + mr_cos(a) * d
+            if mr_way_fits(w, x, z, 1, 0.9) and mr_finds_clear(i, x, z, MR_FINDS_APART) then
+                f.x <- x
+                f.z <- z
+                return
+            end
+        end
+    end
+    for t in 0 .. 60 do
+        if not mr_place_in(w, r, reg, mr_reg_level[reg], 56.0, &x, &z) then break end
+        f.x <- x
+        f.z <- z
+        if mr_finds_clear(i, x, z, MR_FINDS_APART) then return end
+    end
+    mr_finds_lost += 1
+end
+
+-- Lays find i, a glimmer crystal, on the floor of a hollow.
+proc mr_find_deep(w: @MrWorld, r: @MrRng, i: u64, n: u64) in any
+    f = &mr_find[i]
+    f.kind <- MR_GD_GLOW
+    for t in 0 .. 900 do
+        k = (n + t / 200) % MR_PITS
+        a = mr_range(r, 0.0, MR_TAU)
+        d = w.pit_r[k] * mr_range(r, 0.0, 0.62)
+        x = w.pit_x[k] + mr_sin(a) * d
+        z = w.pit_z[k] + mr_cos(a) * d
+        -- A floor the rover reaches from the start is looked for first, then one its climbing gear reaches.
+        v = mr_way_at(x, z)
+        if v == 0 or (v > 1 and t < 600) or not mr_finds_clear(i, x, z, 2.2) or mr_push_out(w, x, z, mr_ground(w, x, z), 0.6, 0.0) then continue end
+        f.x <- x
+        f.z <- z
+        return
+    end
+    mr_find_lay(w, r, i, MR_GD_GLOW, MR_R_LAVA, false)
+end
+
+-- Lays every find of a world whose ways are known; mr_finds_lost counts those that found no place of their own.
+proc mr_finds_make(w: @MrWorld) in any
+    var r: MrRng
+    mr_stream(&r, w.seed, MR_S_FINDS)
+    mr_finds_lost <- 0
+    var i: u64 = 0
+    for reg in 0 .. MR_REGIONS do
+        for g in 0 .. MR_GOODS do
+            for n in 0 .. mr_lay[reg * MR_GOODS + g] do
+                if g == MR_GD_GLOW then mr_find_deep(w, &r, i, n) else mr_find_lay(w, &r, i, g, reg, reg == MR_R_PLAIN and n < 4) end
+                i += 1
+            end
+        end
+    end
+    mr_stream(&r, w.seed, MR_S_KEEPS)
+    for k in 0 .. MR_KEEPS_LAND do mr_find_lay(w, &r, MR_SPOTS_GOOD + k, MR_GOODS + k, k / 4, false) end
+end
+
+-- Whether find i lies there on a day.
+proc mr_find_there(i: u64, day: u64) -> bool in any
+    return mr_g[mr_find_word(i)] <= day
+end
+
+-- The word of the table that holds from which day on find i lies there.
+proc mr_find_word(i: u64) -> u64 in any
+    if i < MR_FINDS or mr_cave_now == 0 then return MR_G_TAKEN + i end
+    return MR_G_DEEP + (mr_cave_now - 1) * MR_DEEP_FINDS + i - MR_FINDS
+end
+
+-- The finds that can be met where the figure is, the first and the one behind the last: the land's, or in a cave its own.
+proc mr_finds_from() -> u64 in any
+    if mr_cave_now != 0 then return MR_FINDS end
+    return 0
+end
+
+proc mr_finds_to() -> u64 in any
+    if mr_cave_now != 0 then return MR_FINDS + MR_DEEP_FINDS end
+    return MR_FINDS
+end
+
+-- The nearest find within d metres of (x, z) on a day, MR_NONE for none.
+proc mr_find_near(x: f64, z: f64, d: f64, day: u64) -> u64 in any
+    var best = d * d
+    var at = MR_NONE
+    for i in mr_finds_from() .. mr_finds_to() do
+        dx = mr_find[i].x - x
+        dz = mr_find[i].z - z
+        e = dx * dx + dz * dz
+        if e < best and mr_find_there(i, day) then
+            best <- e
+            at <- i
+        end
+    end
+    return at
+end
+
+proc mr_up_has(k: u64) -> bool in any
+    return mr_bit(MR_G_UPS, k)
+end
+
+proc mr_cargo_room() -> u64 in any
+    var n = MR_CARGO_BASE
+    if mr_up_has(MR_UP_BASKET) then n += MR_CARGO_MORE end
+    if mr_up_has(MR_UP_BASKET2) then n += MR_CARGO_MORE end
+    return n
+end
+
+-- Picks find i up on a day into the cargo.
+proc mr_pick(w: @MrWorld, i: u64, day: u64) -> u64 in any
+    if i >= mr_finds_to() or not mr_find_there(i, day) then return MR_P_NOTHING end
+    f = &mr_find[i]
+    if (f.kind == MR_GD_GLOW or i >= MR_FINDS) and not mr_up_has(MR_UP_LIGHTS) then return MR_P_DARK end
+    n = mr_g[MR_G_CARGO_N]
+    if n >= mr_cargo_room() then return MR_P_FULL end
+    mr_g[MR_G_CARGO + n] <- f.kind
+    mr_g[MR_G_CARGO_N] <- n + 1
+    mr_bit_set(MR_G_SEEN, f.kind)
+    var again = MR_NEVER
+    if f.kind < MR_GOODS then
+        again <- day + MR_REGROW
+        if i >= MR_FINDS then again <- day + MR_DEEP_REGROW end
+    end
+    mr_g[mr_find_word(i)] <- again
+    mr_g[MR_G_DID + MR_DID_PICK] += 1
+    return MR_P_TAKEN
+end
+
+-- Takes the last piece out of the cargo into the store or onto the shelf; its kind, MR_NONE when the cargo is empty.
+proc mr_unload() -> u64 in any
+    n = mr_g[MR_G_CARGO_N]
+    if n == 0 then return MR_NONE end
+    k = mr_g[MR_G_CARGO + n - 1]
+    mr_g[MR_G_CARGO_N] <- n - 1
+    mr_g[MR_G_CARGO + n - 1] <- 0
+    mr_g[MR_G_BROUGHT] += 1
+    if k < MR_GOODS then
+        mr_store_add(k, 1)
+    else
+        if not mr_bit(MR_G_SHELF, k - MR_GOODS) then mr_know_add(MR_KNOW_KEEP) end
+        mr_bit_set(MR_G_SHELF, k - MR_GOODS)
+    end
+    return k
+end
+
+-- Sends the scanner's pulse out from (x, z): the finds within reach metres into mr_scan_hit; their number.
+proc mr_scan(x: f64, z: f64, reach: f64, day: u64) -> u64 in any
+    mr_scan_x <- x
+    mr_scan_z <- z
+    mr_scan_t <- MR_SCAN_SECS
+    mr_scan_n <- 0
+    for i in mr_finds_from() .. mr_finds_to() do
+        if mr_scan_n >= MR_SCAN_HITS then break end
+        if mr_find_there(i, day) and not mr_far(x, z, mr_find[i].x, mr_find[i].z, reach) then
+            mr_scan_hit[mr_scan_n] <- i
+            mr_scan_n += 1
+        end
+    end
+    mr_g[MR_G_DID + MR_DID_SCAN] += 1
+    return mr_scan_n
+end
+
+-- Where line i of four of a layer of a good's lines stands, from 0 to 100; a good has the same lines in every world.
+proc mr_line_at(good: u64, layer: u64, i: u64) -> f64 in any
+    var r: MrRng
+    mr_stream_of(&r, 1, MR_S_LINES, good * 3 + layer)
+    var x = 0.0
+    for k in 0 ..= i do x <- mr_range(&r, 4.0, 22.0) + k as f64 * 25.0 end
+    return x
+end
+
+-- Puts a sample of a good under the lens: each layer starts aside, left or right.
+proc mr_probe_begin(seed: u64, good: u64) in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_PROBE, good << 16 | (mr_g[MR_G_BROUGHT] & 0xFFFF))
+    p = &mr_probe
+    p.good <- good
+    p.layer <- 0
+    p.hold <- 0.0
+    p.on <- true
+    for i in 0 .. 3 do
+        p.off[i] <- mr_range(&r, 14.0, 38.0)
+        if mr_next(&r) & 1 == 0 then p.off[i] <- -p.off[i] end
+    end
+end
+
+-- Slides the layer that moves by d.
+proc mr_probe_move(d: f64) in any
+    p = &mr_probe
+    if p.on then p.off[p.layer] <- mr_clampf(p.off[p.layer] + d, -50.0, 50.0) end
+end
+
+-- Passes secs seconds of the analysis: a layer that lies right for a moment snaps in and the next one moves; true once all three lie right, and a good analysed for the first time gives its knowledge.
+proc mr_probe_step(secs: f64) -> bool in any
+    p = &mr_probe
+    if not p.on then return false end
+    if mr_absf(p.off[p.layer]) > 1.6 then
+        p.hold <- 0.0
+        return false
+    end
+    p.hold += secs
+    if p.hold < 0.3 then return false end
+    p.off[p.layer] <- 0.0
+    p.hold <- 0.0
+    p.layer += 1
+    if p.layer < 3 then return false end
+    p.on <- false
+    if not mr_bit(MR_G_KNOWN, p.good) then
+        mr_bit_set(MR_G_KNOWN, p.good)
+        mr_know_add(MR_KNOW_GOOD)
+    end
+    return true
+end
+
+-- A good in the store that was never analysed, MR_NONE for none.
+proc mr_good_new() -> u64 in any
+    for g in 0 .. MR_GOODS do
+        if mr_g[MR_G_STORE + g] > 0 and not mr_bit(MR_G_KNOWN, g) then return g end
+    end
+    return MR_NONE
+end
+
+-- The building material two goods make, MR_NONE for none.
+proc mr_mat_of(a: u64, b: u64) -> u64 in any
+    for m in 0 .. MR_MATS do
+        if (mr_pair_a[m] == a and mr_pair_b[m] == b) or (mr_pair_a[m] == b and mr_pair_b[m] == a) then return m end
+    end
+    return MR_NONE
+end
+
+-- The heat a building material wants in a world: 0 cold, 1 warm, 2 hot.
+proc mr_heat_of(seed: u64, m: u64) -> u64 in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_BOOK, m)
+    return mr_next(&r) % 3
+end
+
+-- The colour a building material has in a world.
+proc mr_color_of(seed: u64, m: u64) -> u32 in any
+    var r: MrRng
+    mr_stream_of(&r, seed, MR_S_BOOK, 64 + m)
+    t = mr_tints[mr_next(&r) % 8]
+    a = mr_mat_color[m]
+    k = mr_mat_tinge[m] as u32
+    var c: u32 = 0
+    for i in 0 .. 3 do
+        s = (i * 8) as u32
+        c <- c | ((((a >> s) & 0xFF) * (100 - k) + ((t >> s) & 0xFF) * k) / 100) << s
+    end
+    return c
+end
+
+-- The building material a useless pair hints at: one not yet known that takes one of the two, whose other good was found before if there is such a one; MR_NONE when neither has a secret left.
+proc mr_hint_for(a: u64, b: u64) -> u64 in any
+    var some = MR_NONE
+    for m in 0 .. MR_MATS do
+        if mr_bit(MR_G_MATS, m) then continue end
+        p = mr_pair_a[m]
+        q = mr_pair_b[m]
+        if p != a and p != b and q != a and q != b then continue end
+        if mr_bit(MR_G_SEEN, p) and mr_bit(MR_G_SEEN, q) then return m end
+        if some == MR_NONE then some <- m end
+    end
+    return some
+end
+
+-- Whether a good may go into the oven: analysed and in the store.
+proc mr_sample_ready(g: u64) -> bool in any
+    return g < MR_GOODS and mr_bit(MR_G_KNOWN, g) and mr_g[MR_G_STORE + g] > 0
+end
+
+-- Bakes a sample of two goods at a heat of 0 to 2; a try costs a piece of each and nothing else, and what missed leaves a hint in mr_bake_mat.
+proc mr_bake(seed: u64, a: u64, b: u64, heat: u64) -> u64 in any
+    mr_bake_mat <- MR_NONE
+    if a == b then return MR_TR_SAME end
+    if not mr_sample_ready(a) or not mr_sample_ready(b) then return MR_TR_MISSING end
+    mr_g[MR_G_STORE + a] -= 1
+    mr_g[MR_G_STORE + b] -= 1
+    mr_bit_set(MR_G_TRIED + a, b)
+    mr_bit_set(MR_G_TRIED + b, a)
+    m = mr_mat_of(a, b)
+    if m == MR_NONE then
+        mr_bake_mat <- mr_hint_for(a, b)
+        if mr_bake_mat != MR_NONE then mr_bit_set(MR_G_HINTS, mr_bake_mat) end
+        return MR_TR_NOTHING
+    end
+    mr_bake_mat <- m
+    mr_bit_set(MR_G_HINTS, m)
+    if mr_bit(MR_G_MATS, m) then return MR_TR_KNOWN end
+    mr_bit_set(MR_G_HEATS + m, heat)
+    want = mr_heat_of(seed, m)
+    if heat < want then return MR_TR_COLD end
+    if heat > want then return MR_TR_HOT end
+    mr_bit_set(MR_G_MATS, m)
+    mr_know_add(MR_KNOW_MAT)
+    return MR_TR_NEW
+end
+
+-- Whether the knowledge for an upgrade is there.
+proc mr_up_open(k: u64) -> bool in any
+    return mr_g[MR_G_KNOW] >= mr_up_know[k]
+end
+
+-- Whether an upgrade can be built now.
+proc mr_up_can(k: u64) -> bool in any
+    return mr_up_open(k) and not mr_up_has(k) and mr_g[MR_G_STORE + mr_up_a[k]] >= mr_up_an[k] and mr_g[MR_G_STORE + mr_up_b[k]] >= mr_up_bn[k]
+end
+
+proc mr_up_build(k: u64) -> bool in any
+    if not mr_up_can(k) then return false end
+    mr_g[MR_G_STORE + mr_up_a[k]] -= mr_up_an[k]
+    mr_g[MR_G_STORE + mr_up_b[k]] -= mr_up_bn[k]
+    mr_bit_set(MR_G_UPS, k)
+    mr_ups_use()
+    return true
+end
+
+-- The climb the rover has now, 1 to 3.
+proc mr_level_now() -> u64 in any
+    if mr_up_has(MR_UP_GEAR) then return 3 end
+    if mr_up_has(MR_UP_GRIP) then return 2 end
+    return 1
+end
+
+-- Hands the upgrades to the movement: the rise the rover climbs.
+proc mr_ups_use() in any
+    mr_climb <- mr_climb_of(mr_level_now())
+end
+
+-- Whether the rover is ready for a region; none is ever closed, but going there unprepared takes a lot of energy.
+proc mr_region_open(reg: u64) -> bool in any
+    match reg
+    case MR_R_DELTA then return mr_up_has(MR_UP_GRIP)
+    case MR_R_RIDGES then return mr_up_has(MR_UP_GEAR)
+    case MR_R_LAVA then return mr_up_has(MR_UP_LIGHTS)
+    case MR_R_ICE then return mr_up_has(MR_UP_HEAT)
+    else return true
+    end
+    return true
+end

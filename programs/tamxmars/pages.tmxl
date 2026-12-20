@@ -1,0 +1,635 @@
+-- TamX Mars' pages: the title and the menus, the three worlds, the rover's name, the morning, the board, the lab with its lens, its oven, its book, the rover's parts and the shelf, building, the events that ask for an answer, the map and the notebook. One procedure lays a page out and draws it; keys, pointer and fingers all press the same fields, and what needs a service is only wished for, so the host tests play through every page.
+
+use "screens.tmxl"
+
+-- What a field does, with its number; 18 is MR_A_CLOSE.
+const MR_A_NONE: u64 = 0
+const MR_A_PAGE: u64 = 1
+const MR_A_BACK: u64 = 2
+const MR_A_CONTINUE: u64 = 3
+const MR_A_QUIT: u64 = 4
+const MR_A_SLOT: u64 = 5
+const MR_A_AWAY: u64 = 6
+const MR_A_AWAY_YES: u64 = 7
+const MR_A_SET: u64 = 8
+const MR_A_RESUME: u64 = 9
+const MR_A_SAVE: u64 = 10
+const MR_A_LEAVE: u64 = 11
+const MR_A_TUNE: u64 = 12
+const MR_A_LANG: u64 = 13
+const MR_A_SUIT: u64 = 14
+const MR_A_NAME: u64 = 15
+const MR_A_BEGIN: u64 = 16
+const MR_A_TAB: u64 = 17
+const MR_A_ITEM: u64 = 19
+const MR_A_GOAL: u64 = 20
+const MR_A_LENS: u64 = 21
+const MR_A_GLASS: u64 = 22
+const MR_A_GOOD: u64 = 23
+const MR_A_HEAT: u64 = 24
+const MR_A_BAKE: u64 = 25
+const MR_A_FIT: u64 = 26
+const MR_A_PART: u64 = 27
+const MR_A_MAT: u64 = 28
+const MR_A_BUILD: u64 = 29
+const MR_A_ANSWER: u64 = 30
+const MR_A_GO_ON: u64 = 31
+const MR_A_FLIP: u64 = 32
+const MR_A_CARD: u64 = 33
+
+-- The settings' rows.
+const MR_SE_VOLUME: u64 = 0
+const MR_SE_EFFECTS: u64 = 1
+const MR_SE_MOUSE: u64 = 2
+const MR_SE_LANG: u64 = 3
+const MR_SE_SUIT: u64 = 4
+
+-- What the pages wish of the program: to end, to load a slot, to begin a world in one, to delete one, to save, to leave the stay, to sleep.
+const MR_WI_NONE: u64 = 0
+const MR_WI_QUIT: u64 = 1
+const MR_WI_LOAD: u64 = 2
+const MR_WI_NEW: u64 = 3
+const MR_WI_DELETE: u64 = 4
+const MR_WI_SAVE: u64 = 5
+const MR_WI_LEAVE: u64 = 6
+const MR_WI_SLEEP: u64 = 7
+
+const MR_LB_LENS: u64 = 0
+const MR_LB_OVEN: u64 = 1
+const MR_LB_BOOK: u64 = 2
+const MR_LB_ROVER: u64 = 3
+const MR_LB_SHELF: u64 = 4
+const MR_LB_TABS: u64 = 5
+const MR_NO_MAP: u64 = 0
+const MR_NO_JOBS: u64 = 1
+const MR_NO_GOODS: u64 = 2
+const MR_NO_BOOK: u64 = 3
+const MR_NO_SHELF: u64 = 4
+const MR_NO_SEEN: u64 = 5
+const MR_NO_TABS: u64 = 6
+-- The seconds the oven works, and the points of the map's picture.
+const MR_OVEN_SECS: f64 = 2.4
+const MR_CHART: u64 = 256
+
+-- What each of the three files holds: how reading it went, its day, its houses, its suit and its rover's name, and of each house the building material of its walls and 1.
+record MrSlotNote
+    kept   : u64
+    day    : u64
+    houses : u64
+    suit   : u64
+    seed   : u64
+    name   : [u8; 12]
+    name_n : u64
+    wall   : [u64; 10]
+end
+
+static mr_slot_at : [MrSlotNote; 3]
+static mr_wish : u64
+static mr_wish_arg : u64
+static mr_prefs_new : bool
+-- The pages to go back to, the slot a question or a name is about, and whether the name is for a world that is already there.
+static mr_page_back : u64 = 2
+static mr_page_slot : u64
+static mr_name_late : bool
+static mr_typed : [u8; 12]
+static mr_typed_n : u64
+-- Whether the name is one of the suggestions, which the first letter typed replaces.
+static mr_typed_lent : bool
+-- The tabs open and what is chosen in each.
+static mr_lab_tab : u64
+static mr_note_tab : u64
+static mr_it_good : u64
+static mr_it_mat : u64
+static mr_it_keep : u64
+static mr_it_up : u64
+static mr_it_job : u64 = 3
+static mr_it_seen : u64
+-- The event, the night or the story job mr_seen_at found.
+static mr_seen_k : u64
+-- The lens: the good just understood with the knowledge it gave, MR_NONE for none, how long that stands, and how fast the keys slide.
+static mr_lens_got : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_lens_gain : u64
+static mr_lens_t : f64
+static mr_lens_speed : f64
+static mr_lens_drag : bool
+static mr_lens_x : i64
+static mr_lens_w : u64 = 100
+static mr_lens_moved : f64
+static mr_lens_left : bool
+static mr_lens_right : bool
+-- The oven: its two goods, its heat, the seconds it still works, and what came out with the good or the hint.
+static mr_ov_a : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_ov_b : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_ov_heat : u64 = 1
+static mr_ov_t : f64
+static mr_ov_said : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_ov_mat : u64
+-- Building: the module, the part and the material chosen.
+static mr_bd_m : u64
+static mr_bd_p : u64
+static mr_bd_mat : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_bd_turn : f64
+-- The event's answer given, MR_NONE while it waits, and what it was and gave.
+static mr_ans : u64 = 0xFFFFFFFFFFFFFFFF
+static mr_ans_k : u64
+-- The morning's news: the night's event or MR_NONE, and whether the morning was slept into.
+static mr_mo_night : u64 = 0xFFFFFFFFFFFFFFFF
+-- The map's picture.
+static mr_chart : [u32; 65536]
+-- The widest a kind's picture is drawn, and the columns of the picture its pixels lie between.
+const MR_PIC_MOST: u64 = 1024
+static mr_pic_l : [u64; 1024]
+static mr_pic_r : [u64; 1024]
+-- The sheet of the page and the room inside it.
+static mr_sht : MrRect
+static mr_bod : MrRect
+static mr_ra : MrRect
+static mr_rd : MrRect
+static mr_gx : u64
+static mr_gy0 : u64
+static mr_gcols : u64
+static mr_gside : u64
+
+static mr_lab_sign : [u64; 5] = [6, 7, 3, 8, 4]
+static mr_note_sign : [u64; 6] = [0, 1, 2, 3, 4, 5]
+static mr_lab_word : [u64; 5] = [MR_W_TAB_LENS, MR_W_TAB_OVEN, MR_W_TAB_BOOK, MR_W_TAB_ROVER, MR_W_TAB_SHELF]
+static mr_note_word : [u64; 6] = [MR_W_TAB_MAP, MR_W_TAB_JOBS, MR_W_TAB_GOODS, MR_W_TAB_BOOK, MR_W_TAB_SHELF, MR_W_TAB_SEEN]
+static mr_heat_color : [u32; 3] = [0x6CB4F0, 0xF0B050, 0xF06848]
+static mr_layer_color : [u32; 3] = [0xFF8A6C, 0x6CD0F0, 0xFFD27A]
+
+-- Notes what a slot's file says, for the page of the three worlds.
+proc mr_slot_note(slot: u64, kept: u64, s: @MrSave, g: @u64) in any
+    n = &mr_slot_at[slot]
+    n.kept <- kept
+    n.houses <- 0
+    n.name_n <- 0
+    if kept != MR_SV_GOOD then return end
+    n.day <- s.day
+    n.suit <- s.suit % MR_SUITS
+    n.seed <- s.seed
+    for m in 0 .. MR_MODS do
+        n.wall[m] <- 0
+        if s.format > 1 and g[MR_G_BUILT + m] != 0 then
+            n.houses += 1
+            n.wall[m] <- g[MR_G_PARTS + m * 3]
+        end
+    end
+    if s.format < 2 then return end
+    for i in 0 .. MR_NAME_MOST do
+        c = (g[MR_G_NAME + i / 8] >> (i % 8 * 8)) as u8
+        if c < 32 or (c > 126 and c < 161) then break end
+        n.name[i] <- c
+        n.name_n <- i + 1
+    end
+end
+
+-- The first slot without a file, MR_SLOTS when all are taken.
+proc mr_slot_free() -> u64 in any
+    for k in 0 .. MR_SLOTS do
+        if mr_slot_at[k].kept == MR_SV_NONE then return k end
+    end
+    return MR_SLOTS
+end
+
+-- Opens a page; what was chosen on the last one is forgotten.
+proc mr_page_open(p: u64) in any
+    mr_page <- p
+    mr_pick_to(MR_A_NONE, 0)
+    mr_lens_drag <- false
+    mr_lens_left <- false
+    mr_lens_right <- false
+    if p != MR_PG_BUILD then mr_try_m <- MR_NONE end
+end
+
+-- Goes back to the land, or to the title when no stay runs.
+proc mr_page_close() in any
+    if mr_stay_on then mr_page_open(MR_PG_PLAY) else mr_page_open(MR_PG_TITLE) end
+end
+
+proc mr_wish_for(what: u64, arg: u64) in any
+    mr_wish <- what
+    mr_wish_arg <- arg
+end
+
+proc mr_page_sound() in any
+    mr_fx_play(MR_FX_PAGE, 92 + (mr_flds % 3) * 8, 120, 128)
+end
+
+proc mr_press_sound() in any
+    mr_fx_play(MR_FX_BLIP, 110, 110, 128)
+end
+
+-- The lab as one comes in: what was carried is unloaded, and the tab is the one with something to do.
+proc mr_lab_open(w: @MrWorld) in any
+    if mr_lab_wants() then mr_lab_unload(w) end
+    mr_lens_got <- MR_NONE
+    mr_ov_said <- MR_NONE
+    mr_ov_t <- 0.0
+    mr_lab_tab <- MR_LB_LENS
+    if mr_good_new() == MR_NONE and mr_oven_ready() then mr_lab_tab <- MR_LB_OVEN end
+    for k in 0 .. MR_JOBS do
+        if mr_task(k)[MR_J_KIND] == MR_JK_SORT and not mr_job_done(k) then mr_lab_tab <- MR_LB_LENS end
+    end
+    mr_page_open(MR_PG_LAB)
+    mr_pick_to(MR_A_TAB, mr_lab_tab)
+    mr_lens_begin(w)
+end
+
+-- Puts the next good never analysed under the lens by itself.
+proc mr_lens_begin(w: @MrWorld) in any
+    g = mr_good_new()
+    if mr_probe.on or g == MR_NONE then return end
+    mr_lens_got <- MR_NONE
+    mr_probe_begin(w.seed, g)
+end
+
+-- The page of a place to build: a part still missing is chosen, and a material that suits.
+proc mr_build_open(m: u64) in any
+    mr_bd_m <- m
+    mr_bd_p <- 0
+    for p in 0 .. 3 reverse do
+        if mr_part(m, p) == 0 then mr_bd_p <- p end
+    end
+    mr_bd_mat <- MR_NONE
+    mr_bd_turn <- 0.0
+    for pass in 0 .. 2 do
+        for k in 0 .. MR_MATS do
+            if mr_bd_mat != MR_NONE or not mr_bit(MR_G_MATS, k) then continue end
+            if pass == 1 or (mr_mat_strength[k] == mr_mod_likes[m] and mr_part_can(m, mr_bd_p, k)) then mr_bd_mat <- k end
+        end
+    end
+    mr_page_open(MR_PG_BUILD)
+    if mr_bd_mat != MR_NONE then mr_pick_to(MR_A_MAT, mr_bd_mat) end
+    mr_build_try()
+end
+
+-- Tries the material chosen on the house in the land.
+proc mr_build_try() in any
+    mr_try_m <- MR_NONE
+    if mr_bd_mat == MR_NONE or not mr_mod_open(mr_bd_m) or mr_part(mr_bd_m, mr_bd_p) == mr_bd_mat + 1 then return end
+    mr_try_m <- mr_bd_m
+    mr_try_p <- mr_bd_p
+    mr_try_mat <- mr_bd_mat
+end
+
+proc mr_event_open() in any
+    mr_ans <- MR_NONE
+    mr_ans_k <- mr_ev_now
+    mr_page_open(MR_PG_EVENT)
+end
+
+proc mr_notes_open(tab: u64) in any
+    mr_note_tab <- tab
+    if tab == MR_NO_MAP then mr_chart_make(&mr_world) end
+    mr_page_open(MR_PG_NOTES)
+    mr_pick_to(MR_A_TAB, tab)
+end
+
+-- Does what E does where the figure stands; true when the key is used up, so that the movement does not take it too.
+proc mr_do_use(w: @MrWorld) -> bool in any
+    match mr_here(w)
+    case MR_H_RULE then
+        kind = mr_here_at
+        j = mr_use_at
+        if kind == MR_U_JOB and mr_task(j)[MR_J_KIND] == MR_JK_PHOTO then
+            mr_snap_next <- true
+            mr_photo_what <- mr_task(j)[MR_J_WHAT]
+            mr_fx_play(MR_FX_PHOTO, 100, 150, 128)
+        end
+        return mr_use(w)
+    case MR_H_SPARK then mr_event_open()
+    case MR_H_LAB then mr_lab_open(w)
+    case MR_H_BOARD then
+        mr_it_job <- MR_GOAL_TALE
+        if mr_tale_now(mr_day) == MR_NONE then mr_it_job <- 0 end
+        mr_page_open(MR_PG_BOARD)
+    case MR_H_BUILD then mr_build_open(mr_here_at)
+    case MR_H_DOOR then mr_wish_for(MR_WI_SLEEP, 0)
+    case MR_H_MOUTH then
+        mr_cave_enter(w, mr_here_at)
+        mr_light <- 0.0
+        mr_fx_play(MR_FX_REST, 118, 90, 128)
+        return true
+    case MR_H_OUT then
+        mr_cave_leave(w)
+        mr_light <- 0.0
+        mr_fx_play(MR_FX_GUST, 110, 90, 128)
+        return true
+    case MR_H_WONDER then
+        mr_wonder_use(w)
+        mr_say_big_one(MR_W_CAVE + mr_room_kind, MR_W_WONDER + mr_room_kind)
+        return true
+    case MR_H_SIGN then
+        k = mr_sign_now()
+        mr_say_big_one(MR_NONE, MR_W_SIGN + k)
+        if mr_sign_note(k) then mr_fx_play(MR_FX_SPARK, 92, 110, 128) end
+        return true
+    case MR_H_STONES then
+        mr_say_big_one(MR_NONE, MR_W_STONES + mr_g[MR_G_STONES] - 1)
+        if mr_stones_open() then
+            mr_stones_lay()
+            mr_say(MR_W_STONE_LAID)
+            mr_fx_play(MR_FX_TAKE, 80, 130, 128)
+        end
+        return true
+    case MR_H_TABLE then
+        if not mr_feast_hour() then
+            mr_say(MR_W_FEAST_SOON)
+            return true
+        end
+        mr_feast_begin()
+        mr_page_open(MR_PG_FEAST)
+    else return false
+    end
+    mr_page_sound()
+    return true
+end
+
+-- The rover pulls the figure out of its cave by the rope.
+proc mr_rope(w: @MrWorld) in any
+    mr_cave_leave(w)
+    mr_light <- 0.0
+    mr_say(MR_W_ROPE)
+    mr_fx_play(MR_FX_COME, 100, 130, 128)
+end
+
+-- Draws a kind's picture s pixels wide; dark says that it was never seen.
+proc mr_pic_put(kind: u64, x: u64, y: u64, s: u64, dark: bool) in any
+    if not mr_show or s == 0 or x >= mr_ow or y >= mr_oh then return end
+    src = &mr_pic[kind * MR_PIC * MR_PIC]
+    wide = mr_leastu(mr_leastu(s, mr_ow - x), MR_PIC_MOST)
+    for dx in 0 .. wide do
+        mr_pic_l[dx] <- dx * MR_PIC / s
+        mr_pic_r[dx] <- (dx * 2 + 1) * MR_PIC / (2 * s)
+    end
+    for dy in 0 .. mr_leastu(s, mr_oh - y) do
+        up = &src[(dy * MR_PIC / s) * MR_PIC]
+        low = &src[((dy * 2 + 1) * MR_PIC / (2 * s)) * MR_PIC]
+        out = &mr_out[(y + dy) * mr_ow + x]
+        for dx in 0 .. wide do
+            c = up[mr_pic_l[dx]]
+            c1 = up[mr_pic_r[dx]]
+            c2 = low[mr_pic_l[dx]]
+            c3 = low[mr_pic_r[dx]]
+            -- Inside a face all four samples are one colour; only the edges are mixed.
+            if c == c1 and c == c2 and c == c3 then
+                if c == MR_PIC_NONE then continue end
+                if dark then out[dx] <- mr_mix(out[dx], 0x120C16, 176) else out[dx] <- c end
+                continue
+            end
+            var e = out[dx]
+            var n: u32 = 0
+            if c != MR_PIC_NONE then
+                e <- c
+                n += 1
+            end
+            if c1 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c1, 256 / n)
+            end
+            if c2 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c2, 256 / n)
+            end
+            if c3 != MR_PIC_NONE then
+                n += 1
+                e <- mr_mix(e, c3, 256 / n)
+            end
+            if dark then out[dx] <- mr_mix(out[dx], 0x120C16, n * 44) else out[dx] <- mr_mix(out[dx], e, n * 64) end
+        end
+    end
+end
+
+-- A sample of a building material: its colour with its pattern.
+proc mr_swatch(x: u64, y: u64, w: u64, h: u64, m: u64) in any
+    if not mr_show then return end
+    c = mr_mat_now[m]
+    low = mr_mix(c, 0x000000, 60)
+    high = mr_mix(c, 0xFFFFFF, 90)
+    mr_fill(x, y, w, h, c, 256)
+    s = mr_leastu(w, h) / 4
+    if s < 2 then return end
+    match mr_mat_pattern[m]
+    case 1 then
+        for j in 0 ..= h / s do
+            if j * s + 1 < h then mr_fill(x, y + j * s, w, 1 + s / 12, low, 256) end
+            for i in 0 ..= w / (2 * s) do
+                cx = i * 2 * s + (j & 1) * s
+                if cx < w and j * s < h then mr_fill(x + cx, y + j * s, 1 + s / 12, mr_leastu(s, h - j * s), low, 256) end
+            end
+        end
+    case 2 then
+        for j in 0 ..= h / s do
+            for i in 0 ..= w / s do
+                if (i + j) & 1 != 0 and i * s < w and j * s < h then mr_fill(x + i * s, y + j * s, mr_leastu(s, w - i * s), mr_leastu(s, h - j * s), high, 256) end
+            end
+        end
+    case 3 then
+        for i in 0 ..= w / s do
+            if i & 1 != 0 and i * s < w then mr_fill(x + i * s, y, mr_leastu(s, w - i * s), h, low, 256) end
+        end
+    case 4 then
+        for i in 0 .. 26 do
+            g = mr_stir(i * 7 + m)
+            var k = low
+            if g & 1 != 0 then k <- high end
+            mr_fill(x + (g >> 8) % (w - s / 2), y + (g >> 24) % (h - s / 2), s / 2, s / 2, k, 200)
+        end
+    case 5 then
+        for j in 0 .. h do
+            a = (h - j) * w / (h + 1) / 2
+            mr_fill(x + a + w / 8, y + j, w / 6, 1, 0xFFFFFF, 120)
+            mr_fill(x + a + w * 3 / 8, y + j, w / 14, 1, 0xFFFFFF, 120)
+        end
+    else
+    end
+    mr_rim(x, y, w, h, 0, 1, 0x140E18, 140)
+end
+
+proc mr_u_now() -> u64 in any
+    return mr_ui_of(mr_ow, mr_oh)
+end
+
+-- Begins a page's sheet of at most wide x tall letter pixels.
+proc mr_sheet_begin(wide: u64, tall: u64) in any
+    mr_sheet(mr_ow, mr_oh, mr_u_now(), wide, tall, &mr_sht)
+    mr_sheet_lay()
+end
+
+-- Begins a sheet of at most wide letter pixels that is as high as the room of high pixels it has to hold.
+proc mr_sheet_high(wide: u64, high: u64) in any
+    u = mr_u_now()
+    mr_sheet(mr_ow, mr_oh, u, wide, 400, &mr_sht)
+    mr_sht.h <- mr_leastu(high + 8 * u + 4, mr_oh - 4)
+    mr_sht.y <- (mr_oh - mr_sht.h) / 2
+    mr_sheet_lay()
+end
+
+proc mr_sheet_lay() in any
+    u = mr_u_now()
+    r = &mr_sht
+    mr_plate(r.x, r.y, r.w, r.h, 2 * u, MR_C_SHEET, 256)
+    mr_rim(r.x, r.y, r.w, r.h, 2 * u, 1, MR_C_EDGE, 200)
+    g = 4 * u + 2
+    mr_set_rect(&mr_bod, r.x + g, r.y + g, r.w - 2 * g, r.h - 2 * g)
+end
+
+-- A tab: the open one is filled with gold and its sign dark, so that nothing else looks like it; the cursor on any of them is a pale frame.
+proc mr_tab_put(x: u64, y: u64, w: u64, h: u64, i: u64, sign: u64, open: bool) in any
+    u = mr_u_now()
+    picked = mr_field(x, y, w, h, MR_A_TAB, i, true)
+    var ground = MR_C_CELL
+    var color = MR_C_QUIET
+    if picked then
+        ground <- MR_C_CELL_UP
+        color <- MR_C_TEXT
+    end
+    if open then
+        ground <- MR_C_CHOSEN
+        color <- MR_C_SHEET
+    end
+    mr_plate(x, y, w, h, u, ground, 256)
+    if picked then mr_rim(x, y, w, h, u, u, 0xFFFFFF, 256) end
+    var s: u64 = 1
+    while (s + 1) * 16 + 2 <= h and (s + 1) * 16 + 2 <= w do s += 1 end
+    mr_sign(x + (w - 16 * s) / 2, y + (h - 16 * s) / 2, sign, s, color, 256)
+end
+
+-- The head of a page with tabs, n of them with signs, and the button that closes; the name of the open tab stands beside them, or above the page's body where the head has no room for it.
+proc mr_head(signs: @u64, words: @u64, n: u64, open: u64) in any
+    u = mr_u_now()
+    b = &mr_bod
+    h = mr_row_h(u)
+    gap = u + 1
+    var tw = h + 8 * (u - 1)
+    if (tw + gap) * n + h > b.w then tw <- (b.w - h) / n - gap end
+    for i in 0 .. n do
+        mr_tab_put(b.x + i * (tw + gap), b.y, tw, h, i, signs[i], i == open)
+    end
+    mr_button_sign(b.x + b.w - h, b.y, h, h, MR_A_CLOSE, 0, true, MR_IC_CLOSE, false)
+    used = n * (tw + gap) + 4 * u
+    len = mr_word_len(words[open]) * 8 * u
+    if used + len + h + 4 * u <= b.w then
+        mr_word_one(b.x + used, b.y, b.w - used - h - 2 * u, h, words[open], u, MR_C_CHOSEN, MR_LEFT)
+        mr_body_cut(h + 4 * u + 2)
+    else
+        mr_body_cut(h + 3)
+        mr_word_one(b.x, b.y, b.w, 8 * u + 2, words[open], u, MR_C_CHOSEN, MR_LEFT)
+        mr_body_cut(8 * u + 5)
+    end
+end
+
+-- The head of a page with only a title and the button that closes.
+proc mr_head_plain(word: u64) in any
+    u = mr_u_now()
+    b = &mr_bod
+    h = mr_row_h(u)
+    mr_button_sign(b.x + b.w - h, b.y, h, h, MR_A_CLOSE, 0, true, MR_IC_CLOSE, false)
+    mr_word_one(b.x, b.y, b.w - h - 4 * u, h, word, u, MR_C_CHOSEN, MR_LEFT)
+    mr_body_cut(h + 4 * u)
+end
+
+proc mr_body_cut(h: u64) in any
+    mr_bod.y <- mr_bod.y + h
+    if mr_bod.h > h then mr_bod.h <- mr_bod.h - h else mr_bod.h <- 0 end
+end
+
+-- Lays n square cells into a room, as large as they can be up to most, from its upper left corner on.
+proc mr_grid(r: @MrRect, n: u64, most: u64) in any
+    k = mr_grid_fit(r.w, r.h, n, most)
+    mr_gcols <- k >> 32
+    mr_gside <- k & 0xFFFFFFFF
+    mr_gx <- r.x
+    mr_gy0 <- r.y
+end
+
+-- Gives what the grid left free beside it to the room that tells, where the two stand side by side.
+proc mr_share_rest() in any
+    u = mr_u_now()
+    if mr_rd.y != mr_ra.y then return end
+    x = mr_gx + mr_gcols * mr_gside + 7 * u
+    if x >= mr_rd.x then return end
+    mr_rd.w <- mr_rd.w + mr_rd.x - x
+    mr_rd.x <- x
+end
+
+-- The large picture of what is chosen at the top of the room that tells, where there is room for it; 0 for a find, else a building material and 1; the y below it.
+proc mr_tell_picture(kind: u64, mat: u64, dark: bool) -> u64 in any
+    u = mr_u_now()
+    d = &mr_rd
+    if d.h < 110 * u then return d.y end
+    side = mr_leastu(mr_leastu(d.w * 55 / 100, d.h * 42 / 100), 100 * u)
+    x = d.x + (d.w - side) / 2
+    if mat == 0 then
+        mr_pic_put(kind, x, d.y, side, dark)
+    else
+        mr_swatch(d.x, d.y, d.w, side * 3 / 5, mat - 1)
+        return d.y + side * 3 / 5 + 6 * u
+    end
+    return d.y + side + 4 * u
+end
+
+-- Cell i of the grid as a field: its ground, raised when it is the chosen one; gives the side inside it.
+proc mr_grid_cell(i: u64, act: u64, on: bool, chosen: bool, r: @MrRect) in any
+    gap = 1 + mr_u_now()
+    mr_set_rect(r, mr_gx + (i % mr_gcols) * mr_gside, mr_gy0 + (i / mr_gcols) * mr_gside, mr_gside - gap, mr_gside - gap)
+    picked = mr_field(r.x, r.y, r.w, r.h, act, i, on)
+    mr_cell(r.x, r.y, r.w, r.h, picked, on)
+    if chosen and not picked then mr_rim(r.x, r.y, r.w, r.h, mr_u_now(), mr_u_now(), MR_C_HERE, 256) end
+end
+
+-- The rows of a menu on their dark ground, in the middle of the window; the first at y.
+proc mr_rows_ground(y: u64, n: u64) in any
+    if not mr_show then return end
+    u = mr_u_now()
+    wide = mr_leastu(190 * u, mr_ow)
+    mr_panel(((mr_ow - wide) / 2) as i64, y as i64 - (4 * u) as i64, wide, n * mr_row_h(u) + 8 * u, 150)
+end
+
+-- Row k of a menu: the field over its whole width; its text's colour.
+proc mr_row(y: u64, k: u64, act: u64, arg: u64) -> u32 in any
+    u = mr_u_now()
+    wide = mr_leastu(182 * u, mr_ow)
+    h = mr_row_h(u)
+    picked = mr_field((mr_ow - wide) / 2, y + k * h, wide, h, act, arg, true)
+    if picked then
+        mr_fill((mr_ow - wide) / 2, y + k * h + u, wide, h - 2 * u, 0xFFD27A, 34)
+        return MR_C_CHOSEN
+    end
+    return MR_C_QUIET
+end
+
+proc mr_row_word(y: u64, k: u64, act: u64, arg: u64, word: u64) in any
+    u = mr_u_now()
+    color = mr_row(y, k, act, arg)
+    wide = mr_leastu(182 * u, mr_ow)
+    mr_word_one((mr_ow - wide) / 2, y + k * mr_row_h(u), wide, mr_row_h(u), word, u, color, MR_MID)
+end
+
+-- A row with a name at the left and, from the middle on, what it is set to.
+proc mr_row_value(y: u64, k: u64, act: u64, arg: u64, word: u64) -> u64 in any
+    u = mr_u_now()
+    color = mr_row(y, k, act, arg)
+    left = mr_ow / 2 - 84 * u
+    mr_word_one(left, y + k * mr_row_h(u), 92 * u, mr_row_h(u), word, u, color, MR_LEFT)
+    return mr_ow / 2 + 14 * u
+end
+
+-- The ten steps of a volume.
+proc mr_steps(x: u64, y: u64, v: u64, color: u32) in any
+    u = mr_u_now()
+    top = y + (mr_row_h(u) - 8 * u) / 2
+    for i in 0 .. 10 do
+        var lit: u32 = 70
+        if i < v then lit <- 256 end
+        mr_fill(x + i * 6 * u, top, 4 * u, 8 * u, color, lit)
+    end
+end
+
+proc mr_help_lines() in any
+    u = mr_u_now()
+    if mr_help_room(mr_ow, mr_oh, u) < 20 or mr_touch_on or not mr_show then return end
+    mid = (mr_ow / 2) as i64
+    mr_write_mid(mid, mr_oh as i64 - 30, MR_W_KEYS_1, 1, MR_C_TEXT, 230)
+    mr_write_mid(mid, mr_oh as i64 - 16, MR_W_KEYS_2, 1, MR_C_TEXT, 230)
+end

@@ -1,0 +1,203 @@
+-- TamX Mars' places on the screen: the letters' size, the title over its menu, the compass, the clock, energy and cargo, hints and messages, the fingers' buttons, the sheets of the pages with their tabs, and how a page's room is shared; pure functions of the window's size, so mars_test.tmxl can try them on a phone's window and a PC's.
+
+const MR_HELP_LETTERS: u64 = 68
+-- The buttons for fingers: the use of what is near with the jump beside it, the scanner and the rover's call above them, and at the top right the notebook and the menu; the left half is the ground for walking.
+const MR_B_USE: u64 = 0
+const MR_B_JUMP: u64 = 1
+const MR_B_SCAN: u64 = 2
+const MR_B_CALL: u64 = 3
+const MR_B_BOOK: u64 = 4
+const MR_B_MENU: u64 = 5
+const MR_BUTTONS: u64 = 6
+-- The least side of something a finger presses, in pixels of the smallest windows.
+const MR_FINGER: u64 = 28
+
+-- A rectangle of the window.
+record MrRect
+    x : u64
+    y : u64
+    w : u64
+    h : u64
+end
+
+proc mr_set_rect(r: @MrRect, x: u64, y: u64, w: u64, h: u64) in any
+    r.x <- x
+    r.y <- y
+    r.w <- w
+    r.h <- h
+end
+
+-- The size of a letter's pixel: 1 on a small window, 2 from 900 x 560 pixels on, 3 on a large screen.
+proc mr_ui_of(w: u64, h: u64) -> u64 in any
+    if w >= 1800 and h >= 1000 then return 3 end
+    if w >= 900 and h >= 560 then return 2 end
+    return 1
+end
+
+-- Whether the window is as narrow as a phone's held upright.
+proc mr_narrow(w: u64) -> bool in any
+    return w < 420
+end
+
+-- The height of a row or a button at a letter size, high enough for a finger on a phone.
+proc mr_row_h(u: u64) -> u64 in any
+    if u <= 1 then return MR_FINGER end
+    return 8 * u + 18
+end
+
+-- The largest letter size up to most at which n letters fit in share hundredths of the width.
+proc mr_fit(n: u64, most: u64, w: u64, share: u64) -> u64 in any
+    var s = most
+    while s > 1 and n * 8 * s > w * share / 100 do s -= 1 end
+    return s
+end
+
+-- The room at the bottom for the help: two lines where they fit, none where they would not.
+proc mr_help_room(w: u64, h: u64, u: u64) -> u64 in any
+    if MR_HELP_LETTERS * 8 > w or h < 300 then return 6 end
+    if u > 1 then return 40 end
+    return 30
+end
+
+-- A menu's first row: a little under the middle, higher where its last row would reach the help.
+proc mr_menu_top(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    tall = items * mr_row_h(u)
+    limit = h - mr_help_room(w, h, u)
+    var top = h * 46 / 100
+    if top + tall > limit then
+        if limit > tall then top <- limit - tall else top <- 0 end
+    end
+    return top
+end
+
+-- The title's letter size over a menu of items: as large as the width and the room above the menu allow.
+proc mr_title_size(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    var s = mr_fit(9, 9, w, 84)
+    top = mr_menu_top(w, h, u, items)
+    while s > 2 and h / 12 + 10 * s + 16 * u > top do s -= 1 end
+    return s
+end
+
+proc mr_title_y(w: u64, h: u64, u: u64, items: u64) -> u64 in any
+    s = mr_title_size(w, h, u, items)
+    top = mr_menu_top(w, h, u, items)
+    need = 10 * s + 16 * u
+    if h / 8 + need <= top then return h / 8 end
+    if need < top then return (top - need) / 2 end
+    return 2
+end
+
+-- The compass: a strip at the top in the middle, below the energy on a narrow window.
+proc mr_compass(w: u64, h: u64, u: u64, r: @MrRect) in any
+    var wide = w * 34 / 100
+    if wide > 190 * u then wide <- 190 * u end
+    -- Between the energy at the left and as much room at the right.
+    if w > 400 * u and wide > w - 328 * u then wide <- w - 328 * u end
+    r.y <- 6 * u
+    if mr_narrow(w) then
+        wide <- w * 70 / 100
+        -- Below the fingers' notebook and menu.
+        s = mr_button_size(w, h)
+        r.y <- s / 6 + s * 2 / 3 + 6
+    end
+    r.w <- wide
+    r.h <- 13 * u
+    r.x <- (w - wide) / 2
+end
+
+-- The day and the hour: at the top left.
+proc mr_clock(w: u64, h: u64, u: u64, r: @MrRect) in any
+    mr_set_rect(r, 6 * u, 6 * u, 14 * 8 * u, 13 * u)
+end
+
+-- The energy and the cargo: under the clock.
+proc mr_gauge(w: u64, h: u64, u: u64, r: @MrRect) in any
+    mr_set_rect(r, 6 * u, 22 * u, 154 * u, 13 * u)
+end
+
+-- The line of a hint of what E does: at the bottom in the middle, above the fingers' buttons on a narrow window.
+proc mr_hint_y(w: u64, h: u64, u: u64) -> u64 in any
+    if mr_narrow(w) then return h * 66 / 100 end
+    return h - 18 * u
+end
+
+-- Where the messages begin: under the compass and its marks, and lower where the window has room to let the sky be.
+proc mr_say_y(w: u64, h: u64, u: u64) -> u64 in any
+    var r: MrRect
+    mr_compass(w, h, u, &r)
+    least = r.y + r.h + 22 * u
+    y = h * 22 / 100
+    if y < least then return least end
+    return y
+end
+
+-- The side of the fingers' buttons.
+proc mr_button_size(w: u64, h: u64) -> u64 in any
+    var side = w
+    if h < side then side <- h end
+    var s = side * 19 / 100
+    if s > 110 then s <- 110 end
+    if s < 42 then s <- 42 end
+    return s
+end
+
+-- The square of button k.
+proc mr_button(k: u64, w: u64, h: u64, r: @MrRect) in any
+    s = mr_button_size(w, h)
+    gap = s / 6
+    var x = w - s - gap
+    var y = h - s - gap
+    if k == MR_B_JUMP or k == MR_B_CALL then x <- w - 2 * s - 2 * gap end
+    if k == MR_B_SCAN or k == MR_B_CALL then y <- h - 2 * s - 2 * gap end
+    mr_set_rect(r, x, y, s, s)
+    if k < MR_B_BOOK then return end
+    small = s * 2 / 3 + 2
+    mr_set_rect(r, w - small - gap, gap, small, small)
+    if k == MR_B_MENU then r.x <- w - 2 * small - 2 * gap end
+end
+
+-- Whether two rectangles share a pixel.
+proc mr_overlap(a: @MrRect, b: @MrRect) -> bool in any
+    return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
+end
+
+-- A page's sheet of at most wide x tall letter pixels in the middle of the window; on a window held upright it takes the whole height.
+proc mr_sheet(w: u64, h: u64, u: u64, wide: u64, tall: u64, r: @MrRect) in any
+    var m = 6 * u
+    if h < 300 or w < 420 then m <- 4 end
+    r.w <- w - 2 * m
+    r.h <- h - 2 * m
+    if r.w > wide * u then r.w <- wide * u end
+    if r.h > tall * u and h <= w then r.h <- tall * u end
+    if r.h > tall * u * 2 then r.h <- tall * u * 2 end
+    r.x <- (w - r.w) / 2
+    r.y <- (h - r.h) / 2
+end
+
+-- Shares a page's room between what one chooses from and what it tells: side by side where the room is wide, with wide hundredths for the first, one above the other with tall hundredths for it where it is not.
+proc mr_share(b: @MrRect, wide: u64, tall: u64, gap: u64, a: @MrRect, d: @MrRect) in any
+    if b.w * 10 > b.h * 13 then
+        mr_set_rect(a, b.x, b.y, b.w * wide / 100, b.h)
+        mr_set_rect(d, b.x + a.w + gap, b.y, b.w - a.w - gap, b.h)
+    else
+        mr_set_rect(a, b.x, b.y, b.w, b.h * tall / 100)
+        mr_set_rect(d, b.x, b.y + a.h + gap, b.w, b.h - a.h - gap)
+    end
+end
+
+-- The columns a grid of n square cells takes in a room of w x h so that the cells are as large as they can be, up to most pixels; the side of a cell in the low half, the columns above.
+proc mr_grid_fit(w: u64, h: u64, n: u64, most: u64) -> u64 in any
+    var best: u64 = 0
+    var cols: u64 = 1
+    for c in 1 ..= n do
+        rows = (n + c - 1) / c
+        var s = w / c
+        if h / rows < s then s <- h / rows end
+        if s > most then s <- most end
+        if s >= best then
+            best <- s
+            cols <- c
+        end
+    end
+    return cols << 32 | best
+end

@@ -1,0 +1,769 @@
+-- TamX Mars' three caves under the field of lava: where their mouths open in the hollows, the winding room behind each with its floor, walls and roof, what stands and lies in it, the one quiet wonder it keeps, and how one gets in and, always easily, out. The figure walks in a room with the same steps as outside, since world.tmxl's ground and walk.tmxl's bodies ask here while one is below. It uses no services, so caves_test.tmxl walks through hundreds of them.
+
+use "goods.tmxl"
+
+const MR_S_CAVES: u64 = 19
+
+-- What a cave is: a forest of glass, a garden under a hole in the roof, a lake without a wave; each world has one of each.
+const MR_CV_GLASS: u64 = 0
+const MR_CV_GARDEN: u64 = 1
+const MR_CV_LAKE: u64 = 2
+
+-- The room follows a path of points MR_ROOM_STEP metres apart; its floor lies on a grid of one metre.
+const MR_ROOM_PATH: u64 = 112
+const MR_ROOM_STEP: f64 = 0.9
+const MR_ROOM_SIDE: u64 = 124
+const MR_ROOM_BODIES: u64 = 44
+-- The points of the path where one can go first, where one steps out into the daylight, and where one stands after coming in.
+const MR_ROOM_FIRST: u64 = 3
+const MR_ROOM_OUT: u64 = 4
+const MR_ROOM_IN: u64 = 8
+-- How near one stands to go in or out, to look at the wonder, and how far the garden and the lake reach.
+const MR_MOUTH_NEAR: f64 = 3.0
+const MR_WONDER_NEAR: f64 = 3.4
+const MR_GARDEN_R: f64 = 5.4
+const MR_LAKE_R: f64 = 6.8
+const MR_KNOW_DEEP: u64 = 2
+-- The mornings until something lies again in a cave.
+const MR_DEEP_REGROW: u64 = 7
+-- The prints that glow in the garden.
+const MR_GLOWS: u64 = 32
+
+-- A thing that stands in a room: its place and foot, its radius and height, the height from which on it bars the way, which is the roof's where nobody could stand on it, and bits of chance for its drawing.
+record MrBody
+    x     : f64
+    z     : f64
+    y     : f64
+    r     : f64
+    h     : f64
+    top   : f64
+    grain : u64
+end
+
+-- A glowing print: its place and heading, its age in seconds, and whether it is the figure's.
+record MrGlow
+    x    : f64
+    z    : f64
+    yaw  : f64
+    age  : f64
+    mine : bool
+end
+
+-- The cave the figure is in and 1, 0 outside.
+static mr_cave_now : u64
+-- The mouths: the spot before each, and the heading that leads in.
+static mr_mouth_x : [f64; 3]
+static mr_mouth_z : [f64; 3]
+static mr_mouth_yaw : [f64; 3]
+-- The room that stands: of which world and cave, what it is, its path with half its width, its height and its heading, and the first and last point of its great hall.
+static mr_room_seed : u64
+static mr_room_cave : u64
+static mr_room_kind : u64
+static mr_room_n : u64
+static mr_rp_x : [f64; 112]
+static mr_rp_z : [f64; 112]
+static mr_rp_y : [f64; 112]
+static mr_rp_r : [f64; 112]
+static mr_rp_h : [f64; 112]
+static mr_rp_yaw : [f64; 112]
+static mr_hall_from : u64
+static mr_hall_to : u64
+static mr_hall_x : f64
+static mr_hall_z : f64
+static mr_hall_r : f64
+static mr_room_x0 : f64
+static mr_room_z0 : f64
+static mr_room_f : [f32; 15376]
+-- For each point of that grid the point of the path it belongs to, so that asking for a place looks only at the path near by.
+static mr_room_k : [u8; 15376]
+static mr_room_in : [f32; 15376]
+static mr_room_known : bool
+static mr_body : [MrBody; MR_ROOM_BODIES]
+static mr_bodies : u64
+-- The spot where one measures and where the story looks, the wonder's, and the lake's level.
+static mr_spot_x : f64
+static mr_spot_z : f64
+static mr_wonder_x : f64
+static mr_wonder_z : f64
+static mr_lake_y : f64
+-- The point of the path mr_room_clear found, and whether the fall of a world's own ground is asked for although the figure is below.
+static mr_room_at : u64
+-- The wonder: the seconds the figure has stood still, how far the glass has lit up around it, the prints that glow, and the seconds until the next one that is not the figure's.
+static mr_calm_t : f64
+static mr_calm_r : f64
+static mr_glow : [MrGlow; MR_GLOWS]
+static mr_glows : u64
+static mr_guest_t : f64
+static mr_guest_n : u64
+-- A soft tone the wonder asks for: its pitch in hundredths, 0 for none.
+static mr_wonder_tone : u64
+-- Where the second light of the story looks, always a little behind the figure.
+static mr_second_yaw : f64
+static mr_tone_t : f64
+
+proc mr_cave_kind(seed: u64, k: u64) -> u64 in any
+    s = mr_stir(seed + 4711)
+    if s & 1 == 0 then return (k + (s >> 8)) % 3 end
+    return (3 - k + (s >> 8)) % 3
+end
+
+-- How far from the middle of hollow p along a heading its wall begins to rise, over the width of a mouth.
+proc mr_wall_foot(w: @MrWorld, p: u64, yaw: f64) -> f64 in any
+    s = mr_sin(yaw)
+    c = mr_cos(yaw)
+    floor_ = mr_ground(w, w.pit_x[p], w.pit_z[p])
+    var d = 4.0
+    while d < w.pit_r[p] do
+        for i in 0 .. 3 do
+            side = (i as f64 - 1.0) * 1.6
+            if mr_ground(w, w.pit_x[p] + s * d + c * side, w.pit_z[p] + c * d - s * side) > floor_ + 0.75 then return d end
+        end
+        d += 0.25
+    end
+    return d
+end
+
+-- Where the mouths of the caves open: at the foot of each hollow's wall, across from the way down, turned a little where a find would lie in front of it.
+proc mr_mouths_make(w: @MrWorld) in any
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_CAVES, 99)
+    for p in 0 .. MR_PITS do
+        away = mr_atan2(-w.pit_ax[p], -w.pit_az[p])
+        var best = -1.0
+        var yaw = away
+        var foot = 0.0
+        for t in 0 .. 21 do
+            a = away + (((t & 1) * 2) as f64 - 1.0) * ((t + 1) / 2) as f64 * 0.12
+            d = mr_wall_foot(w, p, a)
+            x = w.pit_x[p] + mr_sin(a) * (d + 1.0)
+            z = w.pit_z[p] + mr_cos(a) * (d + 1.0)
+            var near = 9.0
+            for i in 0 .. MR_FINDS do
+                if mr_find[i].kind != MR_GD_GLOW then continue end
+                dx = mr_find[i].x - x
+                dz = mr_find[i].z - z
+                near <- mr_minf(near, float.sqrt(dx * dx + dz * dz))
+            end
+            if near > best then
+                best <- near
+                yaw <- a
+                foot <- d
+            end
+            if near >= 4.6 then break end
+        end
+        mr_mouth_yaw[p] <- yaw
+        mr_mouth_x[p] <- w.pit_x[p] + mr_sin(yaw) * (foot - 2.6)
+        mr_mouth_z[p] <- w.pit_z[p] + mr_cos(yaw) * (foot - 2.6)
+        mr_mouth_sight(w, &r, p)
+    end
+end
+
+-- The columns that stand beside a mouth, and those on the hollow's rim that show it from afar; the way down stays open.
+proc mr_mouth_sight(w: @MrWorld, r: @MrRng, p: u64) in any
+    yaw = mr_mouth_yaw[p]
+    s = mr_sin(yaw)
+    c = mr_cos(yaw)
+    x = mr_mouth_x[p] + s * 2.6
+    z = mr_mouth_z[p] + c * 2.6
+    y = mr_ground(w, x - s, z - c)
+    mr_sight_add(w, r, x, z, MR_R_LAVA, MR_SI_MOUTH, 1.0, 5.0)
+    mr_sight[mr_sights - 1].yaw <- yaw
+    mr_sight[mr_sights - 1].y <- y
+    for i in 0 .. 4 do
+        side = ((i & 1) as f64 * 2.0 - 1.0) * 3.0
+        on = 0.6 + (i >> 1) as f64 * 2.0
+        mr_tall_add(x + c * side + s * on, z - s * side + c * on, y - 1.0, 1.15, 6.0)
+    end
+    -- The dark itself holds the figure half a step before it.
+    mr_tall_add(x + s * 2.6, z + c * 2.6, y - 1.0, 2.5, 7.0)
+    for i in 0 .. 8 do
+        a = yaw + (i as f64 - 3.5) * 0.46 + mr_range(r, -0.1, 0.1)
+        d = w.pit_r[p] * mr_range(r, 1.08, 1.22)
+        px = w.pit_x[p] + mr_sin(a) * d
+        pz = w.pit_z[p] + mr_cos(a) * d
+        rad = mr_range(r, 0.9, 1.5)
+        if not mr_finds_clear(MR_FINDS, px, pz, rad + 1.6) then continue end
+        mr_sight_add(w, r, px, pz, MR_R_LAVA, MR_SI_RIM, rad, mr_range(r, 2.2, 5.2))
+    end
+end
+
+-- Adds a piece of the path of len metres that turns by an angle, half as wide as r and h high, and falls by drop; with a hall it swells to a round of that radius.
+proc mr_room_go(len: f64, turn: f64, r: f64, h: f64, drop: f64, hall: f64) in any
+    n = (len / MR_ROOM_STEP) as u64 + 1
+    for i in 0 .. n do
+        k = mr_room_n
+        if k >= MR_ROOM_PATH then return end
+        t = (i as f64 + 1.0) / n as f64
+        yaw = mr_rp_yaw[k - 1] + turn / n as f64
+        mr_rp_yaw[k] <- yaw
+        mr_rp_x[k] <- mr_rp_x[k - 1] + mr_sin(yaw) * MR_ROOM_STEP
+        mr_rp_z[k] <- mr_rp_z[k - 1] + mr_cos(yaw) * MR_ROOM_STEP
+        mr_rp_y[k] <- mr_rp_y[k - 1] - drop / n as f64
+        mr_rp_r[k] <- r
+        mr_rp_h[k] <- h
+        if hall > 0.0 then
+            q = (t * 2.0 - 1.0) * 0.995
+            round = float.sqrt(1.0 - q * q)
+            mr_rp_r[k] <- mr_maxf(hall * round, r)
+            mr_rp_h[k] <- mr_maxf(h * (0.45 + 0.55 * round), 4.3)
+        end
+        mr_room_n += 1
+    end
+end
+
+-- Builds the room of cave k of a world, always the same one.
+proc mr_room_make(w: @MrWorld, k: u64) in any
+    if mr_room_n != 0 and mr_room_seed == w.seed and mr_room_cave == k then return end
+    mr_room_seed <- w.seed
+    mr_room_cave <- k
+    mr_room_kind <- mr_cave_kind(w.seed, k)
+    var r: MrRng
+    mr_stream_of(&r, w.seed, MR_S_CAVES, k)
+    mr_rp_x[0] <- w.pit_x[k]
+    mr_rp_z[0] <- w.pit_z[k]
+    mr_rp_y[0] <- 0.0
+    mr_rp_r[0] <- 2.5
+    mr_rp_h[0] <- 4.4
+    mr_rp_yaw[0] <- mr_mouth_yaw[k]
+    mr_room_n <- 1
+    var bend = 1.0
+    if mr_next(&r) & 1 == 0 then bend <- -1.0 end
+    mr_room_go(9.0, 0.0, 2.5, 4.4, 0.5, 0.0)
+    mr_room_go(mr_range(&r, 11.0, 14.0), bend * mr_range(&r, 0.6, 1.0), 2.4, 4.3, 2.0, 0.0)
+    first = mr_room_n
+    small = mr_range(&r, 6.2, 7.4)
+    mr_room_go(small * 2.0, 0.0, 2.4, 7.4, 0.3, small)
+    mr_room_go(mr_range(&r, 10.0, 12.5), -bend * mr_range(&r, 0.7, 1.1), 2.6, 4.5, 2.6, 0.0)
+    mr_hall_from <- mr_room_n
+    mr_hall_r <- mr_range(&r, 12.0, 13.2)
+    mr_room_go(mr_hall_r * 2.0, 0.0, 2.6, mr_range(&r, 11.0, 13.0), 0.0, mr_hall_r)
+    mr_hall_to <- mr_room_n - 1
+    mr_room_go(mr_range(&r, 7.0, 9.0), bend * mr_range(&r, 0.4, 0.8), 2.5, 4.4, -0.7, 0.0)
+    last = mr_room_n
+    mr_room_go(9.0, 0.0, 0.7, 5.4, 0.0, 4.5)
+    mr_room_shift()
+    mid = (mr_hall_from + mr_hall_to) / 2
+    mr_hall_x <- mr_rp_x[mid]
+    mr_hall_z <- mr_rp_z[mid]
+    mr_room_spots()
+    mr_room_floor_make(w)
+    mr_room_furnish(&r, first, last)
+    mr_room_lay(&r, first, last)
+    mr_calm_t <- 0.0
+    mr_calm_r <- 0.0
+    mr_glows <- 0
+    mr_guest_n <- 0
+end
+
+-- Moves the whole path inside the basin's numbers, where a saved place may lie, and finds where its floor's grid begins.
+proc mr_room_shift() in any
+    var lx = 1.0e9
+    var lz = 1.0e9
+    var hx = -1.0e9
+    var hz = -1.0e9
+    for i in 0 .. mr_room_n do
+        lx <- mr_minf(lx, mr_rp_x[i] - mr_rp_r[i])
+        lz <- mr_minf(lz, mr_rp_z[i] - mr_rp_r[i])
+        hx <- mr_maxf(hx, mr_rp_x[i] + mr_rp_r[i])
+        hz <- mr_maxf(hz, mr_rp_z[i] + mr_rp_r[i])
+    end
+    low = MR_MARGIN + 12.0
+    high = MR_SPAN - MR_MARGIN - 12.0
+    var dx = mr_maxf(low - lx, 0.0)
+    var dz = mr_maxf(low - lz, 0.0)
+    if hx > high then dx <- high - hx end
+    if hz > high then dz <- high - hz end
+    for i in 0 .. mr_room_n do
+        mr_rp_x[i] += dx
+        mr_rp_z[i] += dz
+    end
+    mr_room_x0 <- mr_floorf(lx + dx) - 5.0
+    mr_room_z0 <- mr_floorf(lz + dz) - 5.0
+end
+
+-- The spots of the great hall: where one measures, a few steps in, and the wonder – the hall's middle, or the shore of the lake, which lies to the left of the path.
+proc mr_room_spots() in any
+    i = mr_hall_from + 5
+    yaw = mr_rp_yaw[i]
+    mr_spot_x <- mr_rp_x[i] + mr_cos(yaw) * 2.0
+    mr_spot_z <- mr_rp_z[i] - mr_sin(yaw) * 2.0
+    mr_wonder_x <- mr_hall_x
+    mr_wonder_z <- mr_hall_z
+    mid = (mr_hall_from + mr_hall_to) / 2
+    mr_lake_y <- mr_rp_y[mid] - 0.22
+    if mr_room_kind == MR_CV_LAKE then
+        mr_wonder_x <- mr_hall_x + mr_cos(yaw) * 3.4
+        mr_wonder_z <- mr_hall_z - mr_sin(yaw) * 3.4
+        -- The lake's own middle stands in for the hall's from here on.
+        mr_hall_x <- mr_hall_x - mr_cos(yaw) * 4.8
+        mr_hall_z <- mr_hall_z + mr_sin(yaw) * 4.8
+    end
+end
+
+-- The points of the path that a place can belong to, the first and the one behind the last in the two halves of a number.
+proc mr_room_span(x: f64, z: f64, wide: u64) -> u64 in any
+    if not mr_room_known then return MR_ROOM_FIRST << 32 | mr_room_n end
+    i = mr_clampf(x - mr_room_x0 + 0.5, 0.0, 123.0) as u64
+    j = mr_clampf(z - mr_room_z0 + 0.5, 0.0, 123.0) as u64
+    k = mr_room_k[j * MR_ROOM_SIDE + i] as u64
+    return mr_mostu(k - mr_leastu(k, wide), MR_ROOM_FIRST) << 32 | mr_leastu(k + wide + 1, mr_room_n)
+end
+
+-- How far (x, z) lies inside the walls, negative outside; the point of the path it belongs to goes to mr_room_at.
+proc mr_room_clear(x: f64, z: f64) -> f64 in any
+    var best = -1.0e9
+    span = mr_room_span(x, z, 12)
+    had = mr_room_at
+    if had >= span >> 32 and had < span & 0xFFFFFFFF then
+        -- The point found last is mostly right again and spares the others their roots.
+        dx = mr_rp_x[had] - x
+        dz = mr_rp_z[had] - z
+        best <- mr_rp_r[had] - float.sqrt(dx * dx + dz * dz)
+    end
+    for i in span >> 32 .. span & 0xFFFFFFFF do
+        dx = mr_rp_x[i] - x
+        dz = mr_rp_z[i] - z
+        d2 = dx * dx + dz * dz
+        r = mr_rp_r[i]
+        -- A point that cannot be better is told without its root.
+        e = r - best
+        if e <= 0.0 or d2 >= e * e then continue end
+        best <- r - float.sqrt(d2)
+        mr_room_at <- i
+    end
+    return best
+end
+
+-- The room's roof over (x, z): each point of the path spans a dome over its round, and the highest of them counts.
+proc mr_room_roof(x: f64, z: f64) -> f64 in any
+    var best = -1.0e9
+    span = mr_room_span(x, z, 12)
+    for i in span >> 32 .. span & 0xFFFFFFFF do
+        dx = mr_rp_x[i] - x
+        dz = mr_rp_z[i] - z
+        d2 = dx * dx + dz * dz
+        r2 = mr_rp_r[i] * mr_rp_r[i]
+        if d2 > r2 then continue end
+        best <- mr_maxf(best, mr_rp_y[i] + mr_rp_h[i] * (1.0 - 0.62 * d2 / r2))
+    end
+    if best > -1.0e8 then return best end
+    mr_room_clear(x, z)
+    return mr_rp_y[mr_room_at] + mr_rp_h[mr_room_at] * 0.38
+end
+
+-- Notes for every point of the floor's grid how far it lies inside the walls and which point of the path it belongs to, round by round along the path.
+proc mr_room_rounds() in any
+    for k in 0 .. MR_ROOM_SIDE * MR_ROOM_SIDE do
+        mr_room_in[k] <- -9.0 as f32
+        mr_room_k[k] <- MR_ROOM_FIRST as u8
+    end
+    for p in MR_ROOM_FIRST .. mr_room_n do
+        r = mr_rp_r[p]
+        wide = r + 3.5
+        x0 = (mr_clampf(mr_rp_x[p] - wide - mr_room_x0, 0.0, 122.0)) as u64
+        x1 = (mr_clampf(mr_rp_x[p] + wide - mr_room_x0, 0.0, 122.0)) as u64 + 1
+        z0 = (mr_clampf(mr_rp_z[p] - wide - mr_room_z0, 0.0, 122.0)) as u64
+        z1 = (mr_clampf(mr_rp_z[p] + wide - mr_room_z0, 0.0, 122.0)) as u64 + 1
+        for j in z0 ..= z1 do
+            dz = mr_room_z0 + j as f64 - mr_rp_z[p]
+            for i in x0 ..= x1 do
+                dx = mr_room_x0 + i as f64 - mr_rp_x[p]
+                in_ = (r - float.sqrt(dx * dx + dz * dz)) as f32
+                k = j * MR_ROOM_SIDE + i
+                if in_ <= mr_room_in[k] then continue end
+                mr_room_in[k] <- in_
+                mr_room_k[k] <- p as u8
+            end
+        end
+    end
+end
+
+-- Works out the floor: the path's own height, smooth between its points, with small humps, a little higher along the walls, and the lake's bed.
+proc mr_room_floor_make(w: @MrWorld) in any
+    l = &w.lat[0]
+    mr_room_rounds()
+    mr_room_known <- true
+    for j in 0 .. MR_ROOM_SIDE do
+        for i in 0 .. MR_ROOM_SIDE do
+            at = j * MR_ROOM_SIDE + i
+            k = mr_room_k[at] as u64
+            in_ = mr_room_in[at] as f64
+            if in_ < -3.4 then
+                mr_room_f[at] <- mr_rp_y[k] as f32
+                continue
+            end
+            x = mr_room_x0 + i as f64
+            z = mr_room_z0 + j as f64
+            var sum = 0.0
+            var all = 0.0
+            for p in k - mr_leastu(k, 20) .. mr_leastu(k + 21, mr_room_n) do
+                dx = mr_rp_x[p] - x
+                dz = mr_rp_z[p] - z
+                d2 = dx * dx + dz * dz + 0.6
+                q = 1.0 / (d2 * d2)
+                sum += mr_rp_y[p] * q
+                all += q
+            end
+            var h = sum / all
+            hump = mr_noise(l, x / 3.1 + 9.0, z / 3.1 + 70.0) - 0.5
+            h += hump * 0.42 * mr_soft(in_ / 2.0 + 0.4) + 0.55 * mr_soft((0.9 - in_) / 1.8)
+            if mr_room_kind == MR_CV_LAKE then
+                dx = x - mr_hall_x
+                dz = z - mr_hall_z
+                d = float.sqrt(dx * dx + dz * dz)
+                h <- mr_lerpf(mr_lake_y - 1.5, mr_maxf(h, mr_lake_y + 0.10), mr_soft((d - MR_LAKE_R + 2.4) / 2.6))
+            end
+            mr_room_f[at] <- h as f32
+        end
+    end
+end
+
+-- The height of the room's floor at (x, z), as it is drawn.
+proc mr_room_floor(x: f64, z: f64) -> f64 in any
+    gx = mr_clampf(x - mr_room_x0, 0.0, 122.9)
+    gz = mr_clampf(z - mr_room_z0, 0.0, 122.9)
+    i = gx as u64
+    j = gz as u64
+    fx = gx - i as f64
+    fz = gz - j as f64
+    h = &mr_room_f[j * MR_ROOM_SIDE + i]
+    b = h[1] as f64
+    c = h[MR_ROOM_SIDE] as f64
+    if fx + fz <= 1.0 then
+        a = h[0] as f64
+        return a + (b - a) * fx + (c - a) * fz
+    end
+    d = h[MR_ROOM_SIDE + 1] as f64
+    return d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+end
+
+-- Whether something of radius r can stand at (x, z) beside the path: off it, off the spots, the lake, the garden and the other bodies.
+proc mr_body_fits(x: f64, z: f64, r: f64) -> bool in any
+    if mr_room_clear(x, z) < r * 0.4 then return false end
+    for i in 0 .. mr_room_n do
+        if not mr_far(x, z, mr_rp_x[i], mr_rp_z[i], r + 1.5) then return false end
+    end
+    if not mr_far(x, z, mr_spot_x, mr_spot_z, r + 1.8) or not mr_far(x, z, mr_wonder_x, mr_wonder_z, r + 2.2) then return false end
+    if mr_room_kind == MR_CV_LAKE then
+        -- On the side where one walks the shore stays free.
+        var room = 0.3
+        if (x - mr_hall_x) * (mr_wonder_x - mr_hall_x) + (z - mr_hall_z) * (mr_wonder_z - mr_hall_z) > 0.0 then room <- 2.6 end
+        if not mr_far(x, z, mr_hall_x, mr_hall_z, MR_LAKE_R + r + room) then return false end
+    end
+    if mr_room_kind == MR_CV_GARDEN and not mr_far(x, z, mr_hall_x, mr_hall_z, MR_GARDEN_R + r) then return false end
+    for i in 0 .. mr_bodies do
+        -- A gap is wide enough to walk through or none at all.
+        if not mr_far(x, z, mr_body[i].x, mr_body[i].z, mr_body[i].r + r + 1.7) then return false end
+    end
+    return true
+end
+
+-- Sets up the room's bodies: n of them somewhere between two points of the path, up to wide metres from it.
+proc mr_room_bodies(r: @MrRng, from: u64, to: u64, n: u64, wide: f64, least: f64, most: f64) in any
+    for k in 0 .. n do
+        for t in 0 .. 40 do
+            if mr_bodies >= MR_ROOM_BODIES then return end
+            i = from + mr_next(r) % (to - from + 1)
+            side = mr_range(r, -wide, wide)
+            x = mr_rp_x[i] + mr_cos(mr_rp_yaw[i]) * side
+            z = mr_rp_z[i] - mr_sin(mr_rp_yaw[i]) * side
+            size = mr_range(r, least, most)
+            if not mr_body_fits(x, z, size) then continue end
+            b = &mr_body[mr_bodies]
+            b.x <- x
+            b.z <- z
+            b.y <- mr_room_floor(x, z)
+            b.r <- size
+            b.h <- mr_minf(size * mr_range(r, 2.6, 4.6), (mr_room_roof(x, z) - b.y) * 0.86)
+            b.top <- b.y + b.h
+            if mr_room_roof(x, z) - b.top < 2.4 then b.top <- b.y + 60.0 end
+            b.grain <- mr_next(r)
+            mr_bodies += 1
+            break
+        end
+    end
+end
+
+proc mr_room_furnish(r: @MrRng, first: u64, last: u64) in any
+    mr_bodies <- 0
+    mr_room_bodies(r, first, first + 14, 6, 6.5, 0.45, 0.85)
+    mr_room_bodies(r, mr_hall_from, mr_hall_to, 10, 12.5, 0.9, 1.5)
+    mr_room_bodies(r, mr_hall_from, mr_hall_to, 14, 12.5, 0.40, 0.75)
+    mr_room_bodies(r, last, mr_room_n - 2, 3, 4.0, 0.35, 0.6)
+end
+
+-- Lays what one finds down here: seven pieces that suit the cave, and at its end the keepsake that lies nowhere else.
+proc mr_room_lay(r: @MrRng, first: u64, last: u64) in any
+    for i in 0 .. MR_DEEP_FINDS do
+        f = &mr_find[MR_FINDS + i]
+        f.kind <- (mr_deep_goods[mr_room_kind] >> (i * 4)) & 15
+        if i == MR_DEEP_FINDS - 1 then f.kind <- MR_GOODS + MR_KEEPS_LAND + mr_room_kind end
+        for t in 0 .. 400 do
+            var k = mr_hall_from + 2 + mr_next(r) % (mr_hall_to - mr_hall_from - 3)
+            var wide = 10.5
+            if i < 2 then
+                k <- first + 2 + mr_next(r) % 11
+                wide <- 5.0
+            elif i >= MR_DEEP_FINDS - 2 then
+                k <- last + 3 + mr_next(r) % (mr_room_n - last - 6)
+                wide <- 2.6
+            end
+            side = mr_range(r, -wide, wide)
+            f.x <- mr_rp_x[k] + mr_cos(mr_rp_yaw[k]) * side
+            f.z <- mr_rp_z[k] - mr_sin(mr_rp_yaw[k]) * side
+            if mr_room_clear(f.x, f.z) < 0.8 and t < 380 then continue end
+            if mr_room_kind == MR_CV_LAKE and not mr_far(f.x, f.z, mr_hall_x, mr_hall_z, MR_LAKE_R + 1.0) then continue end
+            if t < 300 and (not mr_far(f.x, f.z, mr_wonder_x, mr_wonder_z, 2.6) or not mr_far(f.x, f.z, mr_spot_x, mr_spot_z, 2.6)) then continue end
+            var free = true
+            for q in 0 .. mr_bodies do
+                if not mr_far(f.x, f.z, mr_body[q].x, mr_body[q].z, mr_body[q].r + 0.6) then free <- false end
+            end
+            for q in 0 .. i do
+                if not mr_far(f.x, f.z, mr_find[MR_FINDS + q].x, mr_find[MR_FINDS + q].z, 2.0) then free <- false end
+            end
+            if free then break end
+        end
+    end
+end
+
+-- Pushes the place in mr_out_x and mr_out_z off the walls, the lake and the bodies of the room for a round body of radius r with its feet at y; true when something pushed.
+proc mr_room_push(y: f64, r: f64, over: f64) -> bool in any
+    var pushed = false
+    for tries in 0 .. 4 do
+        var moved = false
+        for i in 0 .. mr_bodies do
+            b = &mr_body[i]
+            if y + over >= b.top then continue end
+            if mr_push_round(b.x, b.z, b.r + r) then moved <- true end
+        end
+        if mr_room_kind == MR_CV_LAKE and mr_push_round(mr_hall_x, mr_hall_z, MR_LAKE_R - 0.5 + r) then moved <- true end
+        in_ = mr_room_clear(mr_out_x, mr_out_z)
+        if in_ < r then
+            i = mr_room_at
+            dx = mr_out_x - mr_rp_x[i]
+            dz = mr_out_z - mr_rp_z[i]
+            d = float.sqrt(dx * dx + dz * dz) + 0.0001
+            k = mr_maxf(mr_rp_r[i] - r, 0.0)
+            mr_out_nx <- -dx / d
+            mr_out_nz <- -dz / d
+            mr_out_x <- mr_rp_x[i] + dx / d * k * 0.999
+            mr_out_z <- mr_rp_z[i] + dz / d * k * 0.999
+            moved <- true
+        end
+        if not moved then break end
+        pushed <- true
+    end
+    return pushed
+end
+
+-- The height that carries a foot at (x, z) in the room: the floor or the top of a low body.
+proc mr_room_support(x: f64, z: f64, y: f64) -> f64 in any
+    var g = mr_room_floor(x, z)
+    for i in 0 .. mr_bodies do
+        b = &mr_body[i]
+        if b.top > g and y >= b.top - MR_STEP_UP and not mr_far(x, z, b.x, b.z, b.r) then g <- b.top end
+    end
+    return g
+end
+
+-- Brings a place back inside the walls by at least r metres, into mr_out_x and mr_out_z.
+proc mr_room_hold(x: f64, z: f64, r: f64) in any
+    mr_out_x <- x
+    mr_out_z <- z
+    if mr_room_clear(x, z) >= r then return end
+    i = mr_room_at
+    dx = x - mr_rp_x[i]
+    dz = z - mr_rp_z[i]
+    d = float.sqrt(dx * dx + dz * dz) + 0.0001
+    k = mr_maxf(mr_rp_r[i] - r, 0.0)
+    mr_out_x <- mr_rp_x[i] + dx / d * k
+    mr_out_z <- mr_rp_z[i] + dz / d * k
+end
+
+-- Whether the camera may not be at (x, y, z) of the room.
+proc mr_room_shuts(x: f64, y: f64, z: f64) -> bool in any
+    if mr_room_clear(x, z) < 0.5 or y > mr_room_roof(x, z) - 0.35 then return true end
+    for i in 0 .. mr_bodies do
+        b = &mr_body[i]
+        if b.r > 0.8 and y < b.y + b.h and not mr_far(x, z, b.x, b.z, b.r + 0.2) then return true end
+    end
+    return false
+end
+
+-- The cave whose mouth the figure stands at and 1, 0 for none.
+proc mr_cave_near() -> u64 in any
+    if mr_cave_now != 0 or mr_mode != MR_M_FOOT then return 0 end
+    for p in 0 .. MR_PITS do
+        -- Measured from a step before the dark, so that its corners belong to it.
+        x = mr_mouth_x[p] + mr_sin(mr_mouth_yaw[p]) * 0.8
+        z = mr_mouth_z[p] + mr_cos(mr_mouth_yaw[p]) * 0.8
+        if not mr_far(mr_me.x, mr_me.z, x, z, MR_MOUTH_NEAR + 0.4) then return p + 1 end
+    end
+    return 0
+end
+
+-- Whether the figure stands in the daylight where the room began.
+proc mr_cave_way_out() -> bool in any
+    return mr_cave_now != 0 and not mr_far(mr_me.x, mr_me.z, mr_rp_x[MR_ROOM_OUT], mr_rp_z[MR_ROOM_OUT], MR_MOUTH_NEAR)
+end
+
+-- Opens the room of cave k, without moving the figure.
+proc mr_cave_open(w: @MrWorld, k: u64) in any
+    mr_room_make(w, k)
+    mr_cave_now <- k + 1
+    mr_g[MR_G_CAVE] <- k + 1
+    mr_marks <- 0
+    mr_scan_t <- 0.0
+    mr_scan_n <- 0
+    mr_rv.coming <- false
+    mr_want_in <- 0.0
+    mr_calm_t <- 0.0
+    mr_calm_r <- 0.0
+    mr_glows <- 0
+    mr_guest_n <- 0
+    mr_guest_t <- 0.0
+end
+
+-- Goes into cave k.
+proc mr_cave_enter(w: @MrWorld, k: u64) in any
+    mr_cave_open(w, k)
+    mr_g[MR_G_DID + MR_DID_CAVE] <- mr_leastu(mr_g[MR_G_DID + MR_DID_CAVE] + 1, 0xFFFFFF)
+    mr_mode <- MR_M_FOOT
+    mr_walker_place(w, mr_rp_x[MR_ROOM_IN], mr_rp_z[MR_ROOM_IN], mr_rp_yaw[MR_ROOM_IN])
+    mr_eye_place(w, mr_rp_yaw[MR_ROOM_IN])
+end
+
+-- Shuts the room behind the figure, without moving it.
+proc mr_cave_shut() in any
+    mr_cave_now <- 0
+    mr_g[MR_G_CAVE] <- 0
+    mr_marks <- 0
+    mr_scan_t <- 0.0
+    mr_scan_n <- 0
+end
+
+-- Comes out of the cave, before its mouth, with the hollow ahead.
+proc mr_cave_leave(w: @MrWorld) in any
+    if mr_cave_now == 0 then return end
+    p = mr_cave_now - 1
+    mr_cave_shut()
+    yaw = mr_wrap(mr_mouth_yaw[p] + MR_PI)
+    x = mr_mouth_x[p]
+    z = mr_mouth_z[p]
+    mr_push_out(w, x, z, mr_ground(w, x, z), MR_FOOT_R, MR_STEP_UP)
+    mr_walker_place(w, mr_out_x, mr_out_z, yaw)
+    mr_eye_place(w, yaw)
+end
+
+-- Whether the figure stands at the wonder.
+proc mr_wonder_here() -> bool in any
+    return mr_cave_now != 0 and mr_up_has(MR_UP_LIGHTS) and not mr_far(mr_me.x, mr_me.z, mr_wonder_x, mr_wonder_z, MR_WONDER_NEAR)
+end
+
+-- Looks at the wonder; the first look of each kind teaches something. True when it was the first.
+proc mr_wonder_look() -> bool in any
+    if mr_bit(MR_G_WONDERS, mr_room_kind) then return false end
+    mr_bit_set(MR_G_WONDERS, mr_room_kind)
+    mr_know_add(MR_KNOW_DEEP)
+    mr_lean_add(MR_L_CURIOUS, 1)
+    mr_g[MR_G_DID + MR_DID_LOOK] += 1
+    return true
+end
+
+proc mr_glow_add(x: f64, z: f64, yaw: f64, mine: bool) in any
+    g = &mr_glow[mr_glows % MR_GLOWS]
+    g.x <- x
+    g.z <- z
+    g.yaw <- yaw
+    g.age <- 0.0
+    g.mine <- mine
+    mr_glows += 1
+end
+
+-- The garden's part of a tick: the moss shines where a foot came down, and to one who stands still in it, small prints come from its other side, stop three steps away, and go out.
+proc mr_garden_step(secs: f64) in any
+    for i in 0 .. MR_GLOWS do mr_glow[i].age += secs end
+    for i in 0 .. mr_ev_n do
+        if mr_ev_kind[i] == MR_EV_STEP and not mr_far(mr_me.x, mr_me.z, mr_hall_x, mr_hall_z, MR_GARDEN_R) then mr_glow_add(mr_me.x, mr_me.z, mr_me.yaw, true) end
+    end
+    dx = mr_me.x - mr_hall_x
+    dz = mr_me.z - mr_hall_z
+    d = float.sqrt(dx * dx + dz * dz)
+    if mr_calm_t < 4.5 or d > MR_GARDEN_R + 1.5 then
+        if mr_calm_t < 0.2 and mr_guest_n > 0 and mr_guest_t < -20.0 then mr_guest_n <- 0 end
+        mr_guest_t -= secs
+        return
+    end
+    mr_guest_t -= secs
+    if mr_guest_t > 0.0 then return end
+    -- They set out across from the figure and walk towards it.
+    a = mr_atan2(-dx, -dz + 0.01)
+    far = MR_GARDEN_R - mr_guest_n as f64 * 0.62
+    left = far + d
+    if left < 3.0 or mr_guest_n > 13 then return end
+    side = (((mr_guest_n & 1) * 2) as f64 - 1.0) * 0.14
+    x = mr_hall_x + mr_sin(a) * far + mr_cos(a) * side
+    z = mr_hall_z + mr_cos(a) * far - mr_sin(a) * side
+    mr_glow_add(x, z, mr_wrap(a + MR_PI), false)
+    mr_guest_n += 1
+    mr_guest_t <- 0.55
+end
+
+-- One tick below: whoever stands still is answered – the glass lights up around one stem after the other, the moss and the lake do what they do.
+proc mr_wonder_step(secs: f64) in any
+    mr_wonder_tone <- 0
+    if mr_cave_now == 0 then return end
+    mr_second_yaw <- mr_wrap(mr_second_yaw + mr_wrap(mr_me.yaw - mr_second_yaw) * 0.7 * secs)
+    v = mr_absf(mr_me.vx) + mr_absf(mr_me.vz)
+    if v < 0.3 and mr_me.ground then mr_calm_t += secs else mr_calm_t <- 0.0 end
+    if not mr_up_has(MR_UP_LIGHTS) then return end
+    if mr_tone_t > 0.0 then mr_tone_t -= secs end
+    if mr_room_kind == MR_CV_GARDEN then
+        mr_garden_step(secs)
+        return
+    end
+    was = mr_calm_r
+    if mr_calm_t > 1.6 then mr_calm_r <- mr_minf(mr_calm_r + 2.2 * secs, 26.0) else mr_calm_r <- mr_maxf(mr_calm_r - 5.0 * secs, 0.0) end
+    if mr_room_kind != MR_CV_GLASS or mr_calm_r <= was or mr_tone_t > 0.0 then return end
+    for i in 0 .. mr_bodies do
+        dx = mr_body[i].x - mr_me.x
+        dz = mr_body[i].z - mr_me.z
+        d = float.sqrt(dx * dx + dz * dz)
+        if d > was and d <= mr_calm_r then
+            mr_wonder_tone <- mr_five_tone[mr_body[i].grain % 5]
+            mr_tone_t <- 1.3
+            return
+        end
+    end
+end
+
+-- How strongly body i of the room shines, from 0 to 1: the glass around one who stands still.
+proc mr_body_shines(i: u64) -> f64 in any
+    if mr_room_kind != MR_CV_GLASS or not mr_up_has(MR_UP_LIGHTS) then return 0.0 end
+    dx = mr_body[i].x - mr_me.x
+    dz = mr_body[i].z - mr_me.z
+    return mr_soft((mr_calm_r - float.sqrt(dx * dx + dz * dz)) / 2.5)
+end
+
+-- A checksum of a world's caves: the paths, the bodies, the finds and the mouths.
+proc mr_caves_sum(w: @MrWorld) -> u64 in any
+    var s: u64 = 0xCBF29CE484222325
+    for k in 0 .. MR_PITS do
+        mr_room_make(w, k)
+        s <- (s xor (mr_mouth_x[k] * 1000.0) as u64) * 0x100000001B3
+        s <- (s xor (mr_mouth_z[k] * 1000.0) as u64) * 0x100000001B3
+        for i in 0 .. mr_room_n do
+            s <- (s xor (mr_rp_x[i] * 1000.0) as u64) * 0x100000001B3
+            s <- (s xor (mr_rp_z[i] * 1000.0) as u64) * 0x100000001B3
+            s <- (s xor (mr_rp_r[i] * 1000.0) as u64 xor ((mr_rp_h[i] * 1000.0) as u64) << 20) * 0x100000001B3
+        end
+        for i in 0 .. mr_bodies do s <- (s xor (mr_body[i].x * 1000.0) as u64 xor ((mr_body[i].r * 1000.0) as u64) << 32) * 0x100000001B3 end
+        for i in 0 .. MR_DEEP_FINDS do s <- (s xor (mr_find[MR_FINDS + i].x * 1000.0) as u64 xor mr_find[MR_FINDS + i].kind << 32) * 0x100000001B3 end
+    end
+    return s
+end
+
+-- The goods of each cave as hex digits, from the right.
+static mr_deep_goods : [u64; 3] = [0xB99B4B9, 0xB61331B, 0xB877828]
+-- Five tones that go with each other, as pitches in hundredths.
+static mr_five_tone : [u64; 5] = [75, 84, 100, 112, 133]

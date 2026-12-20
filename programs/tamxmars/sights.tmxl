@@ -1,0 +1,208 @@
+-- TamX Mars' sights: what stands out in the four farther regions – one great landmark each that shows across the basin, smaller ones around it, the vents of the ice that blow in the morning, the fumes of the sulphur, and which rocks take the form of their region. They lie where no find, no story place and no way is, so a world keeps everything it had. It uses no services.
+
+use "jobs.tmxl"
+
+const MR_S_SIGHTS: u64 = 18
+
+const MR_SIGHTS: u64 = 72
+-- The kinds: the great one of a region, its smaller ones, a column on the rim of a hollow, the mouth of a cave, and places that carry nothing solid: a vent of the ice and a fume of the sulphur.
+const MR_SI_GREAT: u64 = 0
+const MR_SI_SMALL: u64 = 1
+const MR_SI_RIM: u64 = 2
+const MR_SI_MOUTH: u64 = 3
+const MR_SI_VENT: u64 = 4
+const MR_SI_FUME: u64 = 5
+const MR_VENTS: u64 = 7
+-- The hours at which the ice's vents blow.
+const MR_BLOW_FROM: f64 = 6.0
+const MR_BLOW_TILL: f64 = 10.6
+const MR_FUMES: u64 = 5
+
+-- A sight: its place, the lowest ground under it, its radius and height, how it is turned, its kind, its region and bits of chance for its drawing.
+record MrSight
+    x    : f64
+    z    : f64
+    y    : f64
+    r    : f64
+    h    : f64
+    yaw  : f64
+    kind : u64
+    reg  : u64
+    grain : u64
+end
+
+static mr_sight : [MrSight; MR_SIGHTS]
+static mr_sights : u64
+-- The radius and the height in tenths of a metre of the great and the smaller sights, by region from the delta on.
+static mr_sight_r : [u64; 8] = [78, 78, 84, 84, 23, 36, 28, 26]
+static mr_sight_h : [u64; 8] = [250, 330, 270, 250, 84, 78, 88, 78]
+
+-- The form a rock takes: MR_REGIONS for a plain rock, else the region whose own it wears; the small ones stay stones, and some of every size do.
+proc mr_rock_form(w: @MrWorld, i: u64) -> u64 in any
+    k = &w.rock[i]
+    if k.size as f64 < MR_HARD then return MR_REGIONS end
+    reg = mr_region_at(w, k.x as f64, k.z as f64)
+    if reg < MR_R_DELTA or mr_stir(i * 2654435761 + 11) % 100 >= 78 then return MR_REGIONS end
+    return reg
+end
+
+-- Whether a sight of radius r can stand at (x, z): on gentle open ground of its region, off the finds, the story's places, the hollows and the sights before it.
+proc mr_sight_fits(w: @MrWorld, x: f64, z: f64, reg: u64, r: f64) -> bool in any
+    if x < 200.0 or z < 200.0 or x > MR_SPAN - 200.0 or z > MR_SPAN - 200.0 or mr_region_at(w, x, z) != reg then return false end
+    for i in 0 .. 8 do
+        a = i as f64 * MR_PI / 4.0
+        px = x + mr_sin(a) * (r + 5.0)
+        pz = z + mr_cos(a) * (r + 5.0)
+        if mr_way_at(px, pz) == 0 or mr_absf(mr_ground(w, px, pz) - mr_ground(w, x, z)) > 1.2 + r * 0.45 then return false end
+    end
+    if mr_push_out(w, x, z, mr_ground(w, x, z), r + 2.5, 0.0) or not mr_finds_clear(MR_FINDS, x, z, r + 3.5) then return false end
+    for t in 0 .. MR_TALES do
+        if not mr_far(x, z, mr_tale_x[t], mr_tale_z[t], r + 12.0) then return false end
+    end
+    for p in 0 .. MR_PITS do
+        if not mr_far(x, z, w.pit_x[p], w.pit_z[p], w.pit_r[p] * 2.0 + r) then return false end
+    end
+    for i in 0 .. mr_sights do
+        if not mr_far(x, z, mr_sight[i].x, mr_sight[i].z, r + mr_sight[i].r + 24.0) then return false end
+    end
+    return true
+end
+
+-- Adds a solid body that stands in the land for good, its foot at height y.
+proc mr_tall_add(x: f64, z: f64, y: f64, r: f64, h: f64) in any
+    if mr_talls >= MR_TALLS then return end
+    s = &mr_tall[mr_talls]
+    s.x <- x
+    s.z <- z
+    s.y <- y
+    s.r <- r
+    s.h <- h
+    s.round <- false
+    mr_talls += 1
+    mr_way_close(x, z, r + 1.2)
+end
+
+-- Sets up a sight of a kind at (x, z).
+proc mr_sight_add(w: @MrWorld, r: @MrRng, x: f64, z: f64, reg: u64, kind: u64, rad: f64, h: f64) in any
+    if mr_sights >= MR_SIGHTS then return end
+    s = &mr_sight[mr_sights]
+    s.x <- x
+    s.z <- z
+    s.r <- rad
+    s.h <- h
+    s.kind <- kind
+    s.reg <- reg
+    s.yaw <- mr_range(r, 0.0, MR_TAU)
+    s.grain <- mr_next(r)
+    var y = mr_ground(w, x, z)
+    for i in 0 .. 8 do y <- mr_minf(y, mr_ground(w, x + mr_sin(i as f64 * 0.785) * rad, z + mr_cos(i as f64 * 0.785) * rad)) end
+    s.y <- y
+    mr_sights += 1
+    if kind >= MR_SI_MOUTH then return end
+    if kind == MR_SI_SMALL and reg == MR_R_RIDGES then
+        -- The gate stands on two feet, and one drives through between them.
+        for i in 0 .. 2 do
+            side = (i as f64 * 2.0 - 1.0) * 3.6
+            mr_tall_add(x + mr_cos(s.yaw) * side, z - mr_sin(s.yaw) * side, y, 1.25, h)
+        end
+        return
+    end
+    mr_tall_add(x, z, y, rad, h)
+end
+
+-- Looks for a place for a sight: the great one on the highest of the fitting places near its region's middle, the others on the first that fits; false when there is none.
+proc mr_sight_seek(w: @MrWorld, r: @MrRng, reg: u64, kind: u64, rad: f64, far: f64, x: @f64, z: @f64) -> bool in any
+    var best = -1.0e9
+    for t in 0 .. 500 do
+        a = mr_range(r, 0.0, MR_TAU)
+        d = far * float.sqrt(mr_unit(r))
+        px = w.cx[reg] + mr_sin(a) * d
+        pz = mr_minf(w.cz[reg], 1800.0) + mr_cos(a) * d
+        if not mr_sight_fits(w, px, pz, reg, rad) then continue end
+        h = mr_ground(w, px, pz)
+        if h > best then
+            best <- h
+            x^ <- px
+            z^ <- pz
+        end
+        if kind != MR_SI_GREAT or t > 160 then break end
+    end
+    return best > -1.0e8
+end
+
+-- Sets up every sight of a world whose finds and story places lie already.
+proc mr_sights_make(w: @MrWorld) in any
+    mr_sights <- 0
+    var r: MrRng
+    mr_stream(&r, w.seed, MR_S_SIGHTS)
+    var x = 0.0
+    var z = 0.0
+    for reg in MR_R_DELTA .. MR_REGIONS do
+        k = reg - MR_R_DELTA
+        rad = mr_sight_r[k] as f64 / 10.0
+        h = mr_sight_h[k] as f64 / 10.0
+        if mr_sight_seek(w, &r, reg, MR_SI_GREAT, rad, 150.0, &x, &z) then mr_sight_add(w, &r, x, z, reg, MR_SI_GREAT, rad, h) end
+        small = mr_sight_r[4 + k] as f64 / 10.0
+        for n in 0 .. 4 do
+            var wide = small
+            if reg == MR_R_RIDGES then wide <- 5.0 end
+            if mr_sight_seek(w, &r, reg, MR_SI_SMALL, wide, 230.0, &x, &z) then mr_sight_add(w, &r, x, z, reg, MR_SI_SMALL, small, mr_sight_h[4 + k] as f64 / 10.0 * mr_range(&r, 0.8, 1.25)) end
+        end
+    end
+    for n in 0 .. MR_VENTS do
+        for t in 0 .. 60 do
+            x <- mr_range(&r, 420.0, MR_SPAN - 420.0)
+            z <- mr_range(&r, 1560.0, 1860.0)
+            if mr_sight_fits(w, x, z, MR_R_ICE, 1.0) then
+                mr_sight_add(w, &r, x, z, MR_R_ICE, MR_SI_VENT, 1.0, 30.0)
+                break
+            end
+        end
+    end
+    for n in 0 .. MR_FUMES do
+        for t in 0 .. 400 do
+            a = mr_range(&r, 0.0, MR_TAU)
+            d = mr_range(&r, 40.0, 260.0)
+            x <- w.cx[MR_R_LAVA] + mr_sin(a) * d
+            z <- w.cz[MR_R_LAVA] + mr_cos(a) * d
+            -- Where the sulphur lies thickest, as the land's own colour has it.
+            if t < 360 and mr_noise(&w.lat[0], x / 21.0 + 37.0, z / 21.0 + 95.0) < 0.82 then continue end
+            if mr_sight_fits(w, x, z, MR_R_LAVA, 1.0) then
+                mr_sight_add(w, &r, x, z, MR_R_LAVA, MR_SI_FUME, 1.0, 8.0)
+                break
+            end
+        end
+    end
+end
+
+-- A checksum of the sights' places and kinds.
+proc mr_sights_sum() -> u64 in any
+    var s: u64 = 0xCBF29CE484222325
+    for i in 0 .. mr_sights do
+        k = &mr_sight[i]
+        s <- (s xor (k.x * 1000.0) as u64) * 0x100000001B3
+        s <- (s xor (k.z * 1000.0) as u64) * 0x100000001B3
+        s <- (s xor k.kind xor k.reg << 8 xor ((k.h * 100.0) as u64) << 16) * 0x100000001B3
+    end
+    return s
+end
+
+-- Whether a vent of the ice lies within d metres of the figure.
+proc mr_vent_near(d: f64) -> bool in any
+    for i in 0 .. mr_sights do
+        if mr_sight[i].kind == MR_SI_VENT and not mr_far(mr_me.x, mr_me.z, mr_sight[i].x, mr_sight[i].z, d) then return true end
+    end
+    return false
+end
+
+-- A place off metres beside the first sight of a kind in a region, into x and z; false when there is none.
+proc mr_sight_place(reg: u64, kind: u64, off: f64, x: @f64, z: @f64) -> bool in any
+    for i in 0 .. mr_sights do
+        s = &mr_sight[i]
+        if s.reg != reg or s.kind != kind then continue end
+        x^ <- s.x + off
+        z^ <- s.z
+        return true
+    end
+    return false
+end
