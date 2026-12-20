@@ -226,6 +226,7 @@ proc mr_lab_open(w: @MrWorld) in any
         if mr_task(k)[MR_J_KIND] == MR_JK_SORT and not mr_job_done(k) then mr_lab_tab <- MR_LB_LENS end
     end
     mr_page_open(MR_PG_LAB)
+    mr_pick_to(MR_A_TAB, mr_lab_tab)
     mr_lens_begin(w)
 end
 
@@ -276,6 +277,7 @@ proc mr_notes_open(tab: u64) in any
     mr_note_tab <- tab
     if tab == MR_NO_MAP then mr_chart_make(&mr_world) end
     mr_page_open(MR_PG_NOTES)
+    mr_pick_to(MR_A_TAB, tab)
 end
 
 -- Does what E does where the figure stands; true when the key is used up, so that the movement does not take it too.

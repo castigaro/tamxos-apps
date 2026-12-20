@@ -93,8 +93,15 @@ end
 proc mr_page_pause() in any
     y = mr_menu_alone(6, MR_W_PAUSED)
     mr_row_word(y, 0, MR_A_RESUME, 0, MR_W_RESUME)
-    mr_row_word(y, 1, MR_A_SAVE, 0, MR_W_SAVE)
     u = mr_u_now()
+    -- How the saving went stands for a moment where it was asked for.
+    if mr_low_t > 0.0 then
+        mr_row(y, 1, MR_A_SAVE, 0)
+        wide = mr_leastu(mr_ow, 280 * u)
+        mr_one((mr_ow - wide) / 2, y + mr_row_h(u), wide, mr_row_h(u), &mr_low_buf[0], mr_low_n, u, MR_C_FINE, MR_MID)
+    else
+        mr_row_word(y, 1, MR_A_SAVE, 0, MR_W_SAVE)
+    end
     color = mr_row(y, 2, MR_A_TUNE, 0)
     mr_line_n <- 0
     mr_line_word(MR_W_MUSIC)

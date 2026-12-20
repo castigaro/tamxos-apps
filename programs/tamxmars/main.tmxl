@@ -446,6 +446,7 @@ proc mr_wish_do() in any
 end
 
 proc mr_pause() in any
+    mr_low_t <- 0.0
     mr_page_open(MR_PG_PAUSE)
 end
 
@@ -657,8 +658,6 @@ proc mr_draw() in any
             mr_draw_compass(&mr_world)
         end
         mr_page_make(&mr_world)
-        -- Whether the saving went well stands below the menu.
-        if mr_page == MR_PG_PAUSE then mr_draw_low(mr_h as i64 - (6 * mr_ui_of(mr_w, mr_h)) as i64) end
     end
     t2 = sys_uptime_ms()
     mr_ms_scene += t1 - t0

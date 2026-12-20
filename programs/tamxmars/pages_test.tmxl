@@ -9,6 +9,7 @@ static t_hs : [u64; 15] = [571, 240, 568, 274, 800, 366, 320, 360, 480, 560, 640
 const T_GUARD: u64 = 2048
 const T_MARK: u32 = 0xA5A5A5A5
 static t_px : [u32; 659456]
+static t_kept : [u64; 3] = [MR_W_SAVED, MR_W_NOT_SAVED, MR_W_NO_SAVES]
 static t_rng : MrRng
 static t_in : MrInput
 static t_seen : [bool; 96]
@@ -159,6 +160,13 @@ proc t_menus(i: u64) -> u64 in any
     mr_stay_on <- true
     mr_touch_on <- false
     mr_page_open(MR_PG_PAUSE)
+    -- How the saving went stands in the row that asked for it.
+    for v in 0 .. 3 do
+        mr_say(t_kept[v])
+        q = t_look(at + 81 + v)
+        if q != 0 then return q end
+    end
+    mr_say_clear()
     return t_both(at + 80)
 end
 
@@ -583,6 +591,11 @@ proc t_back() -> u64 in any
     if not mr_picked(MR_A_LEAVE, 0) then return t_fail(6, 38) end
     mr_page_key(w, MR_K_DOWN, true)
     if not mr_picked(MR_A_RESUME, 0) then return t_fail(6, 39) end
+    -- The notebook opens where it was left, and the arrows go on from there.
+    mr_stay_on <- true
+    mr_notes_open(MR_NO_SHELF)
+    mr_page_make(w)
+    if not mr_picked(MR_A_TAB, MR_NO_SHELF) then return t_fail(6, 37) end
     -- The three worlds: an empty one asks for a name, a good one is loaded, a damaged one only deleted, and that only after the question.
     mr_stay_on <- false
     mr_slot_at[0].kept <- MR_SV_GOOD
