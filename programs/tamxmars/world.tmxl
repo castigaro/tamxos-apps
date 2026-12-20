@@ -12,6 +12,9 @@ const MR_NN: u64 = 262144
 const MR_CELL: f64 = 4.0
 const MR_SPAN: f64 = 2044.0
 const MR_MARGIN: f64 = 70.0
+-- The grid is built in parts, each in chunks of rows for the threads.
+const MR_PARTS: u64 = 8
+const MR_PART_CHUNKS: u64 = 8
 const MR_BUILD_ROWS: u64 = 8
 
 const MR_REGIONS: u64 = 6
@@ -116,6 +119,7 @@ end
 static mr_world : MrWorld
 static mr_build_lock : u64 shared
 static mr_build_at : @MrWorld guarded by mr_build_lock
+static mr_build_from : u64 guarded by mr_build_lock
 
 proc mr_absf(x: f64) -> f64 in any
     if x < 0.0 then return -x end
@@ -565,13 +569,15 @@ proc mr_build_rows(w: @MrWorld, z0: u64, z1: u64) in any
     end
 end
 
--- A thread's share of the world: MR_BUILD_ROWS rows.
+-- A thread's share of a part of the world: MR_BUILD_ROWS rows.
 proc mr_build_worker(i: u64) in worker
     var w: @MrWorld = 0
+    var k = i
     locked mr_build_lock do
         w <- mr_build_at
+        k += mr_build_from
     end
-    mr_build_rows(w, i * MR_BUILD_ROWS, (i + 1) * MR_BUILD_ROWS)
+    mr_build_rows(w, k * MR_BUILD_ROWS, (k + 1) * MR_BUILD_ROWS)
 end
 
 -- Darkens the steep ground, where the dust slides off the rock.
@@ -609,15 +615,28 @@ proc mr_world_plan(w: @MrWorld, seed: u64) in any
     w.base_on <- true
 end
 
--- Builds the whole world of a seed, on every core where threads start.
-proc mr_world_make(w: @MrWorld, seed: u64) in any
-    mr_world_plan(w, seed)
+-- Builds part k of MR_PARTS of the grid, on every core where threads start.
+proc mr_world_part(w: @MrWorld, k: u64) in any
     locked mr_build_lock do
         mr_build_at <- w
+        mr_build_from <- k * MR_PART_CHUNKS
     end
-    if not par_for(MR_N / MR_BUILD_ROWS, mr_build_worker) then mr_build_rows(w, 0, MR_N) end
+    if par_for(MR_PART_CHUNKS, mr_build_worker) then return end
+    rows = MR_N / MR_PARTS
+    mr_build_rows(w, k * rows, (k + 1) * rows)
+end
+
+-- What follows once the grid stands: the steep ground's colour and the rocks.
+proc mr_world_end(w: @MrWorld) in any
     mr_steep_paint(w)
     mr_rocks_make(w)
+end
+
+-- Builds the whole world of a seed; a program that has to do something between takes the plan, the parts and the end itself.
+proc mr_world_make(w: @MrWorld, seed: u64) in any
+    mr_world_plan(w, seed)
+    for k in 0 .. MR_PARTS do mr_world_part(w, k) end
+    mr_world_end(w)
 end
 
 -- The height of the ground at (x, z) as it is drawn: each cell is two triangles.

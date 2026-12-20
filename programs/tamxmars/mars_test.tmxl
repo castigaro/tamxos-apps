@@ -401,6 +401,18 @@ proc t_together() -> u64 in any
             if mr_mode != MR_M_RIDE then return t_fail(7, 5) end
         end
     end
+    -- E pressed while the rover is still coming gets in as soon as it is there.
+    mr_start(w)
+    t_clear()
+    mr_rover_place(w, mr_me.x + 25.0, mr_me.z - 12.0, 0.0)
+    t_in.call <- true
+    t_run(w, 1)
+    while mr_rv.coming and mr_far(mr_me.x, mr_me.z, mr_rv.x, mr_rv.z, 8.0) do t_run(w, 1) end
+    if not mr_rv.coming or mr_at_rover() then return t_fail(7, 8) end
+    t_in.use_it <- true
+    t_run(w, 200)
+    if mr_mode != MR_M_RIDE then return t_fail(7, 9) end
+    mr_want_in <- 0.0
     for n in 0 .. 300 do
         var x = 0.0
         var z = 0.0

@@ -29,6 +29,7 @@ const MR_M_RIDE: u64 = 1
 const MR_M_IN: u64 = 2
 const MR_M_OUT: u64 = 3
 const MR_IN_SECS: f64 = 0.55
+const MR_WANT_SECS: f64 = 10.0
 const MR_OUT_SECS: f64 = 0.45
 
 -- What the movement tells the sound, the dust and the log.
@@ -162,6 +163,8 @@ static mr_eye : MrEye
 static mr_mode : u64
 static mr_mode_t : f64
 static mr_want_out : bool
+-- The seconds the wish to get in still holds while the called rover is on its way.
+static mr_want_in : f64
 -- Where the figure comes from as it gets in, or goes to as it gets out.
 static mr_hop_x : f64
 static mr_hop_y : f64
@@ -429,6 +432,7 @@ proc mr_start(w: @MrWorld) in any
     mr_mode <- MR_M_FOOT
     mr_mode_t <- 0.0
     mr_want_out <- false
+    mr_want_in <- 0.0
     mr_hour <- 7.4
     mr_day <- 1
     mr_rv.coming <- false
@@ -669,7 +673,7 @@ proc mr_rover_push(throttle: f64, steer: f64, brake: bool, gx: f64, gz: f64) in 
     bend = 0.24 / (1.0 + r.v * r.v * 0.021)
     r.yaw <- mr_wrap(r.yaw + r.steer * bend * r.v * MR_DT)
     -- Standing, its wheels turn it on the spot.
-    if mr_absf(r.v) < 1.2 and throttle == 0.0 then r.yaw <- mr_wrap(r.yaw + r.steer * 0.9 * MR_DT) end
+    if mr_absf(r.v) < 1.2 and throttle == 0.0 then r.yaw <- mr_wrap(r.yaw + r.steer * 1.3 * MR_DT) end
 end
 
 -- The rover's height for this tick: on the ground, or in the air where the ground falls away faster than it does.
@@ -836,9 +840,11 @@ proc mr_come_step(w: @MrWorld) in any
     end
     var gas = mr_clampf((d - 3.0) / 14.0, 0.25, 0.95)
     if mr_absf(turn) > 0.7 then gas <- 0.3 end
-    if mr_absf(turn) > 1.6 and mr_absf(r.v) < 1.2 then gas <- 0.0 end
+    -- It stops and turns on the spot first where the way round would lead past the figure.
+    sharp = mr_absf(turn) > 1.6 or (mr_absf(turn) > 0.35 and d < 16.0)
+    if sharp then gas <- 0.0 end
     had = mr_ev_n
-    mr_rover_step(w, gas, mr_clampf(turn * 1.8, -1.0, 1.0), false)
+    mr_rover_step(w, gas, mr_clampf(turn * 1.8, -1.0, 1.0), sharp and mr_absf(r.v) > 1.0)
     for i in had .. mr_ev_n do
         if mr_ev_kind[i] == MR_EV_BUMP then r.back_t <- 0.8 end
     end
@@ -1028,7 +1034,10 @@ proc mr_step(w: @MrWorld, in_: @MrInput) in any
         mr_walk_step(w, in_)
         if mr_rv.coming and mr_rv.free_t <= 0.0 then mr_come_step(w) else mr_rover_step(w, 0.0, 0.0, true) end
         if in_.call and mr_rv.free_t <= 0.0 then mr_call() end
-        if in_.use_it and mr_at_rover() then
+        if mr_want_in > 0.0 then mr_want_in -= MR_DT end
+        if in_.use_it and mr_rv.coming then mr_want_in <- MR_WANT_SECS end
+        if (in_.use_it or mr_want_in > 0.0) and mr_at_rover() then
+            mr_want_in <- 0.0
             mr_rv.coming <- false
             mr_mode <- MR_M_IN
             mr_mode_t <- 0.0

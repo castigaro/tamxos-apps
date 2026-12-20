@@ -359,32 +359,49 @@ proc mr_round_rows(j: @MrJob, s: @MrRound, y0: u64, y1: u64) in any
     var ye = mr_ceil_c(s.y + r - 0.5, j.h)
     if ys < y0 then ys <- y0 end
     if ye > y1 then ye <- y1 end
-    xs = mr_ceil_c(s.x - r - 0.5, j.w)
-    xe = mr_ceil_c(s.x + r - 0.5, j.w)
     k = 1.0 / (r * r)
-    a = s.a as f64
+    color = s.color
+    disc = s.kind == MR_P_DISC
+    light = s.kind == MR_P_LIGHT
+    edge = r * 0.5
     for y in ys .. ye do
         dy = y as f64 + 0.5 - s.y
-        base = y * j.w
-        qy = dy * dy * k
+        left = 1.0 - dy * dy * k
+        if left <= 0.0 then continue end
+        wide = r * float.sqrt(left)
+        xs = mr_ceil_c(s.x - wide - 0.5, j.w)
+        xe = mr_ceil_c(s.x + wide - 0.5, j.w)
+        if xs >= xe then continue end
+        px = &j.px[y * j.w]
+        zb = &j.zb[y * j.w]
+        -- One minus the square of the distance over the radius, in parts of 2 to the 32, goes along the row by a step that itself changes by a constant.
+        dx = xs as f64 + 0.5 - s.x
+        var q = ((left - dx * dx * k) * 4294967296.0) as i64
+        var d = (-(2.0 * dx + 1.0) * k * 4294967296.0) as i64
+        dd = (-2.0 * k * 4294967296.0) as i64
         for x in xs .. xe do
-            z = j.zb[base + x] as u64
-            if s.kind == MR_P_DISC then
-                if z != 0 then continue end
-            elif s.z <= z then
+            var m = q >> 24
+            q += d
+            d += dd
+            if m <= 0 then continue end
+            if disc then
+                if zb[x] != 0 then continue end
+                var e = m as f64 * edge
+                if e > 256.0 then e <- 256.0 end
+                px[x] <- mr_mix(px[x], color, (e as u64 * s.a >> 8) as u32)
                 continue
             end
-            dx = x as f64 + 0.5 - s.x
-            q = 1.0 - qy - dx * dx * k
-            if q <= 0.0 then continue end
-            if s.kind == MR_P_LIGHT then
-                mr_px_add(j.px, base + x, s.color, (q * q * a) as u32)
-            elif s.kind == MR_P_DUST then
-                j.px[base + x] <- mr_mix(j.px[base + x], s.color, (q * q * a) as u32)
+            if s.z <= zb[x] as u64 then continue end
+            a = (m * m) as u64 * s.a >> 16
+            if a == 0 then continue end
+            if light then
+                mr_px_add(px, x, color, a as u32)
             else
-                var e = q * r * 0.5
-                if e > 1.0 then e <- 1.0 end
-                j.px[base + x] <- mr_mix(j.px[base + x], s.color, (e * a) as u32)
+                p = px[x] as u64
+                b = 256 - a
+                rb = ((p & 0xFF00FF) * b + (color & 0xFF00FF) as u64 * a) >> 8
+                g = ((p & 0xFF00) * b + (color & 0xFF00) as u64 * a) >> 8
+                px[x] <- (rb & 0xFF00FF | g & 0xFF00) as u32
             end
         end
     end

@@ -209,7 +209,14 @@ proc mr_build(seed: u64) in any
     mr_str_mid((mr_w / 2) as i64, (mr_h / 2) as i64, MR_W_SHAPING, mr_fit(MR_W_SHAPING.len, u, mr_w, 90), MR_C_CHOSEN, 256)
     mr_flush_fed()
     t = sys_uptime_ms()
-    mr_world_make(&mr_world, seed)
+    -- The sound is fed between the parts, so that the music does not stop while a world grows.
+    mr_world_plan(&mr_world, seed)
+    for k in 0 .. MR_PARTS do
+        mr_world_part(&mr_world, k)
+        mr_feed()
+    end
+    mr_world_end(&mr_world)
+    mr_feed()
     mr_built <- true
     mr_log("tamxmars: world ", seed)
     mr_log(" built in ms ", sys_uptime_ms() - t)
