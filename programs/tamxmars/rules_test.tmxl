@@ -1,0 +1,808 @@
+-- Host test of the rules of TamX Mars' stay: 1 the night's event by the calendar, 2 the weather, 3 the energy of a day and the way home, 4 finds, cargo and scanner, 5 the analysis, 6 the book of materials in 200 worlds with its hints, 7 the rover's upgrades and the regions they open, 8 the station, its places and its help, 9 the board over hundreds of days, 10 every kind of job done, 11 the story in its order, 12 the events and their answers, 13 the hidden values, 14 every text in both languages. stay_test.tmxl plays whole stays.
+
+use "bot.tmxl"
+use "text.tmxl"
+
+static t_rng : MrRng
+static t_count : [u64; 64]
+static t_flag : [bool; 64]
+
+proc t_near(a: f64, b: f64, eps: f64) -> bool in any
+    return mr_absf(a - b) < eps
+end
+
+-- A failure: the test's number and a place in it.
+proc t_fail(test: u64, at: u64) -> u64 in any
+    return test * 1000 + at
+end
+
+-- Enters world s with a fresh stay.
+proc t_enter(s: u64) in any
+    w = &mr_world
+    mr_world_make(w, s)
+    mr_world_fill(w)
+    mr_start(w)
+    mr_stay_new(w, 0)
+    mr_stream(&t_rng, s, 950)
+end
+
+proc t_fill_store(n: u64) in any
+    for g in 0 .. MR_GOODS do mr_g[MR_G_STORE + g] <- n end
+end
+
+-- 1: one event after one day and after ninety, none on the same date, without a date or with the clock set back, all twenty before one comes again, and each gives something.
+proc t_calendar() -> u64 in any
+    if mr_date_of(0) != 0 or mr_date_of(86400 * 400) != 0 or mr_date_of(19723 * 86400 - 1) != 0 then return t_fail(1, 1) end
+    if mr_date_of(19723 * 86400) != 19723 or mr_date_of(20442 * 86400 + 86399) != 20442 or mr_date_of(20443 * 86400) != 20443 then return t_fail(1, 2) end
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    -- The first play knows no last date.
+    if mr_night_come(5, 20000) != MR_NONE or mr_g[MR_G_DATE] != 20000 then return t_fail(1, 3) end
+    if mr_night_come(5, 20000) != MR_NONE then return t_fail(1, 4) end
+    if mr_night_come(5, 20001) == MR_NONE or mr_g[MR_G_NIGHTS] != 1 or mr_g[MR_G_DATE] != 20001 then return t_fail(1, 5) end
+    if mr_night_come(5, 20001) != MR_NONE or mr_g[MR_G_NIGHTS] != 1 then return t_fail(1, 6) end
+    if mr_night_come(5, 20091) == MR_NONE or mr_g[MR_G_NIGHTS] != 2 then return t_fail(1, 7) end
+    if mr_night_come(5, 20091) != MR_NONE then return t_fail(1, 8) end
+    if mr_night_come(5, 0) != MR_NONE or mr_g[MR_G_DATE] != 20091 then return t_fail(1, 9) end
+    if mr_night_come(5, 20080) != MR_NONE or mr_g[MR_G_DATE] != 20080 or mr_g[MR_G_NIGHTS] != 2 then return t_fail(1, 10) end
+    if mr_night_come(5, 20081) == MR_NONE then return t_fail(1, 11) end
+    for s in 1 ..= 20 do
+        for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+        mr_night_come(s, 20000)
+        for n in 0 .. 60 do
+            if n % 20 == 0 then
+                for k in 0 .. 20 do t_flag[k] <- false end
+            end
+            var had: u64 = 0
+            for k in 0 .. MR_G_DID do
+                if k > MR_G_MORNING then had += mr_g[k] end
+            end
+            for g in 0 .. MR_GOODS do had += mr_g[MR_G_STORE + g] * MR_PERCENT end
+            e = mr_night_come(s, 20001 + n)
+            if e >= MR_NIGHTS or t_flag[e] then return t_fail(1, 20) end
+            t_flag[e] <- true
+            var got: u64 = 0
+            for k in 0 .. MR_G_DID do
+                if k > MR_G_MORNING then got += mr_g[k] end
+            end
+            for g in 0 .. MR_GOODS do got += mr_g[MR_G_STORE + g] * MR_PERCENT end
+            if got <= had then return t_fail(1, 30 + e) end
+        end
+    end
+    return 0
+end
+
+-- 2: the first day is clear, no storm comes in the first three days and none after another, and every weather has its share.
+proc t_weather() -> u64 in any
+    for k in 0 .. MR_WEATHERS do t_count[k] <- 0 end
+    for s in 1 ..= 200 do
+        if mr_weather_of(s, 1) != MR_WE_CLEAR then return t_fail(2, 1) end
+        for d in 1 ..= 60 do
+            v = mr_weather_of(s, d)
+            if v >= MR_WEATHERS then return t_fail(2, 2) end
+            if v == MR_WE_STORM and (d <= 3 or mr_weather_of(s, d - 1) == MR_WE_STORM) then return t_fail(2, 3) end
+            t_count[v] += 1
+        end
+    end
+    for k in 0 .. MR_WEATHERS do
+        if t_count[k] < 600 then return t_fail(2, 10 + k) end
+    end
+    if t_count[MR_WE_STORM] > 1200 or t_count[MR_WE_CLEAR] < 4000 then return t_fail(2, 20) end
+    return 0
+end
+
+-- Puts the figure into the middle of a region, riding or on foot.
+proc t_stand(w: @MrWorld, reg: u64, ride: bool) in any
+    var x = 0.0
+    var z = 0.0
+    mr_place_in(w, &t_rng, reg, 3, 150.0, &x, &z)
+    mr_rover_place(w, x, z, 0.0)
+    mr_mode <- MR_M_FOOT
+    mr_walker_place(w, x, z, 0.0)
+    if ride then
+        mr_mode <- MR_M_RIDE
+        mr_sit()
+    end
+end
+
+-- The hundredths a minute takes at a speed where the figure is.
+proc t_minute(w: @MrWorld, speed: f64) -> f64 in any
+    mr_g[MR_G_ENERGY] <- MR_FULL
+    for i in 0 .. 3600 do mr_energy_step(w, MR_DT, speed) end
+    return 100.0 - mr_energy()
+end
+
+-- 3: a normal day takes about half the energy and a whole day of driving a little more than all; regions the rover is not ready for take much more of it, on foot only the cold; the base gives it back; out of energy one wakes at the dome with the cargo still there.
+proc t_energy() -> u64 in any
+    w = &mr_world
+    t_enter(1)
+    t_stand(w, MR_R_PLAIN, true)
+    drive = t_minute(w, MR_DRIVE)
+    rest = t_minute(w, 0.0)
+    t_stand(w, MR_R_PLAIN, false)
+    walk = t_minute(w, MR_WALK)
+    run = t_minute(w, MR_RUN)
+    if not (rest < walk and walk < run and run < drive) then return t_fail(3, 1) end
+    normal = drive * 5.0 + walk * 6.0 + run * 1.0 + rest * 5.0
+    if normal < 35.0 or normal > 65.0 then return t_fail(3, 2) end
+    if drive * 18.0 < 100.0 or drive * 18.0 > 125.0 then return t_fail(3, 3) end
+    for reg in MR_R_DELTA .. MR_REGIONS do
+        t_stand(w, reg, true)
+        if not t_near(t_minute(w, 5.0), mr_minf((0.008 + 0.097 * 5.0 / 14.0) * 60.0 * MR_STRAIN, 100.0), 0.5) then return t_fail(3, 10 + reg) end
+        t_stand(w, reg, false)
+        cost = t_minute(w, MR_WALK)
+        if reg == MR_R_ICE and cost < walk * 11.0 then return t_fail(3, 20) end
+        if reg != MR_R_ICE and not t_near(cost, walk, 0.01) then return t_fail(3, 20 + reg) end
+    end
+    mr_weather <- MR_WE_STORM
+    t_stand(w, MR_R_PLAIN, false)
+    if not t_near(t_minute(w, MR_WALK), walk * MR_STORMY, 0.02) then return t_fail(3, 30) end
+    mr_weather <- MR_WE_CLEAR
+    -- At the base a quarter of an hour fills an empty store, and never above full.
+    mr_start(w)
+    mr_hour <- 10.0
+    mr_g[MR_G_ENERGY] <- 10 * MR_PERCENT
+    for i in 0 .. 60 * 300 do mr_energy_step(w, MR_DT, 0.0) end
+    if mr_g[MR_G_ENERGY] != MR_FULL then return t_fail(3, 31) end
+    -- The way home.
+    t_stand(w, MR_R_DUNES, true)
+    mr_g[MR_G_CARGO_N] <- 2
+    mr_g[MR_G_CARGO] <- 3
+    mr_g[MR_G_CARGO + 1] <- 20
+    mr_g[MR_G_ENERGY] <- 500
+    mr_rv.v <- 10.0
+    mr_ti_n <- 0
+    mr_rules_step(w, MR_DT)
+    if not mr_tired() or mr_ti_n == 0 or mr_ti_kind[mr_ti_n - 1] != MR_TI_TIRED then return t_fail(3, 40) end
+    hour = mr_hour
+    mr_home_pass(w)
+    if mr_tired() or mr_mode != MR_M_FOOT or not t_near(mr_hour, hour + 0.5, 0.001) then return t_fail(3, 41) end
+    if mr_far(mr_me.x, mr_me.z, w.base_x, w.base_z, 5.0) or mr_far(mr_rv.x, mr_rv.z, w.base_x, w.base_z, 12.0) then return t_fail(3, 42) end
+    if mr_g[MR_G_CARGO_N] != 2 or mr_g[MR_G_CARGO + 1] != 20 then return t_fail(3, 43) end
+    -- Sleeping before midnight wakes on the next day, after it on the same one, with a full store and one new morning.
+    mr_day <- 5
+    mr_hour <- 21.0
+    mr_sleep_pass(w)
+    if mr_day != 6 or mr_hour != MR_WAKE or mr_g[MR_G_MORNING] != 6 or mr_g[MR_G_ENERGY] != MR_FULL then return t_fail(3, 44) end
+    mr_day <- 7
+    mr_hour <- 1.5
+    mr_sleep_pass(w)
+    if mr_day != 7 or mr_g[MR_G_MORNING] != 7 then return t_fail(3, 45) end
+    -- Who stays awake gets the morning at five.
+    mr_day <- 8
+    mr_hour <- 4.99
+    mr_rules_step(w, MR_DT)
+    if mr_g[MR_G_MORNING] != 7 then return t_fail(3, 46) end
+    mr_hour <- 5.01
+    mr_rules_step(w, MR_DT)
+    if mr_g[MR_G_MORNING] != 8 then return t_fail(3, 47) end
+    -- However many gifts there are, every number stays one that can be saved.
+    for i in 0 .. 3000 do
+        mr_give(MR_E_ENERGY, 0, 15, &t_rng)
+        mr_give(MR_E_KNOW, 0, 15, &t_rng)
+        mr_give(MR_E_GOOD, i % MR_GOODS, 15, &t_rng)
+        mr_lean_add(i % 3, 15)
+    end
+    if not mr_g_sound(&mr_g[0]) then return t_fail(3, 48) end
+    return 0
+end
+
+-- 4: every world holds the same pieces, each in its region and apart from the others; taking one, a full cargo, the mornings until a good lies there again, a keepsake that never does, and the scanner against a search by hand.
+proc t_finds() -> u64 in any
+    w = &mr_world
+    for s in 1 ..= 4 do
+        t_enter(s)
+        if mr_finds_lost != 0 then return t_fail(4, 1) end
+        for k in 0 .. MR_KINDS do t_count[k] <- 0 end
+        for i in 0 .. MR_FINDS do
+            f = &mr_find[i]
+            t_count[f.kind] += 1
+            if mr_way_at(f.x, f.z) == 0 then return t_fail(4, 2) end
+            if not mr_far(f.x, f.z, w.base_x, w.base_z, 50.0) then return t_fail(4, 3) end
+            for q in i + 1 .. MR_FINDS do
+                var d = MR_FINDS_APART
+                if f.kind == MR_GD_GLOW or mr_find[q].kind == MR_GD_GLOW then d <- 2.2 end
+                if not mr_far(f.x, f.z, mr_find[q].x, mr_find[q].z, d) then return t_fail(4, 4) end
+            end
+        end
+        for g in 0 .. MR_GOODS do
+            var n: u64 = 0
+            for r in 0 .. MR_REGIONS do n += mr_lay[r * MR_GOODS + g] end
+            if t_count[g] != n or n == 0 then return t_fail(4, 10 + g) end
+        end
+        for k in MR_GOODS .. MR_KINDS do
+            if t_count[k] != 1 then return t_fail(4, 5) end
+        end
+    end
+    -- The cargo: eight, twelve and sixteen pieces.
+    var at: u64 = 0
+    for size in 0 .. 3 do
+        if size == 1 then mr_bit_set(MR_G_UPS, MR_UP_BASKET) end
+        if size == 2 then mr_bit_set(MR_G_UPS, MR_UP_BASKET2) end
+        if mr_cargo_room() != 8 + 4 * size then return t_fail(4, 30) end
+        while mr_g[MR_G_CARGO_N] < mr_cargo_room() do
+            if mr_pick(w, at, 1) != MR_P_TAKEN then return t_fail(4, 31) end
+            if mr_find_there(at, 1) or mr_find_there(at, MR_REGROW) or not mr_find_there(at, 1 + MR_REGROW) then return t_fail(4, 32) end
+            if mr_pick(w, at, 1) != MR_P_NOTHING then return t_fail(4, 33) end
+            at += 1
+        end
+        if mr_pick(w, at, 1) != MR_P_FULL or not mr_find_there(at, 1) then return t_fail(4, 34) end
+    end
+    var n: u64 = 0
+    while mr_unload() != MR_NONE do n += 1 end
+    if n != 16 or mr_g[MR_G_BROUGHT] != 16 or mr_g[MR_G_STORE] != 16 then return t_fail(4, 35) end
+    know = mr_g[MR_G_KNOW]
+    if mr_pick(w, MR_SPOTS_GOOD + 5, 1) != MR_P_TAKEN or mr_unload() != MR_GOODS + 5 then return t_fail(4, 36) end
+    if mr_g[MR_G_KNOW] != know + MR_KNOW_KEEP or not mr_bit(MR_G_SHELF, 5) or mr_find_there(MR_SPOTS_GOOD + 5, MR_NEVER - 1) then return t_fail(4, 37) end
+    for i in 0 .. MR_FINDS do
+        if mr_find[i].kind != MR_GD_GLOW then continue end
+        mr_g[MR_G_UPS] <- 0
+        if mr_pick(w, i, 1) != MR_P_DARK then return t_fail(4, 38) end
+        mr_bit_set(MR_G_UPS, MR_UP_LIGHTS)
+        if mr_pick(w, i, 1) != MR_P_TAKEN then return t_fail(4, 39) end
+        break
+    end
+    for t in 0 .. 300 do
+        x = mr_range(&t_rng, 100.0, 1900.0)
+        z = mr_range(&t_rng, 100.0, 1900.0)
+        got = mr_scan(x, z, MR_SCAN, 1)
+        var want: u64 = 0
+        for i in 0 .. MR_FINDS do
+            dx = mr_find[i].x - x
+            dz = mr_find[i].z - z
+            if dx * dx + dz * dz < 3600.0 and mr_g[MR_G_TAKEN + i] <= 1 then want += 1 end
+        end
+        if got != want then return t_fail(4, 40) end
+    end
+    return 0
+end
+
+-- 5: the lines of a good keep apart and differ from every other good's; an analysis takes a calm hand about ten seconds, a hand that shakes only longer, and gives its knowledge once.
+proc t_analysis() -> u64 in any
+    for g in 0 .. MR_GOODS do
+        for l in 0 .. 3 do
+            for i in 0 .. 4 do
+                a = mr_line_at(g, l, i)
+                if a < 0.0 or a > 100.0 then return t_fail(5, 1) end
+                if i > 0 and a - mr_line_at(g, l, i - 1) < 4.0 then return t_fail(5, 2) end
+            end
+        end
+        for h in 0 .. g do
+            if mr_line_at(g, 0, 0) == mr_line_at(h, 0, 0) then return t_fail(5, 3) end
+        end
+    end
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    mr_stream(&t_rng, 5, 951)
+    for n in 0 .. 400 do
+        mr_g[MR_G_BROUGHT] <- n
+        mr_probe_begin(7, n % MR_GOODS)
+        p = &mr_probe
+        calm = n < 200
+        var ticks: u64 = 0
+        loop
+            off = p.off[p.layer]
+            if mr_absf(off) < 14.0 and ticks == 0 then return t_fail(5, 4) end
+            -- The hand first goes towards the place, then holds still; a shaking one also goes astray.
+            if mr_absf(off) > 0.8 then mr_probe_move(mr_clampf(-off, -0.25, 0.25)) end
+            if not calm and mr_next(&t_rng) % 3 == 0 then mr_probe_move(mr_range(&t_rng, -2.0, 2.0)) end
+            ticks += 1
+            if mr_probe_step(MR_DT) then break end
+            if ticks > 60 * 120 then return t_fail(5, 5) end
+        end
+        if calm and (ticks > 60 * 9 or ticks < 60 * 2) then return t_fail(5, 6) end
+        if p.on or mr_probe_step(MR_DT) then return t_fail(5, 7) end
+    end
+    if mr_g[MR_G_KNOWN] != 0xFFF or mr_g[MR_G_KNOW] != MR_GOODS * MR_KNOW_GOOD then return t_fail(5, 8) end
+    return 0
+end
+
+-- Bakes the pair of material m in world s, from a warm oven on as the answers say; the tries it took, 99 when it never worked.
+proc t_bake(s: u64, m: u64) -> u64 in any
+    var low: u64 = 0
+    var high: u64 = 2
+    for t in 1 ..= 3 do
+        if low > high then return 99 end
+        heat = (low + high) / 2
+        match mr_bake(s, mr_pair_b[m], mr_pair_a[m], heat)
+        case MR_TR_NEW then return t
+        case MR_TR_COLD then low <- heat + 1
+        case MR_TR_HOT then
+            if heat == 0 then return 99 end
+            high <- heat - 1
+        else return 99
+        end
+    end
+    return 99
+end
+
+-- 6: the pairs are twelve different ones and use every good; in 200 worlds a player who tries pairs by chance and follows each hint finds all twelve materials, each after at most three tries of its pair; the heats differ between worlds, and a try costs a piece of each and nothing else.
+proc t_book() -> u64 in any
+    var used: u64 = 0
+    for m in 0 .. MR_MATS do
+        if mr_mat_of(mr_pair_a[m], mr_pair_b[m]) != m or mr_mat_of(mr_pair_b[m], mr_pair_a[m]) != m then return t_fail(6, 1) end
+        used |= (1 as u64) << mr_pair_a[m] | (1 as u64) << mr_pair_b[m]
+    end
+    if used != 0xFFF then return t_fail(6, 2) end
+    for k in 0 .. 36 do t_count[k] <- 0 end
+    var most: u64 = 0
+    for s in 1 ..= 200 do
+        for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+        mr_g[MR_G_KNOWN] <- 0xFFF
+        mr_g[MR_G_SEEN] <- 0xFFF
+        mr_stream(&t_rng, s, 952)
+        var tries: u64 = 0
+        while mr_g[MR_G_MATS] != 0xFFF do
+            t_fill_store(50)
+            a = mr_next(&t_rng) % MR_GOODS
+            b = mr_next(&t_rng) % MR_GOODS
+            tries += 1
+            if tries > 400 then return t_fail(6, 3) end
+            said = mr_bake(s, a, b, mr_next(&t_rng) % 3)
+            if a == b then
+                if said != MR_TR_SAME or mr_g[MR_G_STORE + a] != 50 then return t_fail(6, 4) end
+                continue
+            end
+            for g in 0 .. MR_GOODS do
+                var left: u64 = 50
+                if g == a or g == b then left <- 49 end
+                if mr_g[MR_G_STORE + g] != left then return t_fail(6, 5) end
+            end
+            if said == MR_TR_NOTHING and mr_bake_mat == MR_NONE then continue end
+            m = mr_bake_mat
+            if m >= MR_MATS or not mr_bit(MR_G_HINTS, m) then return t_fail(6, 6) end
+            if said == MR_TR_NOTHING and (mr_bit(MR_G_MATS, m) or (mr_pair_a[m] != a and mr_pair_b[m] != a and mr_pair_a[m] != b and mr_pair_b[m] != b)) then return t_fail(6, 7) end
+            if mr_bit(MR_G_MATS, m) then continue end
+            took = t_bake(s, m)
+            if took > 3 then return t_fail(6, 8) end
+            tries += took
+        end
+        if tries > most then most <- tries end
+        for m in 0 .. MR_MATS do t_count[m * 3 + mr_heat_of(s, m)] += 1 end
+        if mr_g[MR_G_KNOW] != MR_MATS * MR_KNOW_MAT then return t_fail(6, 9) end
+    end
+    for k in 0 .. 36 do
+        if t_count[k] < 40 then return t_fail(6, 20 + k) end
+    end
+    if most > 150 then return t_fail(6, 10) end
+    -- A material looks different from world to world.
+    for m in 0 .. MR_MATS do
+        var looks: u64 = 0
+        for s in 2 ..= 40 do
+            var new = true
+            for q in 1 .. s do
+                if mr_color_of(q, m) == mr_color_of(s, m) then new <- false end
+            end
+            if new then looks += 1 end
+        end
+        if looks < 5 then return t_fail(6, 60 + m) end
+    end
+    -- Nothing goes into the oven that was not analysed or is not there.
+    mr_g[MR_G_KNOWN] <- 1
+    if mr_bake(1, 0, 3, 1) != MR_TR_MISSING then return t_fail(6, 11) end
+    mr_g[MR_G_KNOWN] <- 9
+    mr_g[MR_G_STORE + 3] <- 0
+    if mr_bake(1, 0, 3, 1) != MR_TR_MISSING or mr_g[MR_G_STORE] == 0 then return t_fail(6, 12) end
+    return 0
+end
+
+-- 7: each upgrade asks for its knowledge and its goods, which lie in regions open before it, and opens what it says; the rover's climb follows.
+proc t_upgrades() -> u64 in any
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    t_fill_store(100)
+    mr_ups_use()
+    if mr_climb != MR_CLIMB then return t_fail(7, 1) end
+    var open: u64 = 2
+    for k in 0 .. MR_UPS do
+        for g in 0 .. 2 do
+            var good = mr_up_a[k]
+            if g == 1 then good <- mr_up_b[k] end
+            var found = false
+            for r in 0 .. MR_REGIONS do
+                if mr_region_open(r) and mr_lay[r * MR_GOODS + good] >= 4 then found <- true end
+            end
+            if not found then return t_fail(7, 10 + k) end
+        end
+        if k > 0 and mr_up_know[k] <= mr_up_know[k - 1] then return t_fail(7, 2) end
+        mr_g[MR_G_KNOW] <- mr_up_know[k] - 1
+        if mr_up_build(k) then return t_fail(7, 3) end
+        mr_g[MR_G_KNOW] <- mr_up_know[k]
+        had = mr_g[MR_G_STORE + mr_up_a[k]]
+        if not mr_up_build(k) or mr_up_build(k) or mr_g[MR_G_STORE + mr_up_a[k]] != had - mr_up_an[k] then return t_fail(7, 4) end
+        var now: u64 = 0
+        for r in 0 .. MR_REGIONS do
+            if mr_region_open(r) then now += 1 end
+        end
+        if k == MR_UP_BASKET or k == MR_UP_BASKET2 then
+            if now != open then return t_fail(7, 5) end
+        elif now != open + 1 then
+            return t_fail(7, 6)
+        end
+        open <- now
+        if k == MR_UP_GRIP and mr_climb != MR_CLIMB_GRIP then return t_fail(7, 7) end
+        if k >= MR_UP_GEAR and mr_climb != MR_CLIMB_GEAR then return t_fail(7, 8) end
+    end
+    if open != MR_REGIONS then return t_fail(7, 9) end
+    mr_climb <- MR_CLIMB
+    return 0
+end
+
+-- 8: ten places on level ground that keep off each other and off the base, with the dome's door, the lab and the rover's spot free and gaps the rover fits through; parts cost what they say, every module helps when it stands and more when its parts suit it, and the last one finishes the station.
+proc t_station() -> u64 in any
+    w = &mr_world
+    t_enter(2)
+    base = mr_solids
+    for a in 0 .. MR_MODS do
+        x = mr_mod_x(w, a)
+        z = mr_mod_z(w, a)
+        for i in 0 .. 16 do
+            d = i as f64 * MR_TAU / 16.0
+            if not t_near(mr_ground(w, x + mr_sin(d) * MR_PLACE_R, z + mr_cos(d) * MR_PLACE_R), w.base_y, 0.12) then return t_fail(8, 1) end
+        end
+        if mr_mod_r[a] as f64 / 10.0 > MR_PLACE_R then return t_fail(8, 2) end
+        for b in 0 .. a do
+            if not mr_far(x, z, mr_mod_x(w, b), mr_mod_z(w, b), 2.0 * MR_PLACE_R + 2.0 * MR_ROVER_R + 1.0) then return t_fail(8, 3) end
+        end
+        for i in 0 .. mr_solids do
+            if not mr_far(x, z, mr_solid[i].x, mr_solid[i].z, MR_PLACE_R + mr_solid[i].r) then return t_fail(8, 20 + a) end
+        end
+    end
+    mr_g[MR_G_KNOW] <- mr_mod_know[0] - 1
+    mr_g[MR_G_MATS] <- 0xFFF
+    t_fill_store(500)
+    if mr_part_can(0, 0, 1) then return t_fail(8, 4) end
+    mr_g[MR_G_KNOW] <- 500
+    mr_g[MR_G_MATS] <- 2
+    if mr_part_can(0, 0, 0) or not mr_part_can(0, 0, 1) then return t_fail(8, 5) end
+    mr_g[MR_G_MATS] <- 0xFFF
+    -- The first house takes no more than one cargo.
+    if (mr_part_cost(0, 0) + mr_part_cost(0, 1) + mr_part_cost(0, 2)) * 2 > MR_CARGO_BASE then return t_fail(8, 6) end
+    full = mr_energy_full()
+    charge = mr_charge_rate()
+    reach = mr_scan_reach()
+    drain = mr_drain_share()
+    for m in 0 .. MR_MODS do
+        -- A material that suits for the wall, others for the roof and the floor.
+        var good = MR_NONE
+        var other = MR_NONE
+        for k in 0 .. MR_MATS do
+            if mr_mat_strength[k] == mr_mod_likes[m] then good <- k else other <- k end
+        end
+        cost = mr_part_cost(m, 0)
+        had = mr_g[MR_G_STORE + mr_pair_a[good]]
+        if not mr_build_part(w, m, 0, good) or mr_g[MR_G_STORE + mr_pair_a[good]] != had - cost then return t_fail(8, 7) end
+        if mr_build_part(w, m, 0, good) or mr_stands(m) then return t_fail(8, 8) end
+        if not mr_build_part(w, m, 1, other) or not mr_build_part(w, m, 2, other) then return t_fail(8, 9) end
+        if not mr_stands(m) or mr_suits(m) != 1 then return t_fail(8, 10) end
+        once = mr_energy_full() as f64 + mr_scan_reach() * 1.0e6 + mr_charge_rate() * 1.0e8 - mr_drain_share() * 1.0e8 + (10 - mr_plant_days()) as f64
+        -- A part that stands can be built anew of something else.
+        if not mr_build_part(w, m, 1, good) or not mr_build_part(w, m, 2, good) or mr_suits(m) != 3 then return t_fail(8, 11) end
+        more = mr_energy_full() as f64 + mr_scan_reach() * 1.0e6 + mr_charge_rate() * 1.0e8 - mr_drain_share() * 1.0e8 + (10 - mr_plant_days()) as f64
+        helps = m == MR_MO_DOME or m == MR_MO_MAST or m == MR_MO_GARAGE or m == MR_MO_MUSIC or m == MR_MO_GREEN
+        if helps and more <= once then return t_fail(8, 30 + m) end
+        if (mr_g[MR_G_FINISHED] != 0) != (m == MR_MODS - 1) then return t_fail(8, 12) end
+    end
+    if mr_energy_full() <= full or mr_charge_rate() <= charge or mr_scan_reach() <= reach or mr_drain_share() >= drain then return t_fail(8, 13) end
+    if mr_part_cost(5, 0) != mr_mod_pairs[5] - 1 or mr_part_cost(5, 1) != mr_mod_pairs[5] - 2 then return t_fail(8, 14) end
+    if mr_solids != base + MR_MODS then return t_fail(8, 15) end
+    -- The morning with everything built.
+    ice = mr_g[MR_G_STORE + MR_GD_ICE]
+    know = mr_g[MR_G_KNOW]
+    mr_g[MR_G_PLANT] <- 2
+    mr_station_morning(w, 9, true)
+    if mr_g[MR_G_STORE + MR_GD_ICE] != ice + 2 or mr_g[MR_G_KNOW] != know + 5 or mr_news != 15 or mr_spied_n != 4 then return t_fail(8, 16) end
+    for i in 0 .. mr_spied_n do
+        if not mr_find_there(mr_spied[i], 9) then return t_fail(8, 17) end
+    end
+    -- With all ten standing the door, the lab and the rover's spot are free.
+    var x = 0.0
+    var z = 0.0
+    mr_lab_at(w, &x, &z)
+    if mr_push_out(w, x, z, w.base_y, MR_FOOT_R, MR_STEP_UP) or mr_push_out(w, w.base_x, w.base_z + 1.2, w.base_y, MR_FOOT_R, MR_STEP_UP) then return t_fail(8, 18) end
+    if mr_push_out(w, w.base_x + 6.0, w.base_z - 5.0, w.base_y, MR_ROVER_R, 0.55) then return t_fail(8, 19) end
+    return 0
+end
+
+-- Gives the stay the upgrades a stage of it has: none, then one region more at a time.
+proc t_stage(k: u64) in any
+    mr_g[MR_G_UPS] <- 0
+    for i in 0 .. k do
+        mr_bit_set(MR_G_UPS, i)
+    end
+    mr_ups_use()
+end
+
+-- 9: over hundreds of days of three worlds and every stage of the rover the board holds three different jobs, never the same three as the day before, storm jobs only in a storm, each template at times, and every place in a region the rover is ready for, where it can get to.
+proc t_board() -> u64 in any
+    w = &mr_world
+    for s in 11 ..= 13 do
+        t_enter(s)
+        for k in 0 .. MR_JOB_KINDS do t_count[k] <- 0 end
+        for d in 2 .. 420 do
+            stage = d % 7
+            t_stage(stage)
+            storm = mr_weather_of(s, d) == MR_WE_STORM
+            yesterday = mr_g[MR_G_SET_1]
+            mr_board_make(w, d, storm)
+            set = mr_g[MR_G_SET_1]
+            if mr_bits(set) != 3 or set == yesterday or mr_g[MR_G_SET_2] != yesterday then return t_fail(9, 1) end
+            for k in 0 .. MR_JOBS do
+                j = mr_task(k)
+                kind = j[MR_J_KIND]
+                if (set >> kind) & 1 == 0 or j[MR_J_DONE] != 0 or j[MR_J_STEP] != 0 then return t_fail(9, 2) end
+                if (kind >= MR_JK_OUT) != storm then return t_fail(9, 3) end
+                if kind == MR_JK_CAVE and not mr_up_has(MR_UP_LIGHTS) then return t_fail(9, 4) end
+                t_count[kind] += 1
+                if not mr_region_open(j[MR_J_REGION]) then return t_fail(9, 5) end
+                if kind == MR_JK_BRING or kind >= MR_JK_PANELS then continue end
+                var first: u64 = 0
+                var last: u64 = 1
+                if kind == MR_JK_PHOTO then
+                    first <- 1
+                    last <- 2
+                end
+                if kind == MR_JK_TRACKS or kind == MR_JK_GATES then last <- j[MR_J_MANY] end
+                for i in first .. last do
+                    v = mr_way_at(mr_job_x(j, i), mr_job_z(j, i))
+                    if v == 0 or v > mr_level_now() then return t_fail(9, 10 + kind) end
+                    if i > first and (mr_far(mr_job_x(j, i), mr_job_z(j, i), mr_job_x(j, i - 1), mr_job_z(j, i - 1), 62.0) or not mr_far(mr_job_x(j, i), mr_job_z(j, i), mr_job_x(j, i - 1), mr_job_z(j, i - 1), 18.0)) then return t_fail(9, 6) end
+                end
+                if kind == MR_JK_PROBE and mr_far(mr_job_x(j, 0), mr_job_z(j, 0), mr_job_x(j, 1), mr_job_z(j, 1), MR_PROBE_R) then return t_fail(9, 7) end
+            end
+        end
+        for k in 0 .. MR_JOB_KINDS do
+            if t_count[k] < 20 then return t_fail(9, 30 + k) end
+        end
+    end
+    return 0
+end
+
+-- 10: every template can be done: the quick bot does each job of 120 days, a supply job by bringing its pieces, and a job done is paid once.
+proc t_jobs() -> u64 in any
+    w = &mr_world
+    t_enter(14)
+    mr_bot_begin(w, 14, false)
+    for k in 0 .. MR_JOB_KINDS do t_count[k] <- 0 end
+    for d in 2 ..= 120 do
+        mr_day <- d
+        mr_hour <- 8.0
+        t_stage(6)
+        mr_morning(w)
+        for k in 0 .. MR_JOBS do
+            mr_g[MR_G_ENERGY] <- MR_FULL
+            mr_hour <- 8.0
+            j = mr_task(k)
+            kind = j[MR_J_KIND]
+            done = mr_g[MR_G_JOBS_DONE]
+            know = mr_g[MR_G_KNOW]
+            var x = 0.0
+            var z = 0.0
+            if mr_job_goal(w, k, &x, &z) == (kind == MR_JK_BRING or kind == MR_JK_SHELTER or kind == MR_JK_SORT) then return t_fail(10, 4) end
+            if kind == MR_JK_PROBE and not mr_far(x, z, mr_job_x(j, 0), mr_job_z(j, 0), 10.0) then return t_fail(10, 5) end
+            if kind == MR_JK_BRING then
+                mr_g[MR_G_CARGO_N] <- j[MR_J_MANY]
+                for i in 0 .. j[MR_J_MANY] do mr_g[MR_G_CARGO + i] <- j[MR_J_WHAT] end
+                mr_lab_unload(w)
+            else
+                mr_bot_job(w, k)
+                if kind == MR_JK_PLANT then
+                    if j[MR_J_DONE] != 0 or j[MR_J_STEP] != 1 or not mr_lab_wants() then return t_fail(10, 1) end
+                    if not mr_job_goal(w, k, &x, &z) or mr_far(x, z, w.base_x, w.base_z, 20.0) then return t_fail(10, 6) end
+                    mr_lab_unload(w)
+                end
+            end
+            if j[MR_J_DONE] == 0 then return t_fail(10, 10 + kind) end
+            if mr_g[MR_G_JOBS_DONE] != done + 1 or mr_g[MR_G_KNOW] < know + MR_KNOW_JOB then return t_fail(10, 2) end
+            mr_job_finish(w, k)
+            if mr_g[MR_G_JOBS_DONE] != done + 1 or mr_job_goal(w, k, &x, &z) then return t_fail(10, 3) end
+            t_count[kind] += 1
+        end
+    end
+    for k in 0 .. MR_JOB_KINDS do
+        if t_count[k] == 0 then return t_fail(10, 30 + k) end
+    end
+    return 0
+end
+
+-- 11: the twelve story jobs come in their order, each on a later morning than the one before, and each is done only by what it asks for.
+proc t_story() -> u64 in any
+    w = &mr_world
+    t_enter(15)
+    t_fill_store(400)
+    mr_g[MR_G_UPS] <- 0x3F
+    for t in 0 .. MR_TALES do
+        day = mr_day
+        if mr_tale_now(day) != t then return t_fail(11, t) end
+        if t > 0 and mr_tale_now(day - 1) != MR_NONE then return t_fail(11, 20 + t) end
+        mr_ti_n <- 0
+        mr_look(w)
+        if mr_g[MR_G_TALE] != t then return t_fail(11, 40 + t) end
+        n = mr_tale_what[t]
+        match mr_tale_kind[t]
+        case MR_TK_BROUGHT then
+            mr_g[MR_G_BROUGHT] <- n - 1
+            mr_look(w)
+            if mr_g[MR_G_TALE] != t then return t_fail(11, 60) end
+            mr_g[MR_G_BROUGHT] <- n
+        case MR_TK_KNOWN then mr_g[MR_G_KNOWN] <- 0x111
+        case MR_TK_MATS then mr_g[MR_G_MATS] <- 0x2
+        case MR_TK_MODULE then
+            mr_g[MR_G_KNOW] <- 500
+            for p in 0 .. 3 do mr_build_part(w, n, p, 1) end
+        case MR_TK_PLACE then
+            x = mr_tale_x[t]
+            z = mr_tale_z[t]
+            if mr_region_at(w, x, z) != n or mr_way_at(x, z) == 0 then return t_fail(11, 61) end
+            mr_mode <- MR_M_FOOT
+            mr_walker_place(w, x + 9.0, z, 0.0)
+            if mr_use_here(w) == MR_U_TALE then return t_fail(11, 62) end
+            mr_walker_place(w, x + 1.0, z, 0.0)
+            mr_rover_place(w, w.base_x, w.base_z - 8.0, 0.0)
+            if not mr_use(w) then return t_fail(11, 63) end
+        else
+            for m in 0 .. MR_MODS do
+                for p in 0 .. 3 do mr_build_part(w, m, p, 1) end
+            end
+        end
+        mr_look(w)
+        if mr_g[MR_G_TALE] != t + 1 then return t_fail(11, 80 + t) end
+        if mr_tale_now(day) != MR_NONE then return t_fail(11, 64) end
+        mr_day += 1
+    end
+    if mr_tale_now(mr_day + 100) != MR_NONE then return t_fail(11, 65) end
+    return 0
+end
+
+-- 12: an event comes once a day from its hour on, away from the base and in no storm; all sixteen come before one comes again, each where it may; every answer gives something and none takes anything.
+proc t_events() -> u64 in any
+    w = &mr_world
+    t_enter(16)
+    for k in 0 .. MR_EVENTS do t_flag[k] <- false end
+    for n in 0 .. 480 do
+        day = n + 1
+        mr_day <- day
+        mr_weather <- MR_WE_CLEAR
+        mr_ev_morning(w.seed, day)
+        if mr_g[MR_G_EV_HOUR] < 7500 or mr_g[MR_G_EV_HOUR] > 15500 then return t_fail(12, 1) end
+        reg = n % MR_REGIONS
+        t_stand(w, reg, false)
+        mr_hour <- mr_g[MR_G_EV_HOUR] as f64 / 1000.0 - 0.1
+        if mr_ev_look(w, day) then return t_fail(12, 2) end
+        mr_hour <- 18.0
+        if n % 5 == 0 then mr_hour <- 16.0 end
+        mr_weather <- MR_WE_STORM
+        if mr_ev_look(w, day) then return t_fail(12, 3) end
+        mr_weather <- MR_WE_CLEAR
+        if not mr_ev_look(w, day) or not mr_ev_look(w, day) then return t_fail(12, 4) end
+        k = mr_ev_now
+        if k >= MR_EVENTS or not mr_ev_may(k, reg, mr_hour) then return t_fail(12, 5) end
+        if t_flag[k] then
+            -- One comes again only when none that could come here is left.
+            for e in 0 .. MR_EVENTS do
+                if mr_ev_may(e, reg, mr_hour) and not t_flag[e] then return t_fail(12, 6) end
+                t_flag[e] <- false
+            end
+        end
+        t_flag[k] <- true
+        a = n % mr_ev_answers(k)
+        mr_ev_answer(w, 3, day)
+        if mr_ev_now != k then return t_fail(12, 7) end
+        var had: u64 = 0
+        for i in 0 .. MR_G_DID do had += mr_g[i] end
+        for g in 0 .. MR_GOODS do had += mr_g[MR_G_STORE + g] end
+        lean = mr_g[MR_G_LEAN] + mr_g[MR_G_LEAN + 1] + mr_g[MR_G_LEAN + 2]
+        mr_ev_answer(w, a, day)
+        var got: u64 = 0
+        for i in 0 .. MR_G_DID do got += mr_g[i] end
+        for g in 0 .. MR_GOODS do got += mr_g[MR_G_STORE + g] end
+        if got <= had or mr_ev_now != MR_NONE then return t_fail(12, 8) end
+        if mr_g[MR_G_LEAN] + mr_g[MR_G_LEAN + 1] + mr_g[MR_G_LEAN + 2] != lean + 3 then return t_fail(12, 9) end
+        if mr_ev_look(w, day) then return t_fail(12, 10) end
+    end
+    return 0
+end
+
+-- 13: whoever is curious, careful or fond of building is told apart, and the board and the events follow a little: what matches the leading value comes more often.
+proc t_lean() -> u64 in any
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    if mr_lean() != 3 then return t_fail(13, 1) end
+    mr_g[MR_G_UPS] <- 0x3F
+    for lean in 0 .. 3 do
+        for i in 0 .. 3 do mr_g[MR_G_LEAN + i] <- 20 end
+        if mr_lean() != 3 then return t_fail(13, 2) end
+        mr_g[MR_G_LEAN + lean] <- 60
+        if mr_lean() != lean then return t_fail(13, 3) end
+        for i in 0 .. 3 do t_count[i] <- 0 end
+        mr_stream(&t_rng, 13, 953 + lean)
+        for n in 0 .. 3000 do t_count[mr_job_lean[mr_job_draw(&t_rng, 0, 0, 0)]] += 1 end
+        -- Three templates are of curiosity, three of care and two of building; the leading one has half more than its even share.
+        var even: u64 = 3000 * 3 / 8
+        if lean == MR_L_BUILD then even <- 3000 * 2 / 8 end
+        if t_count[lean] < even * 115 / 100 then return t_fail(13, 10 + lean) end
+    end
+    return 0
+end
+
+-- 14: every text stands in both languages, with the same names and numbers to fill in, fits its field and a phone's lines, has only letters of the font and no shouting.
+proc t_texts() -> u64 in any
+    mr_words_init()
+    if mr_word_bad != 0 or mr_word_next != MR_WORDS or mr_letter_n + 4096 > MR_LETTERS then return t_fail(14, 1) end
+    for k in 0 .. MR_WORDS do
+        most = mr_field_most[mr_word_f[k]]
+        none = k >= MR_W_ANSWER and k < MR_W_NIGHT and mr_ev_answers((k - MR_W_ANSWER) % (MR_EVENTS * 3) / 3) == 2 and (k - MR_W_ANSWER) % 3 == 2
+        var marks: u64 = 0
+        for l in 0 .. 2 do
+            mr_lang <- l
+            p = mr_word(k)
+            n = mr_word_len(k)
+            if (n == 0) != none then return t_fail(14, 100 + k) end
+            if n > most then return 14000000 + k * 2 + l end
+            var here: u64 = 0
+            for i in 0 .. n do
+                c = p[i]
+                if c < 32 or (c > 126 and c < 161) or c == '!' then return t_fail(14, 2) end
+                if c == '%' then here += 1 end
+                if c == '#' then here += 100 end
+            end
+            if l == 0 then marks <- here elif marks != here then return t_fail(14, 3) end
+            if n == 0 then continue end
+            -- On the narrowest phone, 32 letters wide, no word is cut and no story takes more than seven lines.
+            var at: u64 = 0
+            var lines: u64 = 0
+            while at < n do
+                end_ = mr_line_end(p, n, at, 32)
+                if end_ <= at or end_ - at > 32 or (end_ < n and p[end_] != ' ' and most > 34) then return 14000000 + k * 2 + l end
+                at <- mr_line_next(p, n, end_)
+                lines += 1
+            end
+            if lines != mr_line_count(p, n, 32) or lines > 7 then return t_fail(14, 4) end
+        end
+    end
+    for l in 0 .. 2 do
+        mr_lang <- l
+        for k in 0 .. MR_KINDS do
+            if mr_line_set(MR_W_HINT_TAKE, MR_W_KIND + k, 0) > 34 then return t_fail(14, 5) end
+        end
+        -- Filled texts: a job's supplies, its motif, the station's news.
+        if mr_line_set(MR_W_JOB_TEXT, MR_W_KIND + 5, 4) > 150 or mr_line_set(MR_W_JOB_TEXT + 1, MR_W_MOTIF + 1, 0) > 150 then return t_fail(14, 6) end
+    end
+    mr_lang <- MR_GERMAN
+    n = mr_line_set(MR_W_FOUND, MR_W_KIND + MR_GD_SULPHUR, 0)
+    want = "Gefunden: Schwefel."
+    if n != want.len then return t_fail(14, 7) end
+    for i in 0 .. n do
+        if mr_line[i] != want.bytes[i] then return t_fail(14, 8) end
+    end
+    mr_line_set(MR_W_MORNING, MR_NONE, 1204)
+    if mr_line_n != 24 or mr_line[19] != '1' or mr_line[22] != '4' then return t_fail(14, 9) end
+    mr_lang <- MR_ENGLISH
+    -- The rover's name: kept to its twelve letters, and none at first.
+    var name: [u8; 12]
+    for k in 0 .. MR_G_WORDS do mr_g[k] <- 0 end
+    if mr_name_get(&name[0]) != 0 then return t_fail(14, 10) end
+    for size in 1 ..= 15 do
+        plain = "Rumpel Pumpel XV"
+        mr_name_set(&plain.bytes[0], size)
+        if mr_name_get(&name[0]) != mr_leastu(size, MR_NAME_MOST) or not mr_g_sound(&mr_g[0]) then return t_fail(14, 11) end
+        for i in 0 .. mr_leastu(size, MR_NAME_MOST) do
+            if name[i] != plain.bytes[i] then return t_fail(14, 12) end
+        end
+    end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    var e = t_calendar()
+    if e == 0 then e <- t_weather() end
+    if e == 0 then e <- t_energy() end
+    if e == 0 then e <- t_finds() end
+    if e == 0 then e <- t_analysis() end
+    if e == 0 then e <- t_book() end
+    if e == 0 then e <- t_upgrades() end
+    if e == 0 then e <- t_station() end
+    if e == 0 then e <- t_board() end
+    if e == 0 then e <- t_jobs() end
+    if e == 0 then e <- t_story() end
+    if e == 0 then e <- t_events() end
+    if e == 0 then e <- t_lean() end
+    if e == 0 then e <- t_texts() end
+    return e
+end

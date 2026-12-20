@@ -1,0 +1,218 @@
+-- Host test of whole stays of TamX Mars: 1 in 200 worlds the plain, the dune sea and every find, module place, story place and job can be reached from the base by a search of its own, and the quick bot finishes the station in each, with the days of the first building material, the first house and the last one within their bounds and no day empty; 2 the bot's three days of the word blind, tick by tick, end with the same sum on every machine.
+
+use "bot.tmxl"
+
+const T_WORLDS: u64 = 200
+-- The sum of the blind stay in world 1; a change of the rules, the bot or the movement changes it.
+const T_BLIND: u64 = 4280202701414845829
+
+static t_seen : [u8; MR_NN]
+static t_block : [u8; MR_NN]
+static t_queue : [u32; MR_NN]
+-- The days of the first building material, the first house and the finished station: the least, the most and all added up, as the bounds below ask.
+static t_day : [u64; 9]
+
+-- A failure: the test's number, a place in it and the world.
+proc t_fail(test: u64, at: u64, s: u64) -> u64 in any
+    return (test * 1000 + at) * 1000 + s
+end
+
+-- Marks every point the rover gets to from the base at a climb, with rocks and the base's things closed, by a search that knows nothing of the game's own.
+proc t_flood(w: @MrWorld, climb: f64) in any
+    for k in 0 .. MR_NN do
+        t_seen[k] <- 0
+        t_block[k] <- 0
+    end
+    for i in 0 .. w.rocks do
+        k = &w.rock[i]
+        if k.size as f64 >= MR_HARD then t_block[(k.z as f64 / MR_CELL + 0.5) as u64 * MR_N + (k.x as f64 / MR_CELL + 0.5) as u64] <- 1 end
+    end
+    most = (climb * 0.98 * MR_CELL) as f32
+    start = (w.base_z / MR_CELL) as u64 * MR_N + (w.base_x / MR_CELL) as u64
+    t_queue[0] <- start as u32
+    t_seen[start] <- 1
+    var head: u64 = 0
+    var tail: u64 = 1
+    while head < tail do
+        k = t_queue[head] as u64
+        head += 1
+        i = k % MR_N
+        j = k / MR_N
+        for d in 0 .. 4 do
+            if (d == 0 and i > 492) or (d == 1 and i < 19) or (d == 2 and j > 492) or (d == 3 and j < 19) then continue end
+            var n = k + 1
+            if d == 1 then n <- k - 1 end
+            if d == 2 then n <- k + MR_N end
+            if d == 3 then n <- k - MR_N end
+            e = w.h[n] - w.h[k]
+            if t_seen[n] != 0 or t_block[n] != 0 or e > most or e < -most then continue end
+            t_seen[n] <- 1
+            t_queue[tail] <- n as u32
+            tail += 1
+        end
+    end
+end
+
+-- Whether the search came to a point within 8 metres of (x, z), from where the figure walks.
+proc t_got(x: f64, z: f64) -> bool in any
+    k = (z / MR_CELL + 0.5) as u64 * MR_N + (x / MR_CELL + 0.5) as u64
+    for b in 0 .. 3 do
+        for a in 0 .. 3 do
+            if t_seen[k + a + b * MR_N - MR_N - 1] != 0 then return true end
+        end
+    end
+    return false
+end
+
+-- How much of the plain and the dune sea the search came to, in thousandths; the rim's foot is a mountain, whatever region it belongs to, and does not count.
+proc t_share(w: @MrWorld) -> u64 in any
+    var all: u64 = 0
+    var got: u64 = 0
+    for j in 62 .. MR_N - 62 do
+        for i in 62 .. MR_N - 62 do
+            k = j * MR_N + i
+            if w.reg[k] as u64 > MR_R_DUNES or t_block[k] != 0 then continue end
+            all += 1
+            got += t_seen[k] as u64
+        end
+    end
+    return got * 1000 / all
+end
+
+-- Whether everything a world asks for lies where the rover gets to: at each of its three climbs the finds and story places of the regions that climb is for, at the first one the modules and the lab, and at each the jobs of twelve mornings.
+proc t_reach(w: @MrWorld, s: u64) -> u64 in any
+    if mr_finds_lost != 0 then return t_fail(1, 1, s) end
+    for level in 1 ..= 3 do
+        t_flood(w, mr_climb_of(level))
+        if level == 1 then
+            if t_share(w) < 985 then return t_fail(1, 2, s) end
+            for m in 0 .. MR_MODS do
+                -- The side of a place that looks away from the base.
+                if not t_got(mr_mod_x(w, m) * 1.2 - w.base_x * 0.2, mr_mod_z(w, m) * 1.2 - w.base_z * 0.2) then return t_fail(1, 3, s) end
+            end
+        end
+        for i in 0 .. MR_FINDS do
+            f = &mr_find[i]
+            reg = mr_region_at(w, f.x, f.z)
+            -- The hollows' floors may ask for the climbing gear, which is there before the lights.
+            var need = mr_reg_level[reg]
+            if f.kind == MR_GD_GLOW then need <- 3 end
+            if need == level and not t_got(f.x, f.z) then return t_fail(1, 10 + reg, s) end
+            if f.kind < MR_GOODS and mr_lay[reg * MR_GOODS + f.kind] == 0 then return t_fail(1, 4, s) end
+        end
+        for t in 0 .. MR_TALES do
+            if mr_tale_kind[t] != MR_TK_PLACE then continue end
+            reg = mr_tale_what[t]
+            if mr_region_at(w, mr_tale_x[t], mr_tale_z[t]) != reg then return t_fail(1, 5, s) end
+            var need = mr_reg_level[reg]
+            if reg == MR_R_LAVA then need <- 3 end
+            if need == level and not t_got(mr_tale_x[t], mr_tale_z[t]) then return t_fail(1, 20 + t, s) end
+        end
+        -- The rover as it is when it has this climb: with nothing more, or with all that asks for no higher one.
+        mr_g[MR_G_UPS] <- 0
+        if level == 2 then mr_g[MR_G_UPS] <- 1 end
+        if level == 3 then mr_g[MR_G_UPS] <- 0x3F end
+        mr_ups_use()
+        for d in 2 .. 14 do
+            mr_board_make(w, d, false)
+            for k in 0 .. MR_JOBS do
+                j = mr_task(k)
+                kind = j[MR_J_KIND]
+                if kind == MR_JK_BRING then continue end
+                var first: u64 = 0
+                var last: u64 = 1
+                if kind == MR_JK_PHOTO then
+                    first <- 1
+                    last <- 2
+                end
+                if kind == MR_JK_TRACKS or kind == MR_JK_GATES then last <- j[MR_J_MANY] end
+                for i in first .. last do
+                    if not t_got(mr_job_x(j, i), mr_job_z(j, i)) then return t_fail(1, 40 + kind, s) end
+                end
+            end
+        end
+    end
+    return 0
+end
+
+proc t_note(k: u64, day: u64) in any
+    if t_day[k * 3] == 0 or day < t_day[k * 3] then t_day[k * 3] <- day end
+    if day > t_day[k * 3 + 1] then t_day[k * 3 + 1] <- day end
+    t_day[k * 3 + 2] += day
+end
+
+-- What a player would tell of a stay so far: jobs, story, events, materials, parts, upgrades and keepsakes.
+proc t_told() -> u64 in any
+    return mr_g[MR_G_JOBS_DONE] + mr_g[MR_G_TALE] + mr_g[MR_G_EV_N] + mr_bits(mr_g[MR_G_MATS]) + mr_parts_done() + mr_bits(mr_g[MR_G_UPS]) + mr_bits(mr_g[MR_G_SHELF])
+end
+
+-- Plays a stay at a normal pace until the station and the story are finished and five days on.
+proc t_play(w: @MrWorld, s: u64) -> u64 in any
+    mr_bot_begin(w, s, false)
+    mr_bot_pace <- 1.6
+    mr_bot_jobs <- 2
+    var mat: u64 = 0
+    var house: u64 = 0
+    var more: u64 = 0
+    for d in 0 .. 70 do
+        day = mr_day
+        told = t_told()
+        mr_bot_day(w)
+        if mr_day <= day or mr_day > day + 2 then return t_fail(1, 60, s) end
+        if t_told() == told then return t_fail(1, 61, s) end
+        if mat == 0 and mr_g[MR_G_MATS] != 0 then mat <- day end
+        if house == 0 then
+            for m in 0 .. MR_MODS do
+                if mr_stands(m) then house <- day end
+            end
+        end
+        if mr_g[MR_G_FINISHED] != 0 and mr_g[MR_G_TALE] == MR_TALES then more += 1 end
+        if more > 5 then break end
+    end
+    if more < 5 then return t_fail(1, 62, s) end
+    if mr_bits(mr_g[MR_G_KNOWN]) != 12 or mr_bits(mr_g[MR_G_UPS]) != 6 or not mr_g_sound(&mr_g[0]) then return t_fail(1, 63, s) end
+    t_note(0, mat)
+    t_note(1, house)
+    t_note(2, mr_g[MR_G_FINISHED])
+    return 0
+end
+
+-- 1: the worlds one after the other, and then the bounds over all of them.
+proc t_worlds() -> u64 in any
+    w = &mr_world
+    for s in 1 ..= T_WORLDS do
+        mr_world_make(w, s)
+        mr_world_fill(w)
+        mr_start(w)
+        mr_stay_new(w, 0)
+        e = t_reach(w, s)
+        if e != 0 then return e end
+        p = t_play(w, s)
+        if p != 0 then return p end
+    end
+    -- The first building material on day 1 or 2 and never after day 4, the first house by day 3 or little later, the station between day 20 and 42, after four to five weeks on average.
+    if t_day[1] > 4 or t_day[2] * 10 > T_WORLDS * 18 then return t_fail(1, 100 + t_day[1], t_day[2]) end
+    if t_day[4] > 8 or t_day[5] * 10 > T_WORLDS * 36 then return t_fail(1, 200 + t_day[4], t_day[5]) end
+    if t_day[6] < 20 or t_day[7] > 42 or t_day[8] < T_WORLDS * 25 or t_day[8] > T_WORLDS * 36 then return t_fail(1, 300 + t_day[7], t_day[8] / T_WORLDS) end
+    return 0
+end
+
+-- 2: the blind stay, as main.tmxl plays it.
+proc t_blind() -> u64 in any
+    w = &mr_world
+    mr_world_make(w, 1)
+    mr_world_fill(w)
+    mr_bot_begin(w, 1, true)
+    for d in 0 .. MR_BLIND_DAYS do mr_blind_day(w, d) end
+    if mr_bot_helped >= 1000 then return t_fail(2, 1, 0) end
+    if mr_g[MR_G_NIGHTS] != 1 then return t_fail(2, 2, 0) end
+    sum = mr_bot_sum()
+    if sum != T_BLIND then return sum end
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    e = t_blind()
+    if e != 0 then return e end
+    return t_worlds()
+end

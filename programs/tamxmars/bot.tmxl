@@ -1,0 +1,821 @@
+-- TamX Mars' bot: a simple player that drives out, gathers, does jobs, analyses, bakes and builds through the same procedures as the window. It plays in two ways: live, tick by tick with the keys a player has, as the word blind shows it, and quick, where ways take only their time, so that the host tests play thousands of days and count how long the station takes.
+
+use "save.tmxl"
+
+const MR_S_BOT: u64 = 101
+const MR_BLIND_DAYS: u64 = 3
+-- The date a blind stay begins on, and the date of its third day, so that one night of it has its event.
+const MR_BLIND_DATE: u64 = 20000
+-- The hour from which the bot goes home, and the energy in hundredths at which it does.
+const MR_BOT_LATE: f64 = 19.0
+const MR_BOT_WEAK: f64 = 24.0
+-- The quick bot's metres per second, driving with its turns and walking, and how much longer than straight its ways are.
+const MR_BOT_DRIVE: f64 = 9.0
+const MR_BOT_WALK: f64 = 4.5
+const MR_BOT_BEND: f64 = 1.25
+
+static mr_bot_live : bool
+-- How many times as long as a quick player the bot takes for everything, and the jobs it does on a day.
+static mr_bot_pace : f64 = 1.0
+static mr_bot_jobs : u64 = 2
+static mr_bot_rng : MrRng
+static mr_bot_in : MrInput
+-- The steps from each point of the grid to where the bot drives, and 1; 0 where no way leads.
+static mr_dist : [u32; MR_NN]
+static mr_bot_need : [u64; 12]
+-- The metres farther the bot goes for a good than for one that merely is of use: for an upgrade, and more for one it never analysed.
+static mr_bot_prize : [f64; 12]
+-- The least heat each building material can still want, and the most.
+static mr_bot_low : [u64; 12]
+static mr_bot_high : [u64; 12]
+static mr_bot_order : [u64; 10]
+-- The ticks played, how often the bot had to be set onto its way, whether the rover brought it home, whether work waits at the lab, the day's weather and its least energy in hundredths.
+static mr_bot_ticks : u64
+static mr_bot_helped : u64
+static mr_bot_home : bool
+static mr_bot_waits : bool
+static mr_bot_weather : u64
+static mr_bot_least : u64
+static mr_bot_rec : MrSave
+static mr_bot_g : [u64; MR_G_WORDS]
+static mr_bot_file : [u8; MR_SAVE_BYTES]
+
+-- Begins a stay on a world that stands, for a bot of a pace.
+proc mr_bot_begin(w: @MrWorld, seed: u64, live: bool) in any
+    mr_bot_live <- live
+    mr_bot_ticks <- 0
+    mr_bot_helped <- 0
+    mr_bot_home <- false
+    mr_bot_waits <- false
+    mr_bot_least <- 100
+    mr_stream(&mr_bot_rng, seed, MR_S_BOT)
+    for m in 0 .. MR_MATS do
+        mr_bot_low[m] <- 0
+        mr_bot_high[m] <- 2
+    end
+    for m in 0 .. MR_MODS do mr_bot_order[m] <- m end
+    for i in 1 .. MR_MODS reverse do
+        k = mr_next(&mr_bot_rng) % (i + 1)
+        t = mr_bot_order[i]
+        mr_bot_order[i] <- mr_bot_order[k]
+        mr_bot_order[k] <- t
+    end
+    mr_me.phase <- 0.0
+    mr_start(w)
+    mr_stay_new(w, MR_BLIND_DATE)
+end
+
+proc mr_bot_rest() in any
+    i = &mr_bot_in
+    i.ahead <- 0.0
+    i.side <- 0.0
+    i.look_x <- 0.0
+    i.look_y <- 0.0
+    i.run <- false
+    i.jump <- false
+    i.use_it <- false
+    i.call <- false
+end
+
+-- What both ways of playing look after: the event that waits gets an answer by chance, and without energy the rover brings the bot home.
+proc mr_bot_after(w: @MrWorld) in any
+    mr_bot_least <- mr_leastu(mr_bot_least, mr_energy() as u64)
+    if mr_tired() then
+        mr_home_pass(w)
+        mr_bot_home <- true
+    end
+    if mr_ev_now != MR_NONE then mr_ev_answer(w, mr_next(&mr_bot_rng) % mr_ev_answers(mr_ev_now), mr_day) end
+end
+
+-- One tick as the window plays it, with the keys in mr_bot_in.
+proc mr_bot_tick(w: @MrWorld) in any
+    i = &mr_bot_in
+    mr_time_step(MR_DT, 1.0)
+    mr_ev_n <- 0
+    mr_ti_n <- 0
+    if i.use_it and mr_use(w) then i.use_it <- false end
+    mr_step(w, i)
+    mr_rules_step(w, MR_DT)
+    i.use_it <- false
+    i.call <- false
+    mr_bot_ticks += 1
+    mr_bot_after(w)
+end
+
+-- Lets secs seconds pass for the quick bot at a speed.
+proc mr_bot_pass(w: @MrWorld, secs: f64, speed: f64) in any
+    mr_ti_n <- 0
+    mr_time_step(secs, 1.0)
+    mr_energy_step(w, secs, speed)
+    if mr_g[MR_G_MORNING] != mr_day and mr_hour >= 5.0 then mr_morning(w) end
+    mr_rules_slow(w)
+    mr_bot_after(w)
+end
+
+-- Stands still for secs seconds of a quick player.
+proc mr_bot_wait(w: @MrWorld, secs: f64) in any
+    if mr_bot_live then
+        mr_bot_rest()
+        for i in 0 .. (secs * 60.0) as u64 do mr_bot_tick(w) end
+        return
+    end
+    mr_bot_pass(w, secs * mr_bot_pace, 0.0)
+end
+
+proc mr_bot_far(x: f64, z: f64) -> f64 in any
+    dx = x - mr_me.x
+    dz = z - mr_me.z
+    return float.sqrt(dx * dx + dz * dz)
+end
+
+-- The open point of the grid nearest to (x, z), MR_NONE when none is near.
+proc mr_bot_point(x: f64, z: f64) -> u64 in any
+    at = mr_point_at(x, z)
+    var best = 1.0e9
+    var found = MR_NONE
+    for b in 0 as i64 .. 9 do
+        for a in 0 as i64 .. 9 do
+            i = (at % MR_N) as i64 + a - 4
+            j = (at / MR_N) as i64 + b - 4
+            if i < 0 or j < 0 or i >= MR_N as i64 or j >= MR_N as i64 then continue end
+            k = (j * MR_N as i64 + i) as u64
+            if mr_way[k] == 0 or mr_way[k] == MR_WAY_ROCK then continue end
+            dx = i as f64 * MR_CELL - x
+            dz = j as f64 * MR_CELL - z
+            d = dx * dx + dz * dz
+            if d < best then
+                best <- d
+                found <- k
+            end
+        end
+    end
+    return found
+end
+
+-- Counts the steps to the point to from everywhere a way of at most climb leads, until the point from is reached and a little farther; around says to keep out of the regions the rover is not ready for.
+proc mr_bot_field(w: @MrWorld, to: u64, from: u64, climb: f64, around: bool) in any
+    for k in 0 .. MR_NN do mr_dist[k] <- 0 end
+    if to == MR_NONE or from == MR_NONE then return end
+    var open: [bool; 6]
+    for r in 0 .. MR_REGIONS do open[r] <- not around or mr_region_open(r) end
+    most = (climb * MR_CELL) as f32
+    mr_dist[to] <- 1
+    mr_way_q[0] <- to as u32
+    var head: u64 = 0
+    var tail: u64 = 1
+    var stop: u32 = 0xFFFFFFFF
+    while head < tail do
+        k = mr_way_q[head] as u64
+        head += 1
+        if mr_dist[k] > stop then return end
+        if k == from then stop <- mr_dist[k] + 12 end
+        for d in 0 .. 4 do
+            var n = k
+            match d
+            case 0 then n <- k + 1
+            case 1 then n <- k - 1
+            case 2 then n <- k + MR_N
+            else n <- k - MR_N
+            end
+            if mr_dist[n] != 0 or mr_way[n] == 0 or mr_way[n] == MR_WAY_ROCK or not open[w.reg[n]] then continue end
+            rise = w.h[n] - w.h[k]
+            if rise > most or rise < -most then continue end
+            mr_dist[n] <- mr_dist[k] + 1
+            mr_way_q[tail] <- n as u32
+            tail += 1
+        end
+    end
+end
+
+-- The point a few steps ahead on the way from point k.
+proc mr_bot_ahead(k: u64, steps: u64) -> u64 in any
+    var at = k
+    for s in 0 .. steps do
+        var next = at
+        for d in 0 .. 4 do
+            var n = at + 1
+            if d == 1 then n <- at - 1 end
+            if d == 2 then n <- at + MR_N end
+            if d == 3 then n <- at - MR_N end
+            if mr_dist[n] != 0 and (mr_dist[next] == 0 or mr_dist[n] < mr_dist[next]) then next <- n end
+        end
+        at <- next
+    end
+    return at
+end
+
+-- Gets into the rover, calling it when it is not near.
+proc mr_bot_mount(w: @MrWorld) in any
+    for t in 0 .. 6 do
+        if mr_mode == MR_M_RIDE then return end
+        mr_bot_rest()
+        if not mr_at_rover() and mr_mode == MR_M_FOOT then
+            mr_bot_in.call <- true
+            mr_bot_tick(w)
+            for i in 0 .. 4800 do
+                if not mr_rv.coming or mr_at_rover() then break end
+                mr_bot_tick(w)
+            end
+            if not mr_at_rover() then mr_bot_walk(w, mr_rv.x, mr_rv.z, 3.2, 600) end
+            mr_bot_rest()
+        end
+        mr_bot_in.use_it <- true
+        for i in 0 .. 60 do
+            mr_bot_tick(w)
+            if mr_mode == MR_M_RIDE then return end
+        end
+    end
+    mr_bot_helped += 1
+    mr_mode <- MR_M_RIDE
+    mr_want_out <- false
+    mr_sit()
+end
+
+proc mr_bot_leave(w: @MrWorld) in any
+    mr_bot_rest()
+    if mr_mode != MR_M_RIDE then return end
+    mr_bot_in.use_it <- true
+    for i in 0 .. 600 do
+        mr_bot_tick(w)
+        if mr_mode == MR_M_FOOT then return end
+    end
+end
+
+-- Drives along the field towards (x, z) until near metres are left; false when the rover brought the bot home on the way.
+proc mr_bot_steer(w: @MrWorld, x: f64, z: f64, near: f64) -> bool in any
+    r = &mr_rv
+    i = &mr_bot_in
+    var best: u32 = 0xFFFFFFFF
+    var held: u64 = 0
+    for t in 0 .. 18000 do
+        if mr_bot_home then return false end
+        if mr_mode != MR_M_RIDE then mr_bot_mount(w) end
+        mr_bot_rest()
+        dx = x - r.x
+        dz = z - r.z
+        left = float.sqrt(dx * dx + dz * dz)
+        if left < near then
+            i.jump <- true
+            for s in 0 .. 120 do
+                if mr_absf(r.v) < 0.4 then return true end
+                mr_bot_tick(w)
+            end
+            return true
+        end
+        k = mr_bot_point(r.x, r.z)
+        var ax = x
+        var az = z
+        if k != MR_NONE and mr_dist[k] > 3 then
+            -- Held up by something, it keeps closer to the way.
+            var steps: u64 = 3
+            if held > 120 then steps <- 1 end
+            n = mr_bot_ahead(k, steps)
+            ax <- (n % MR_N) as f64 * MR_CELL
+            az <- (n / MR_N) as f64 * MR_CELL
+            if mr_dist[k] < best then
+                best <- mr_dist[k]
+                held <- 0
+            end
+        end
+        held += 1
+        if held % 300 > 220 then
+            i.ahead <- -1.0
+            if held % 600 > 300 then i.side <- 1.0 end
+            mr_bot_tick(w)
+            continue
+        end
+        if held > 1500 then
+            -- It went in circles: the bot is set down where it wanted to go.
+            mr_bot_helped += 1
+            mr_rover_place(w, x, z, r.yaw)
+            mr_sit()
+            return true
+        end
+        turn = mr_wrap(mr_atan2(ax - r.x, az - r.z) - r.yaw)
+        i.side <- mr_clampf(turn * 1.8, -1.0, 1.0)
+        if mr_absf(turn) > 0.9 then
+            i.jump <- mr_absf(r.v) > 1.0
+        else
+            i.ahead <- mr_clampf(1.0 - mr_absf(turn), 0.3, 1.0) * mr_clampf((left + 2.0) / 22.0, 0.25, 1.0)
+        end
+        mr_bot_tick(w)
+    end
+    return true
+end
+
+-- Drives to within near metres of (x, z).
+proc mr_bot_drive(w: @MrWorld, x: f64, z: f64, near: f64) -> bool in any
+    mr_bot_mount(w)
+    to = mr_bot_point(x, z)
+    from = mr_bot_point(mr_rv.x, mr_rv.z)
+    for k in 0 .. 5 do
+        mr_bot_field(w, to, from, mr_climb * (0.62 + (k % 3) as f64 * 0.15), k < 3)
+        if from != MR_NONE and mr_dist[from] != 0 then return mr_bot_steer(w, x, z, near) end
+    end
+    mr_bot_helped += 1
+    mr_rover_place(w, x, z, 0.0)
+    mr_sit()
+    return true
+end
+
+-- Walks to within near metres of (x, z) for at most most ticks, with a step aside and a jump where something stands in the way.
+proc mr_bot_walk(w: @MrWorld, x: f64, z: f64, near: f64, most: u64) -> bool in any
+    i = &mr_bot_in
+    var best = 1.0e9
+    var held: u64 = 0
+    for t in 0 .. most do
+        d = mr_bot_far(x, z)
+        if d < near then
+            mr_bot_rest()
+            for s in 0 .. 12 do mr_bot_tick(w) end
+            return true
+        end
+        if mr_bot_home then return false end
+        mr_bot_rest()
+        i.look_x <- mr_clampf(mr_wrap(mr_atan2(x - mr_me.x, z - mr_me.z) - mr_eye.want_yaw), -0.2, 0.2)
+        i.ahead <- 1.0
+        i.run <- d > 14.0
+        if d < best - 0.3 then
+            best <- d
+            held <- 0
+        end
+        held += 1
+        if held > 90 then
+            i.side <- 1.0
+            if held / 150 % 2 == 1 then i.side <- -1.0 end
+            i.jump <- held % 60 > 30
+        end
+        mr_bot_tick(w)
+    end
+    return false
+end
+
+-- Whether the straight way to (x, z) leads through a region the rover is not ready for.
+proc mr_bot_crosses(w: @MrWorld, x: f64, z: f64) -> bool in any
+    for s in 1 .. 12 do
+        t = s as f64 / 12.0
+        if not mr_region_open(mr_region_at(w, mr_lerpf(mr_me.x, x, t), mr_lerpf(mr_me.z, z, t))) then return true end
+    end
+    return false
+end
+
+-- Moves the quick bot straight to (x, z) at a speed, in stretches, so that each takes the energy of its region.
+proc mr_bot_hop(w: @MrWorld, x: f64, z: f64, speed: f64) -> bool in any
+    d = mr_bot_far(x, z)
+    sx = mr_me.x
+    sz = mr_me.z
+    n = (d / 40.0) as u64 + 1
+    for s in 1 ..= n do
+        t = s as f64 / n as f64
+        mr_me.x <- mr_lerpf(sx, x, t)
+        mr_me.z <- mr_lerpf(sz, z, t)
+        if mr_mode == MR_M_RIDE then
+            mr_rv.x <- mr_me.x
+            mr_rv.z <- mr_me.z
+        end
+        mr_bot_pass(w, d / n as f64 * MR_BOT_BEND / speed * mr_bot_pace, speed)
+        if mr_bot_home then return false end
+    end
+    return true
+end
+
+-- Goes to (x, z) until near metres are left, by rover when it is far, and stands there on foot; false when the rover brought the bot home on the way.
+proc mr_bot_go(w: @MrWorld, x: f64, z: f64, near: f64) -> bool in any
+    if mr_bot_home then return false end
+    d = mr_bot_far(x, z)
+    if not mr_bot_live then
+        if d > 45.0 then
+            mr_mode <- MR_M_RIDE
+            -- Every region borders on the plain, so the way around leads over its middle.
+            if mr_bot_crosses(w, x, z) and not mr_bot_hop(w, w.cx[MR_R_PLAIN], w.cz[MR_R_PLAIN], MR_BOT_DRIVE) then return false end
+            if not mr_bot_hop(w, x, z, MR_BOT_DRIVE) then return false end
+            mr_mode <- MR_M_FOOT
+            mr_bot_pass(w, 4.0 * mr_bot_pace, 0.0)
+        elif not mr_bot_hop(w, x, z, MR_BOT_WALK) then
+            return false
+        end
+        mr_walker_place(w, x, z, 0.0)
+        return not mr_bot_home
+    end
+    if d > 45.0 then
+        if not mr_bot_drive(w, x, z, 6.0) then return false end
+        mr_bot_leave(w)
+    end
+    if mr_bot_walk(w, x, z, near, 1800) then return true end
+    if mr_bot_home then return false end
+    -- No way on foot: it is set down beside.
+    mr_bot_helped += 1
+    mr_walker_place(w, x, z, 0.0)
+    return true
+end
+
+-- Presses E once.
+proc mr_bot_use(w: @MrWorld) in any
+    if mr_bot_live then
+        mr_bot_rest()
+        mr_bot_in.use_it <- true
+        mr_bot_tick(w)
+    else
+        mr_ti_n <- 0
+        mr_use(w)
+    end
+    mr_bot_wait(w, 1.5)
+end
+
+proc mr_bot_need_add(g: u64, n: u64) in any
+    mr_bot_need[g] += n
+end
+
+-- The building material the bot would take for module m: one it knows whose strength suits, of several the one the store has most of; MR_NONE while it knows none.
+proc mr_bot_mat(m: u64) -> u64 in any
+    var best = MR_NONE
+    var most: u64 = 0
+    for k in 0 .. MR_MATS do
+        if not mr_bit(MR_G_MATS, k) then continue end
+        a = mr_pair_a[k]
+        b = mr_pair_b[k]
+        var v = 1 + mr_leastu(mr_g[MR_G_STORE + a], 8) + mr_leastu(mr_g[MR_G_STORE + b], 8)
+        if mr_mat_strength[k] == mr_mod_likes[m] then v += 10 end
+        -- Something not yet built with tempts.
+        if not mr_bit(MR_G_USED, k) then v += 5 end
+        if v > most then
+            most <- v
+            best <- k
+        end
+    end
+    return best
+end
+
+-- The module the bot puts before the others: one it has begun, else the one the story asks for today, MR_NONE for none.
+proc mr_bot_wished() -> u64 in any
+    for m in 0 .. MR_MODS do
+        if not mr_stands(m) and mr_part(m, 0) + mr_part(m, 1) + mr_part(m, 2) != 0 then return m end
+    end
+    t = mr_tale_now(mr_day)
+    if t == MR_NONE or mr_tale_kind[t] != MR_TK_MODULE then return MR_NONE end
+    return mr_tale_what[t]
+end
+
+-- The module the bot looks at as number i: the one it puts before the others, then in the order it drew.
+proc mr_bot_module(i: u64) -> u64 in any
+    m = mr_bot_wished()
+    if m == MR_NONE then return mr_bot_order[i] end
+    if i == 0 then return m end
+    var at: u64 = 0
+    for k in 0 .. MR_MODS do
+        if mr_bot_order[k] == m then continue end
+        at += 1
+        if at == i then return mr_bot_order[k] end
+    end
+    return m
+end
+
+-- Writes into mr_bot_need what the bot still wants of each good: for the open upgrades, the next parts, samples to analyse and to bake, and a job's supplies.
+proc mr_bot_needs() in any
+    for g in 0 .. MR_GOODS do
+        mr_bot_need[g] <- 0
+        mr_bot_prize[g] <- 0.0
+    end
+    for k in 0 .. MR_UPS do
+        if mr_up_open(k) and not mr_up_has(k) then
+            mr_bot_need_add(mr_up_a[k], mr_up_an[k])
+            mr_bot_need_add(mr_up_b[k], mr_up_bn[k])
+            mr_bot_prize[mr_up_a[k]] <- 350.0
+            mr_bot_prize[mr_up_b[k]] <- 350.0
+        end
+    end
+    known = mr_bits(mr_g[MR_G_MATS])
+    for g in 0 .. MR_GOODS do
+        if known < MR_MATS then mr_bot_need_add(g, 2) end
+        if not mr_bit(MR_G_KNOWN, g) then mr_bot_prize[g] <- 700.0 end
+    end
+    for m in 0 .. MR_MATS do
+        if not mr_bit(MR_G_HINTS, m) or mr_bit(MR_G_MATS, m) then continue end
+        mr_bot_prize[mr_pair_a[m]] <- mr_maxf(mr_bot_prize[mr_pair_a[m]], 400.0)
+        mr_bot_prize[mr_pair_b[m]] <- mr_maxf(mr_bot_prize[mr_pair_b[m]], 400.0)
+    end
+    var open: u64 = 0
+    for i in 0 .. MR_MODS do
+        m = mr_bot_module(i)
+        if mr_stands(m) or not mr_mod_open(m) or open >= 1 then continue end
+        open += 1
+        k = mr_bot_mat(m)
+        if k == MR_NONE then continue end
+        for p in 0 .. 3 do
+            if mr_part(m, p) != 0 then continue end
+            mr_bot_need_add(mr_pair_a[k], mr_part_cost(m, p))
+            mr_bot_need_add(mr_pair_b[k], mr_part_cost(m, p))
+            if m == mr_bot_wished() or mr_parts_done() < 3 then
+                mr_bot_prize[mr_pair_a[k]] <- 900.0
+                mr_bot_prize[mr_pair_b[k]] <- 900.0
+            end
+        end
+    end
+    if open == 0 then
+        for g in 0 .. MR_GOODS do mr_bot_need_add(g, 4) end
+    end
+    for k in 0 .. MR_JOBS do
+        j = mr_task(k)
+        if j[MR_J_KIND] == MR_JK_BRING and j[MR_J_DONE] == 0 then mr_bot_need[j[MR_J_WHAT]] += mr_g[MR_G_STORE + j[MR_J_WHAT]] + j[MR_J_MANY] - j[MR_J_STEP] end
+    end
+    for g in 0 .. MR_GOODS do mr_bot_need[g] -= mr_leastu(mr_bot_need[g], mr_g[MR_G_STORE + g]) end
+    for i in 0 .. mr_g[MR_G_CARGO_N] do
+        g = mr_g[MR_G_CARGO + i]
+        if g < MR_GOODS and mr_bot_need[g] > 0 then mr_bot_need[g] -= 1 end
+    end
+end
+
+-- The find the bot goes for next in a region the rover is ready for, MR_NONE for none: the nearest, but what it needs for an upgrade or never analysed from farther away too; a keepsake counts when it lies close.
+proc mr_bot_want(w: @MrWorld) -> u64 in any
+    var best = 1.0e9
+    var at = MR_NONE
+    -- The later it is, the shorter the way there and home may be.
+    room = (21.5 - mr_hour) * 285.0
+    for i in 0 .. MR_FINDS do
+        f = &mr_find[i]
+        if not mr_find_there(i, mr_day) then continue end
+        far = mr_bot_far(f.x, f.z)
+        bx = f.x - w.base_x
+        bz = f.z - w.base_z
+        if far + float.sqrt(bx * bx + bz * bz) > room then continue end
+        var d = far
+        if f.kind < MR_GOODS then
+            if mr_bot_need[f.kind] == 0 then continue end
+            if f.kind == MR_GD_GLOW and not mr_up_has(MR_UP_LIGHTS) then continue end
+            d -= mr_bot_prize[f.kind]
+        elif far > 60.0 then
+            continue
+        end
+        if d >= best then continue end
+        if not mr_region_open(mr_region_at(w, f.x, f.z)) then continue end
+        best <- d
+        at <- i
+    end
+    return at
+end
+
+-- Whether the bot should turn home.
+proc mr_bot_done() -> bool in any
+    return mr_bot_home or mr_hour > MR_BOT_LATE or mr_hour < 5.0 or mr_energy() < MR_BOT_WEAK
+end
+
+-- Drives out, gathers until the cargo is full, nothing wanted is left or the day ends, and brings it home; the pieces taken.
+proc mr_bot_trip(w: @MrWorld) -> u64 in any
+    had = mr_g[MR_G_DID + MR_DID_PICK]
+    while mr_g[MR_G_CARGO_N] < mr_cargo_room() and not mr_bot_done() do
+        mr_bot_needs()
+        i = mr_bot_want(w)
+        if i == MR_NONE then break end
+        if not mr_bot_go(w, mr_find[i].x, mr_find[i].z, 1.4) then break end
+        if mr_bot_live then
+            mr_bot_use(w)
+            -- E went to something else when a find is still there: it goes on to the next.
+            if mr_find_there(i, mr_day) then mr_bot_use(w) end
+            if mr_find_there(i, mr_day) then break end
+        else
+            mr_pick(w, i, mr_day)
+            mr_bot_wait(w, 8.0)
+        end
+    end
+    mr_bot_lab(w)
+    return mr_g[MR_G_DID + MR_DID_PICK] - had
+end
+
+-- Plays the analysis of a good: slides each layer towards its place.
+proc mr_bot_probe(w: @MrWorld, good: u64) in any
+    mr_probe_begin(w.seed, good)
+    for t in 0 .. 1800 do
+        if not mr_probe.on then return end
+        off = mr_probe.off[mr_probe.layer]
+        if mr_absf(off) > 0.4 then mr_probe_move(mr_clampf(-off, -0.25, 0.25)) end
+        if mr_bot_live then
+            mr_bot_rest()
+            mr_bot_tick(w)
+        elif t % 60 == 0 then
+            mr_bot_pass(w, mr_bot_pace, 0.0)
+        end
+        if mr_probe_pass(w, MR_DT) then return end
+    end
+end
+
+-- Bakes a sample in the book: a pair a hint named first, warm to begin with and then as the oven said, else two goods by chance that were never tried; false when nothing is left to try.
+proc mr_bot_bake(w: @MrWorld) -> bool in any
+    for m in 0 .. MR_MATS do
+        if not mr_bit(MR_G_HINTS, m) or mr_bit(MR_G_MATS, m) or not mr_sample_ready(mr_pair_a[m]) or not mr_sample_ready(mr_pair_b[m]) then continue end
+        heat = (mr_bot_low[m] + mr_bot_high[m]) / 2
+        mr_bot_wait(w, 7.0)
+        match mr_bake(w.seed, mr_pair_a[m], mr_pair_b[m], heat)
+        case MR_TR_COLD then mr_bot_low[m] <- heat + 1
+        case MR_TR_HOT then mr_bot_high[m] <- heat - 1
+        else
+        end
+        mr_look(w)
+        return true
+    end
+    -- Once something is known to build with, single pieces are kept for it.
+    var spare: u64 = 0
+    if mr_g[MR_G_MATS] != 0 then spare <- 2 end
+    for t in 0 .. 40 do
+        a = mr_next(&mr_bot_rng) % MR_GOODS
+        b = mr_next(&mr_bot_rng) % MR_GOODS
+        if a == b or mr_bit(MR_G_TRIED + a, b) or not mr_sample_ready(a) or not mr_sample_ready(b) then continue end
+        if mr_g[MR_G_STORE + a] <= spare or mr_g[MR_G_STORE + b] <= spare then continue end
+        mr_bot_wait(w, 7.0)
+        mr_bot_heat(a, b, mr_bake(w.seed, a, b, 1))
+        mr_look(w)
+        return true
+    end
+    return false
+end
+
+-- Notes what a first try at a warm oven said about the pair's heat.
+proc mr_bot_heat(a: u64, b: u64, said: u64) in any
+    m = mr_mat_of(a, b)
+    if said == MR_TR_COLD then mr_bot_low[m] <- 2 end
+    if said == MR_TR_HOT then mr_bot_high[m] <- 0 end
+end
+
+-- Everything at the lab: unload, analyse what is new, build upgrades and parts, and try a few pairs in the oven; late at night the work waits for the morning.
+proc mr_bot_lab(w: @MrWorld) in any
+    var x = 0.0
+    var z = 0.0
+    mr_lab_at(w, &x, &z)
+    mr_bot_go(w, x, z, 1.6)
+    mr_bot_home <- false
+    if mr_bot_live then
+        mr_bot_use(w)
+        -- When it was the energy that ended the way, the bot walks over from the door.
+        if mr_lab_wants() then
+            mr_bot_walk(w, x, z, 1.6, 1800)
+            mr_bot_use(w)
+        end
+    end
+    mr_lab_unload(w)
+    mr_bot_wait(w, 5.0)
+    mr_bot_waits <- mr_hour > 21.0 or mr_hour < 5.0
+    if mr_bot_waits then return end
+    loop
+        g = mr_good_new()
+        if g == MR_NONE then break end
+        mr_bot_probe(w, g)
+    end
+    for k in 0 .. MR_UPS do
+        if mr_up_build(k) then mr_bot_wait(w, 10.0) end
+    end
+    if mr_bits(mr_g[MR_G_MATS]) < MR_MATS then
+        for t in 0 .. 3 do
+            if not mr_bot_bake(w) then break end
+        end
+    end
+    for i in 0 .. MR_MODS do
+        m = mr_bot_module(i)
+        if mr_stands(m) or not mr_mod_open(m) then continue end
+        for p in 0 .. 3 do
+            k = mr_bot_mat(m)
+            if k == MR_NONE or mr_part(m, p) != 0 then continue end
+            if mr_build_part(w, m, p, k) then mr_bot_wait(w, 12.0) end
+        end
+    end
+end
+
+-- Does job k as far as it can be done now.
+proc mr_bot_job(w: @MrWorld, k: u64) in any
+    j = mr_task(k)
+    if j[MR_J_DONE] != 0 then return end
+    match j[MR_J_KIND]
+    case MR_JK_PHOTO then
+        if not mr_bot_go(w, mr_job_x(j, 1), mr_job_z(j, 1), 2.0) then return end
+        mr_bot_rest()
+        for t in 0 .. 40 do
+            turn = mr_wrap(mr_atan2(mr_job_x(j, 0) - mr_me.x, mr_job_z(j, 0) - mr_me.z) - mr_eye.want_yaw)
+            if mr_bot_live then
+                mr_bot_in.look_x <- mr_clampf(turn, -0.2, 0.2)
+                mr_bot_tick(w)
+            else
+                mr_eye.want_yaw <- mr_wrap(mr_eye.want_yaw + turn)
+            end
+        end
+        mr_bot_use(w)
+    case MR_JK_SENSOR, MR_JK_CAVE, MR_JK_HOME, MR_JK_PLANT then
+        if mr_bot_go(w, mr_job_x(j, 0), mr_job_z(j, 0), 2.4) then mr_bot_use(w) end
+    case MR_JK_PROBE then
+        if not mr_bot_go(w, mr_job_x(j, 1), mr_job_z(j, 1), 4.0) then return end
+        mr_scan_here()
+        mr_bot_wait(w, 3.0)
+        if j[MR_J_STEP] == 1 and mr_bot_go(w, mr_job_x(j, 0), mr_job_z(j, 0), 2.4) then mr_bot_use(w) end
+    case MR_JK_TRACKS, MR_JK_PANELS then
+        while j[MR_J_DONE] == 0 and not mr_bot_done() do
+            at = j[MR_J_STEP]
+            if not mr_bot_go(w, mr_job_x(j, at), mr_job_z(j, at), 3.0) then return end
+            mr_bot_use(w)
+            if j[MR_J_STEP] == at then return end
+        end
+    case MR_JK_GATES then
+        for i in j[MR_J_STEP] .. j[MR_J_MANY] do
+            if mr_bot_done() then break end
+            x = mr_job_x(j, i)
+            z = mr_job_z(j, i)
+            if mr_bot_live then
+                if not mr_bot_drive(w, x, z, 1.8) then return end
+            else
+                mr_mode <- MR_M_RIDE
+                var speed = MR_BOT_DRIVE
+                if i > 0 then speed <- MR_BOT_WALK end
+                if not mr_bot_hop(w, x, z, speed) then return end
+            end
+            mr_rv.v <- mr_minf(mr_rv.v, 1.0)
+            mr_bot_wait(w, 0.5)
+        end
+        mr_bot_out(w)
+    case MR_JK_SHELTER then
+        x = w.base_x + 6.0
+        z = w.base_z - 1.8
+        if mr_bot_live then
+            mr_bot_drive(w, x, z, 1.5)
+        else
+            mr_mode <- MR_M_RIDE
+            mr_bot_hop(w, x, z, MR_BOT_DRIVE)
+        end
+        mr_bot_wait(w, 1.0)
+        mr_bot_out(w)
+    case MR_JK_SORT then
+        var x = 0.0
+        var z = 0.0
+        mr_lab_at(w, &x, &z)
+        if mr_bot_go(w, x, z, 1.6) then mr_bot_probe(w, MR_GD_DUST) end
+    else
+    end
+end
+
+-- Steps out of the rover, the quick way or the live one.
+proc mr_bot_out(w: @MrWorld) in any
+    if mr_bot_live then
+        mr_bot_leave(w)
+    else
+        mr_mode <- MR_M_FOOT
+        mr_walker_place(w, mr_rv.x, mr_rv.z, 0.0)
+    end
+end
+
+-- Goes where the day's story job leads, when the rover is ready for the region.
+proc mr_bot_tale(w: @MrWorld) in any
+    t = mr_tale_now(mr_day)
+    if t == MR_NONE or mr_tale_kind[t] != MR_TK_PLACE or not mr_region_open(mr_tale_what[t]) then return end
+    if mr_bot_go(w, mr_tale_x[t], mr_tale_z[t], 3.0) then mr_bot_use(w) end
+end
+
+-- Plays one day from the morning at the door to the sleep behind it.
+proc mr_bot_day(w: @MrWorld) in any
+    day = mr_day
+    mr_bot_least <- 100
+    mr_bot_home <- false
+    mr_bot_weather <- mr_weather
+    mr_bot_wait(w, 10.0)
+    if mr_bot_waits then mr_bot_lab(w) end
+    if mr_weather == MR_WE_STORM then
+        for k in 0 .. MR_JOBS do mr_bot_job(w, k) end
+        mr_bot_lab(w)
+    else
+        mr_bot_tale(w)
+        first = mr_next(&mr_bot_rng) % MR_JOBS
+        for i in 0 .. mr_leastu(mr_bot_jobs, MR_JOBS) do
+            if not mr_bot_done() and mr_hour < 15.5 then mr_bot_job(w, (first + i) % MR_JOBS) end
+        end
+        for t in 0 .. 12 do
+            if mr_bot_done() or mr_day != day then break end
+            if mr_bot_trip(w) == 0 then break end
+        end
+    end
+    mr_bot_home <- false
+    mr_bot_go(w, w.base_x, w.base_z + 1.2, 1.5)
+    mr_bot_home <- false
+    mr_mode <- MR_M_FOOT
+    mr_ti_n <- 0
+    mr_sleep_pass(w)
+    mr_wake_place(w)
+    mr_marks <- 0
+end
+
+-- A day of the blind stay; before the last one the bot saves, comes back on the next date from what it saved, and finds what happened in the night.
+proc mr_blind_day(w: @MrWorld, d: u64) in any
+    if d == MR_BLIND_DAYS - 1 then
+        mr_save_take(w, 0, 0, MR_BLIND_DATE, &mr_bot_rec)
+        n = mr_save_write(&mr_bot_rec, &mr_g[0], &mr_bot_file[0])
+        if mr_save_read(&mr_bot_file[0], n, &mr_bot_rec, &mr_bot_g[0]) != MR_SV_GOOD then mr_bot_helped += 1000 end
+        mr_save_give(w, &mr_bot_rec, &mr_bot_g[0])
+        mr_night_come(w.seed, MR_BLIND_DATE + 1)
+    end
+    mr_bot_day(w)
+end
+
+-- A sum of the whole stay: its table, the places in millimetres, the day and the hour.
+proc mr_bot_sum() -> u64 in any
+    var s: u64 = 0xCBF29CE484222325
+    for k in 0 .. MR_G_WORDS do s <- (s xor mr_g[k]) * 0x100000001B3 end
+    s <- (s xor (mr_me.x * 1000.0) as u64) * 0x100000001B3
+    s <- (s xor (mr_me.z * 1000.0) as u64) * 0x100000001B3
+    s <- (s xor (mr_rv.x * 1000.0) as u64) * 0x100000001B3
+    s <- (s xor (mr_rv.z * 1000.0) as u64) * 0x100000001B3
+    s <- (s xor mr_day) * 0x100000001B3
+    return (s xor (mr_hour * 1000.0) as u64) * 0x100000001B3
+end

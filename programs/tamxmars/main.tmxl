@@ -1,9 +1,10 @@
--- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes what is near, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, Esc opens the menu, F11 switches the full screen, M silences the music, and T held down lets the hours fly. The start words: bench measures the picture without a window into the log, seed <n> visits world n without touching the saved one.
+-- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes what is near, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, Esc opens the menu, F11 switches the full screen, M silences the music, and T held down lets the hours fly. The start words: bench measures the picture without a window into the log, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved one.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
 use "screens.tmxl"
 use "sound.tmxl"
+use "bot.tmxl"
 
 const MR_START_W: u64 = 1024
 const MR_START_H: u64 = 640
@@ -91,6 +92,7 @@ static mr_save_g : [u64; MR_G_WORDS]
 static mr_slot : u64
 static mr_args : [u8; 128]
 static mr_go_bench : bool
+static mr_go_blind : bool
 static mr_go_seed : bool
 static mr_go_number : u64
 static mr_music_back : u64
@@ -858,7 +860,7 @@ proc mr_report(now: u64) in any
     mr_ms_most <- 0
 end
 
--- Reads the start words: bench, or seed with a number.
+-- Reads the start words: bench, blind, or seed with a number.
 proc mr_words() in any
     n = sys_args(&mr_args[0], 128)
     var at: u64 = 0
@@ -868,6 +870,7 @@ proc mr_words() in any
         while at < n and mr_args[at] != ' ' do at += 1 end
         len = at - from
         if mr_word_is(from, len, "bench") then mr_go_bench <- true end
+        if mr_word_is(from, len, "blind") then mr_go_blind <- true end
         if mr_word_is(from, len, "seed") then mr_go_seed <- true end
         if len > 0 and mr_args[from] >= '0' and mr_args[from] <= '9' then
             var v: u64 = 0
@@ -960,6 +963,37 @@ proc mr_bench() -> u64 in any
     return 0
 end
 
+-- The word blind: the bot plays three Mars days in world 1 at full speed, a line for each, and the sum of everything at the end, the same on every machine.
+proc mr_blind() -> u64 in any
+    t = sys_uptime_ms()
+    mr_world_make(&mr_world, 1)
+    mr_world_fill(&mr_world)
+    mr_log("tamxmars: blind world ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    mr_bot_begin(&mr_world, 1, true)
+    for d in 0 .. MR_BLIND_DAYS do
+        mr_blind_day(&mr_world, d)
+        mr_log("tamxmars: blind day ", d + 1)
+        mr_log(" weather ", mr_bot_weather)
+        mr_log(" taken ", mr_g[MR_G_DID + MR_DID_PICK])
+        mr_log(" jobs ", mr_g[MR_G_JOBS_DONE])
+        mr_log(" know ", mr_g[MR_G_KNOW])
+        mr_log(" materials ", mr_bits(mr_g[MR_G_MATS]))
+        mr_log(" parts ", mr_parts_done())
+        mr_log(" upgrades ", mr_bits(mr_g[MR_G_UPS]))
+        mr_log(" driven ", mr_g[MR_G_DID + MR_DID_DRIVE])
+        mr_log(" walked ", mr_g[MR_G_DID + MR_DID_WALK])
+        mr_log(" least energy ", mr_bot_least)
+        mr_log(" ticks ", mr_bot_ticks)
+        mr_log(" helped ", mr_bot_helped)
+        sys_print("\n")
+    end
+    mr_log("tamxmars: blind done sum ", mr_bot_sum())
+    mr_log(" ms ", sys_uptime_ms() - t)
+    sys_print("\n")
+    return 0
+end
+
 -- Opens the window with its pixels, the depths and the inner picture; 0, or the program's result when something is missing.
 proc mr_open() -> u64 in any
     sys_font(&mr_font[0], SYS_FONT_BYTES)
@@ -1009,6 +1043,7 @@ proc kmain(u: u64) -> u64 in boot
     mr_stars_init()
     mr_stream(&mr_dust_rng, 0xD057, 3)
     mr_words_init()
+    if mr_go_blind then return mr_blind() end
     if mr_go_bench then return mr_bench() end
     bad = mr_open()
     if bad != 0 then return bad end
