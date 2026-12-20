@@ -10,6 +10,10 @@ const MR_DEPTH: f64 = 1000000000.0
 const MR_STRIP_ROWS: u64 = 32
 -- A frame of at most this many stripes, 4096 rows.
 const MR_STRIPS: u64 = 128
+const MR_CREW: u64 = 15
+-- What a piece of work is: a stripe of the frame, or one of the window grown from it.
+const MR_W_DRAW: u64 = 0
+const MR_W_GROW: u64 = 1
 const MR_BINS: u64 = 65536
 -- How a triangle meets the picture: it covers what lies behind it, darkens what it lies on to a share of 256, or lies over it as a veil.
 const MR_K_SOLID: u32 = 0
@@ -116,6 +120,17 @@ static mr_alpha : u64
 static mr_job : MrJob
 static mr_job_lock : u64 shared
 static mr_job_at : @MrJob guarded by mr_job_lock
+-- Whether the crew that stays draws, or threads started afresh for every job: starting one costs a millisecond on some machines and next to nothing on others.
+static mr_crew_on : bool
+-- The crew that draws: its threads, the call that wakes them, the last call whose work is over, the pieces still to take and still to finish, what they are, and whether the crew ends.
+static mr_crew_ids : [u64; 15]
+static mr_crew_n : u64
+static mr_crew_call : u64 shared
+static mr_crew_over : u64 shared
+static mr_crew_todo : u64 shared
+static mr_crew_left : u64 shared
+static mr_crew_what : u64 shared
+static mr_crew_quit : u64 shared
 -- The order in which colours between two steps are rounded up, so that the sky shows no bands.
 static mr_dither : [u64; 16] = [0, 2048, 512, 2560, 3072, 1024, 3584, 1536, 768, 2816, 256, 2304, 3840, 1792, 3328, 1280]
 
@@ -443,12 +458,8 @@ proc mr_stripe(j: @MrJob, i: u64, y0: u64, y1: u64) in any
     end
 end
 
--- A thread's share of the frame: stripe i of the job.
-proc mr_stripe_worker(i: u64) in worker
-    var j: @MrJob = 0
-    locked mr_job_lock do
-        j <- mr_job_at
-    end
+-- Draws stripe i of the job.
+proc mr_stripe_at(j: @MrJob, i: u64) in any
     y0 = i * MR_STRIP_ROWS
     var y1 = y0 + MR_STRIP_ROWS
     if y1 > j.h then y1 <- j.h end
@@ -520,15 +531,122 @@ proc mr_grow_rows(j: @MrJob, y0: u64, y1: u64) in any
     end
 end
 
-proc mr_grow_worker(i: u64) in worker
-    var j: @MrJob = 0
-    locked mr_job_lock do
-        j <- mr_job_at
-    end
+-- Writes stripe i of the window from the inner picture.
+proc mr_grow_at(j: @MrJob, i: u64) in any
     y0 = i * MR_STRIP_ROWS
     var y1 = y0 + MR_STRIP_ROWS
     if y1 > j.oh then y1 <- j.oh end
     if y0 < y1 then mr_grow_rows(j, y0, y1) end
+end
+
+-- One piece of work of the job posted: a stripe of the frame or of the window.
+proc mr_piece(j: @MrJob, what: u64, i: u64) in any
+    if what == MR_W_GROW then mr_grow_at(j, i) else mr_stripe_at(j, i) end
+end
+
+-- A helper of the crew: it sleeps until the crew is called, then takes pieces of every job posted until the frame's work is over.
+proc mr_helper(k: u64) -> u64 in worker
+    var j: @MrJob = 0
+    locked mr_job_lock do
+        j <- mr_job_at
+    end
+    var seen: u64 = 0
+    loop
+        while atomic.load(&mr_crew_call) == seen do sys_wait(&mr_crew_call, seen) end
+        seen <- atomic.load(&mr_crew_call)
+        if atomic.load(&mr_crew_quit) != 0 then break end
+        while atomic.load(&mr_crew_over) < seen do
+            if atomic.load(&mr_crew_todo) as i64 <= 0 then
+                cpu.pause()
+                continue
+            end
+            -- The number taken is a piece of the job that stands, since the job is whole before its pieces are counted.
+            i = atomic.add(&mr_crew_todo, -1) as i64
+            if i <= 0 then continue end
+            mr_piece(j, atomic.load(&mr_crew_what), i as u64 - 1)
+            atomic.add(&mr_crew_left, -1)
+        end
+    end
+    return 0
+end
+
+-- A fresh thread's piece of the job posted.
+proc mr_piece_worker(i: u64) in worker
+    var j: @MrJob = 0
+    locked mr_job_lock do
+        j <- mr_job_at
+    end
+    mr_piece(j, atomic.load(&mr_crew_what), i)
+end
+
+-- Starts the crew, a helper for every core but one; without threads the frame is drawn by the caller alone.
+proc mr_crew_start() in any
+    locked mr_job_lock do
+        mr_job_at <- &mr_job
+    end
+    var n = sys_cores()
+    if n > MR_CREW + 1 then n <- MR_CREW + 1 end
+    for k in 1 .. n do
+        id = thread_start(mr_helper, k)
+        if id != 0 then
+            mr_crew_ids[mr_crew_n] <- id
+            mr_crew_n += 1
+        end
+    end
+    mr_crew_on <- mr_crew_n > 0
+end
+
+-- Wakes the crew for a frame, before its work is known: a woken thread takes a moment until it runs.
+proc mr_crew_wake() in any
+    if not mr_crew_on then return end
+    atomic.add(&mr_crew_call, 1)
+    sys_wake(&mr_crew_call, MR_CREW)
+end
+
+-- Sends the crew to sleep until the next frame.
+proc mr_crew_rest() in any
+    atomic.store(&mr_crew_over, atomic.load(&mr_crew_call))
+end
+
+-- Ends the crew's threads.
+proc mr_crew_end() in any
+    if mr_crew_n == 0 then return end
+    atomic.store(&mr_crew_quit, 1)
+    mr_crew_on <- true
+    mr_crew_wake()
+    for k in 0 .. mr_crew_n do thread_join(mr_crew_ids[k]) end
+    mr_crew_n <- 0
+    mr_crew_on <- false
+    atomic.store(&mr_crew_quit, 0)
+end
+
+-- Has n pieces of work of mr_job done by the crew and the caller or by fresh threads, and returns when all are done; without any threads the caller does them alone.
+proc mr_crew_do(what: u64, n: u64) in any
+    atomic.store(&mr_crew_what, what)
+    if not mr_crew_on then
+        locked mr_job_lock do
+            mr_job_at <- &mr_job
+        end
+        if par_for(n, mr_piece_worker) then return end
+    end
+    atomic.store(&mr_crew_left, n)
+    atomic.store(&mr_crew_todo, n)
+    loop
+        i = atomic.add(&mr_crew_todo, -1) as i64
+        if i <= 0 then break end
+        mr_piece(&mr_job, what, i as u64 - 1)
+        atomic.add(&mr_crew_left, -1)
+    end
+    var waited: u64 = 0
+    while atomic.load(&mr_crew_left) != 0 do
+        cpu.pause()
+        waited += 1
+        -- A helper that lost its core before its piece was done gets the caller's.
+        if waited > 100000 then
+            sys_yield()
+            waited <- 0
+        end
+    end
 end
 
 -- The length of a side of n pixels at quart quarters of it, rounded up.
@@ -746,7 +864,7 @@ proc mr_bins_make(strips: u64) in any
     end
 end
 
--- Draws the frame's lists into px with the depths zb, stripes on every core, or here when no thread starts.
+-- Draws the frame's lists into px with the depths zb, stripes on every core the crew has.
 proc mr_raster_all(px: @u32, zb: @u32) in any
     strips = (mr_fh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS
     if strips > MR_STRIPS then return end
@@ -764,16 +882,7 @@ proc mr_raster_all(px: @u32, zb: @u32) in any
     j.nstars <- mr_star_n
     j.spot <- &mr_spot[0]
     j.nspots <- mr_spots
-    locked mr_job_lock do
-        mr_job_at <- j
-    end
-    if par_for(strips, mr_stripe_worker) then return end
-    for i in 0 .. strips do
-        y0 = i * MR_STRIP_ROWS
-        var y1 = y0 + MR_STRIP_ROWS
-        if y1 > mr_fh then y1 <- mr_fh end
-        mr_stripe(j, i, y0, y1)
-    end
+    mr_crew_do(MR_W_DRAW, strips)
 end
 
 -- Brings the inner picture of quart quarters into the window's pixels out of ow x oh, or only darkens them to keep of 256 where they are the picture itself.
@@ -785,8 +894,5 @@ proc mr_grow(out: @u32, ow: u64, oh: u64, quart: u64, keep: u64) in any
     j.oh <- oh
     j.quart <- quart
     j.keep <- keep
-    locked mr_job_lock do
-        mr_job_at <- j
-    end
-    if not par_for((oh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS, mr_grow_worker) then mr_grow_rows(j, 0, oh) end
+    mr_crew_do(MR_W_GROW, (oh + MR_STRIP_ROWS - 1) / MR_STRIP_ROWS)
 end

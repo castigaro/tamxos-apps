@@ -88,6 +88,11 @@ static mr_go_bench : bool
 static mr_go_seed : bool
 static mr_go_number : u64
 static mr_music_back : u64
+-- The trial of the two ways to draw with threads: which runs, 0 the crew, 1 fresh threads, 2 over, its frames, and the microseconds a frame took each way.
+static mr_try : u64
+static mr_try_n : u64
+static mr_try_ms : u64
+static mr_try_us : [u64; 2]
 -- What the frames since the last line in the log took.
 static mr_fps_n : u64
 static mr_fps_since : u64
@@ -508,12 +513,14 @@ proc mr_draw() in any
     e = &mr_eye
     mr_camera(e.x, e.y, e.z, e.yaw, e.pitch, iw, ih)
     t0 = sys_uptime_ms()
+    mr_crew_wake()
     mr_scene(&mr_world, mr_prefs.suit, mr_state != MR_ST_TITLE and mr_state != MR_ST_ASK)
     t1 = sys_uptime_ms()
     var px = mr_win
     if mr_quart < 4 then px <- mr_small end
     mr_raster_all(px, mr_depth)
     mr_grow(mr_win, mr_w, mr_h, mr_quart, (mr_light * 256.0) as u64)
+    mr_crew_rest()
     mr_write_on(mr_win, mr_w, mr_h)
     if mr_sleep_t > MR_SLEEP_IN and mr_sleep_t < MR_SLEEP_IN + MR_SLEEP_DARK then
         mr_draw_night()
@@ -701,6 +708,28 @@ proc mr_judge(ms: u64) in any
     sys_print("\n")
 end
 
+-- The trial at the start: a second and a half drawn by the crew, as long by fresh threads, each after a few frames to settle, and the quicker way stays; ms is what the last frame took.
+proc mr_trial(ms: u64) in any
+    if mr_try > 1 then return end
+    if mr_crew_n == 0 then
+        mr_try <- 2
+        return
+    end
+    mr_try_n += 1
+    if mr_try_n <= 10 then return end
+    mr_try_ms += ms
+    if mr_try_ms < 1500 then return end
+    mr_try_us[mr_try] <- mr_try_ms * 1000 / (mr_try_n - 10)
+    mr_try_n <- 0
+    mr_try_ms <- 0
+    mr_try += 1
+    mr_crew_on <- mr_try == 2 and mr_try_us[0] <= mr_try_us[1]
+    if mr_try < 2 then return end
+    mr_log("tamxmars: frame us crew ", mr_try_us[0])
+    mr_log(" fresh ", mr_try_us[1])
+    if mr_crew_on then sys_print(", the crew draws\n") else sys_print(", fresh threads draw\n") end
+end
+
 -- Every five seconds a line in the log: the frames a second, what a frame's parts took, the window, the inner quarters and the sound's longest gap.
 proc mr_report(now: u64) in any
     if now - mr_fps_since < 5000 or mr_fps_n == 0 then return end
@@ -714,6 +743,7 @@ proc mr_report(now: u64) in any
     mr_log(" size ", mr_w)
     mr_log("x", mr_h)
     mr_log(" quarters ", mr_quart)
+    mr_log(" crew ", mr_crew_on as u64)
     mr_log(" tris ", mr_tris)
     mr_log(" sound gap ", mr_pump_gap)
     mr_log_place()
@@ -756,35 +786,42 @@ proc mr_word_is(from: u64, len: u64, s: str) -> bool in any
     return true
 end
 
--- One view of the bench: 30 frames of a camera that turns, first only their scenes, then whole; the line names the place, the size, the triangles and the microseconds of a scene and of a whole frame.
+-- One view of the bench: 30 frames of a camera that turns, first only their scenes, then whole with the crew and with fresh threads, whose last pictures have to be the same; the line names the place, the size, the triangles and the microseconds of a scene and of a whole frame both ways.
 proc mr_bench_view(name: str, hour: f64, x: f64, z: f64, quart: u64) in any
     w = mr_inner(MR_START_W, quart)
     h = mr_inner(MR_START_H, quart)
     mr_hour <- hour
     mr_mode <- MR_M_FOOT
     mr_walker_place(&mr_world, x, z, 0.0)
-    var took: [u64; 2]
+    var took: [u64; 3]
+    var sum: [u64; 3]
     var tris: u64 = 0
-    for pass in 0 .. 2 do
+    for pass in 0 .. 3 do
+        mr_crew_on <- pass == 1
         t = sys_uptime_ms()
         for i in 0 .. 30 do
             mr_eye_place(&mr_world, i as f64 * MR_TAU / 30.0)
             mr_camera(mr_eye.x, mr_eye.y, mr_eye.z, mr_eye.yaw, mr_eye.pitch, w, h)
+            if pass > 0 then mr_crew_wake() end
             mr_scene(&mr_world, 0, true)
-            if pass == 1 then
+            if pass > 0 then
                 mr_raster_all(mr_win, mr_depth)
+                mr_crew_rest()
                 tris += mr_tris
             end
         end
         took[pass] <- sys_uptime_ms() - t
+        for i in 0 .. w * h do sum[pass] <- (sum[pass] * 31 + mr_win[i] as u64) & 0xFFFFFFFFFFFF end
     end
     sys_print("tamxmars: bench ")
     sys_print(name)
     mr_log(" ", w)
     mr_log("x", h)
-    mr_log(" tris ", tris / 30)
+    mr_log(" tris ", tris / 60)
     mr_log(" scene us ", took[0] * 1000 / 30)
-    mr_log(" frame us ", took[1] * 1000 / 30)
+    mr_log(" frame us crew ", took[1] * 1000 / 30)
+    mr_log(" fresh ", took[2] * 1000 / 30)
+    if sum[1] != sum[2] then sys_print(" PICTURES DIFFER") end
     sys_print("\n")
 end
 
@@ -803,6 +840,7 @@ proc mr_bench() -> u64 in any
     sys_print("\n")
     w = &mr_world
     mr_start(w)
+    mr_crew_start()
     mr_coarse <- true
     mr_bench_view("coarse base", 10.0, w.base_x - 4.0, w.base_z - 16.0, 2)
     mr_bench_view("coarse night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2)
@@ -815,6 +853,7 @@ proc mr_bench() -> u64 in any
         else mr_bench_view("night", 21.5, w.base_x - 4.0, w.base_z - 16.0, 2 + i / 3)
         end
     end
+    mr_crew_end()
     mr_log("tamxmars: bench done ms ", sys_uptime_ms() - t)
     sys_print("\n")
     return 0
@@ -871,6 +910,7 @@ proc kmain(u: u64) -> u64 in boot
     if mr_go_bench then return mr_bench() end
     bad = mr_open()
     if bad != 0 then return bad end
+    mr_crew_start()
     mr_prefs_load()
     if mr_sound_init(sys_uptime_ms()) then sys_print("tamxmars: sound on\n") else sys_print("tamxmars: sound off\n") end
     mr_log("tamxmars: ready ", mr_w)
@@ -888,6 +928,7 @@ proc kmain(u: u64) -> u64 in boot
         end
         if mr_quit then
             if mr_state == MR_ST_PLAY or mr_state == MR_ST_PAUSE then mr_keep() end
+            mr_crew_end()
             mr_sound_stop()
             sys_print("tamxmars: bye\n")
             return 0
@@ -918,6 +959,7 @@ proc kmain(u: u64) -> u64 in boot
         mr_ms_flush += t3 - t2
         if t3 - now > mr_ms_most then mr_ms_most <- t3 - now end
         mr_fps_n += 1
+        mr_trial(t3 - now)
         mr_judge(t3 - now)
         mr_report(t3)
         if sys_uptime_ms() - now < 10 then sys_sleep(5) else sys_yield() end
