@@ -23,8 +23,9 @@ player decides. It is to be playable on a phone from the start.
   free of services, so that host tests play them. It takes the pieces of
   the older games it needs as copies, since each package stands alone.
 - **3D from behind the figure**, low-poly with a depth buffer, drawn by
-  the processor in stripes on every core. A crew of threads stays between
-  the frames, since starting fresh ones cost more than a small frame.
+  the processor in stripes on every core. Whether a crew of threads that
+  stays between the frames or fresh threads are quicker depends on the
+  machine, so the title measures both and keeps the quicker.
 - **A world from one number.** A basin of 2 × 2 km with six regions on a
   grid of 4 m. Every part has a stream of chance of its own, so that a
   later part of the game never shifts what an older world holds.
