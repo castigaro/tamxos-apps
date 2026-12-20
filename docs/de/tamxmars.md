@@ -7,7 +7,7 @@ Rover, der gern einen Namen hätte. Was da draußen liegt, kann dir
 niemand sagen. Du musst schon selbst nachsehen.
 
 TamX Mars ist ein ruhiges 3D-Spiel für TamXOs ab 1.28.0: Zu Fuß und mit
-dem Rover erkundest du das Land, bringst mit, was du findest, findest im
+dem Rover erkundest du das Land, sammelst, was dir begegnet, findest im
 Labor heraus, was sich daraus machen lässt, und baust eine Station aus
 dem, was der Mars hergibt. Nichts jagt dich, nichts geht verloren, und
 keine falsche Entscheidung lauert. Ein Tag dauert etwa so lange wie eine
@@ -238,8 +238,9 @@ dem Entwicklungsrechner.
 
 - Das Bild macht allein der Prozessor: etwa 3000 bis 6000 Dreiecke je
   Bild, höchstens 13000, mit Tiefenpuffer. `mr_raster_all` sortiert sie
-  in Streifen von Zeilen, und eine Mannschaft von Threads, die zwischen
-  den Bildern bleibt, füllt sie.
+  in Streifen von Zeilen für Threads auf allen Kernen. Der Titel probiert
+  eine Mannschaft, die zwischen den Bildern bleibt, gegen Threads, die für
+  jedes Bild neu starten, und behält die schnellere Art.
 - Das Land wird in Ringen von Feldern gezeichnet, die mit der Entfernung
   wachsen, nur die Reihen vor der Kamera, und verliert sich im Dunst.
 - Das Licht folgt der Stunde: ein tiefer orangefarbener Morgen, ein
@@ -256,9 +257,9 @@ dem Entwicklungsrechner.
   64-Bit-Wörtern (`mr_g`), in der Reihenfolge, in der sie gespeichert
   wird. `mr_g_sound` kennt die Grenzen jedes Worts, eine Datei mit
   unmöglichen Zahlen wird also abgelehnt.
-- Zwei Stoffe und eine Hitze ergeben einen Werkstoff; welche Paare passen,
-  wird für jede Welt neu gezogen, und ebenso, in welcher Reihenfolge die
-  Hinweise kommen.
+- Zwei Stoffe und eine Hitze ergeben einen Werkstoff. Welche Paare passen,
+  ist in jeder Welt gleich; die Hitze und der Farbton werden für jede neu
+  gezogen.
 - Die Tage entstehen aus der Zahl der Welt und dem Tag, die Ereignisse der
   Nacht aus dem Datum: Wer morgen wiederkommt, trifft eines, wer
   weiterspielt, nicht, und niemand verpasst etwas, weil er wegbleibt.

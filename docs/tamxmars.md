@@ -223,8 +223,9 @@ the rules, the pictures and the pages run on the developer machine too.
 
 - The picture is made by the processor alone: about 3000 to 6000
   triangles a frame, at most 13000, with a depth buffer. `mr_raster_all`
-  sorts them into stripes of rows, and a crew of threads that stays
-  between frames fills them.
+  sorts them into stripes of rows for threads on every core. The title
+  tries a crew that stays between frames against threads started for each
+  frame and keeps the quicker.
 - The land is drawn in rings of cells that grow with the distance, its
   rows facing the camera only, and fades into the haze.
 - The light follows the hour: a low orange morning, a pale noon, the blue
@@ -239,8 +240,8 @@ the rules, the pictures and the pages run on the developer machine too.
 - Everything a player changes lies in one table of 64-bit words
   (`mr_g`), in the order it is saved. `mr_g_sound` knows the bounds of
   every word, so a file with impossible numbers is refused.
-- Two materials and a heat make a building material; which pairs fit is
-  drawn for each world anew, and so is the order in which hints come.
+- Two materials and a heat make a building material. Which pairs fit is
+  the same in every world; the heat and the tint are drawn for each.
 - The days are drawn from the seed and the day, the nights' events from
   the date: whoever comes back tomorrow meets one, whoever plays on does
   not, and nobody misses anything by staying away.
