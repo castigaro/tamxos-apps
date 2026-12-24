@@ -2,6 +2,8 @@
 
 const PK_HELP_KEYS: str = "MOUSE MOVES THE PADDLE  ESC PAUSE  F11 FULL SCREEN"
 const PK_HELP_TOUCH: str = "TAP TO CHOOSE  DRAG THE PADDLE WITH A FINGER"
+-- The help after a gamepad was used, no longer than PK_HELP_KEYS, which sets the room it takes.
+const PK_HELP_PAD: str = "LEFT STICK: PADDLE  CROSS: CHOOSE  OPTIONS: PAUSE"
 -- The keypad's keys beyond the digits 0 to 9: the dot, the key that takes the last character back, and OK.
 const PK_KEY_DOT: u64 = 10
 const PK_KEY_BACK: u64 = 11

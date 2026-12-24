@@ -1,15 +1,15 @@
 # TamX Invaders
 
-Ein Spiel im Weltraum für TamXOs ab 1.4.0, Version 1.4.2. Es zeigt, was
-das System kann: Gleitkommazahlen, Rohtasten und Rohmaus, Threads auf
+Ein Spiel im Weltraum für TamXOs ab 1.30.0. Es zeigt, was das System
+kann: Gleitkommazahlen, Rohtasten und Rohmaus, Gamepads, Threads auf
 allen Kernen, den FM-Synthesizer und den Mischer. Entscheidung:
 [ADR 0002](../decisions/0002-tamx-invaders.md). Englisch:
 [tamxinvaders.md](../tamxinvaders.md).
 
 ## Installieren
 
-Das Spiel braucht TamXOs ab 1.4.0 (ab 1.3.0 für seine Version 1.1.1, ab 1.1.0 für 1.1.0); `version` in einer Shell nennt das
-laufende. Sonst braucht es nichts.
+Das Spiel braucht TamXOs ab 1.30.0 (ab 1.4.0 für seine Version 1.4.2, ab 1.3.0 für 1.1.1, ab 1.1.0 für 1.1.0); `version` in einer Shell nennt das
+laufende. Sonst braucht es nichts; ein Gamepad ist freiwillig.
 
 1. Den Ordner `tamxinvaders` besorgen: aus `tamxinvaders.zip` des
    Releases `tamxinvaders-latest` dieses Repositorys, das immer die
@@ -88,6 +88,32 @@ und der Schrottbalken über der Energie, abseits der Knöpfe. Auf einem
 niedrigen Fenster stehen die besten Läufe neben dem Menü, und die
 Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
 
+Auch ein Gamepad spielt (TamXOs 1.30.0), etwa ein DualShock 4 oder ein
+kompatibles, über Bluetooth gekoppelt; Tasten, Maus und Finger gehen
+daneben weiter. Die Knöpfe heißen wie auf einem PlayStation-Pad; auf
+anderen ist Kreuz der untere Aktionsknopf (A), Kreis der rechte,
+Quadrat der linke und Options der Startknopf.
+
+| Knopf oder Stick | Tut |
+| --- | --- |
+| linker Stick | dreht das Schiff in die Richtung, in die er gedrückt wird, wie die Maus |
+| rechter Stick | auf und ab heben und senken den Schub wie `W` und `S`; links und rechts gleiten seitwärts |
+| L1, R1 | rollen |
+| R2, Kreuz | feuern die Kanonen |
+| L2, Quadrat | feuern den Blaster |
+| Options | Pause und weiter; auf dem Titelbild startet es einen Lauf |
+| Steuerkreuz, linker Stick | bewegen sich durch die Menüs; gehalten wiederholen sie |
+| Kreuz | wählt in den Menüs und geht nach einem Lauf weiter |
+| Kreis | macht aus der Pause weiter und geht nach einem Lauf weiter |
+
+Auch ein neuer bester Lauf nimmt das Pad: Auf und ab ändern den
+blinkenden Buchstaben, rechts oder Kreuz setzen ihn und gehen zur
+nächsten Stelle, links oder Kreis nehmen den letzten zurück, und Kreuz
+auf dem dritten Buchstaben oder Options speichern die Initialen. Sobald
+das Pad gespielt hat, nennen die Hilfe des Titelbilds, die Beschriftung
+des Blasters und die Texte nach einem Lauf seine Knöpfe; eine Taste
+oder ein Klick bringt die der Tastatur zurück.
+
 - **Energie** geht von 100 bis 0. Ein Brocken nimmt umso mehr, je
   größer er ist (6, 12, 18), der Schuss eines Aliens 8, ein Zusammenstoß
   mit einem Alien 15. Nach vier Sekunden ohne Treffer kommt sie langsam
@@ -107,8 +133,9 @@ Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
 - **Der Blaster** lädt in 60 Sekunden, mit Schrott schneller; die volle
   Leiste, `BLASTER READY: RIGHT BUTTON`, wartet, bis ein neuer Druck auf
   die rechte Taste oder `F` den Brocken oder das Alien, das dem
-  Fadenkreuz am nächsten ist, ganz nimmt. Gehaltene Taste feuert nicht
-  erneut (1.4.2).
+  Fadenkreuz am nächsten ist, ganz nimmt, auf einem Gamepad L2 oder
+  Quadrat (`BLASTER READY: L2`). Gehaltene Taste feuert nicht erneut
+  (1.4.2).
 - **Punkte**: 20 für einen großen Brocken, 50 für einen mittleren, 100
   für einen kleinen, 250 für ein Alien.
 - **Der Scanner** unten zeigt den Raum um das Schiff von oben, vorne
@@ -116,11 +143,11 @@ Hilfe für die Tastatur nimmt zwei Zeilen, wenn eine zu breit ist.
   oder unter dem Schiff es ist.
 - **Die besten zehn Läufe** stehen auf dem Titelbild mit je drei
   Buchstaben; ein Lauf, der in die Liste kommt, fragt danach
-  (Buchstaben, Rücktaste, Enter). Sie liegen in `tamxinvaders.scores`
+  (Buchstaben, Rücktaste, Enter oder das Gamepad wie oben). Sie liegen in `tamxinvaders.scores`
   im Arbeitsverzeichnis, Ihrem Home, wenn das Symbol das Spiel startet.
 
-Das Menü nimmt die Pfeile oder `W` und `S`, Enter oder Leertaste oder
-einen Klick. Es startet einen Lauf, schaltet die Grafik zwischen Retro,
+Das Menü nimmt die Pfeile oder `W` und `S`, Enter oder Leertaste, einen
+Klick oder Steuerkreuz, linken Stick und Kreuz eines Gamepads. Es startet einen Lauf, schaltet die Grafik zwischen Retro,
 leuchtenden Vektorlinien mit einem sanften Stück, und Low-Poly,
 beleuchteten Flächen mit einem schnelleren Synthesizer-Stück, um,
 schaltet die Musik an und aus und beendet. Das Fenster lässt sich in
@@ -142,8 +169,10 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
 | `sound.tmxl` | im Code erzeugte Effekte und Trommeln, ihre Platzierung, die beiden FM-Stücke |
 | `touch.tmxl` | die Finger: die Orte von Joystick und Knöpfen, die Rollen der Finger, ihre Eingabe für einen Lauf, die Ringe über dem Bild |
 | `layout.tmxl` | kleine Fenster: Menü, beste Läufe und Hilfe des Titelbildschirms und die Orte von Welle und Schrottbalken, während Finger spielen (Spiel 1.3.1) |
+| `gamepad.tmxl` | die Gamepads: ihre Zustände vereint, die Totzonen, der linke Stick als Steuerkreuz, Drücke und ihre Wiederholung, die Eingabe eines Laufs und die Initialen; keine Dienste |
 | `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Zustände und Menüs, der 60-Hz-Takt, die Datei der besten Läufe |
 | `game_test.tmxl` | der Host-Test der Welt, beider Grafiken und des Synthesizer-Stücks |
+| `gamepad_test.tmxl` | der Host-Test des Gamepads |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
 | `app.txt` | Name, Version und das TamXOs, das es braucht |
 
@@ -294,7 +323,7 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Kamera dreht), das Spiel, die Pause, das Spielende und die Initialen.
   Die Maus wird nur beim Spielen genommen (`sys_mouse_raw`), die Tasten
   sind die ganze Zeit roh, sodass die Menüs die Pfeile, `W`, `S`, Enter
-  und Leertaste nehmen und die Maus, solange sie frei ist.
+  und Leertaste nehmen, die Maus, solange sie frei ist, und die Gamepads.
 - Das Fenster öffnet sich mit 1024 × 640 oder dem, was der Bildschirm
   erlaubt, und lässt sich bis zum Bildschirm in der Größe ändern und
   maximieren (`ui_win_area`, `sys_resizable`); eine Größenänderung
@@ -309,6 +338,24 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   Joystick dreht bei vollem Schub wie die Pfeiltasten, mit 8 % totem
   Bereich (`inv_stick_axis`), und die Knöpfe sind ein Neuntel der
   kürzeren Seite groß, mindestens 26 Pixel (`inv_tb_r`).
+- Die Gamepads (`sys_pad`, TamXOs 1.30.0) kommen als `EV_PAD`, solange
+  das Fenster vorne liegt, jedes Ereignis mit dem ganzen Zustand eines
+  Pads; `inv_gp_take` hält bis zu vier und vereint sie, die Knöpfe
+  zusammen und die Sticks addiert. Der linke Stick hat eine runde
+  Totzone von 22 % seiner Reichweite (`inv_gp_round`), der rechte eine je
+  Achse, damit Schub und Gleiten einander nicht bewegen (`inv_gp_dead`);
+  dahinter steigt der Druck von 0 an ihrem Rand bis 1 am Anschlag. Am
+  Anschlag dreht der linke Stick 2 Radiant je Sekunde, der rechte bewegt
+  den Schub so schnell wie `W` und `S`, und ein Trigger zählt ab 30 %
+  seines Wegs als gedrückt. Ein Druck ist ein Knopf, der seit dem
+  Zustand davor unten ist, sodass ein gehaltener einmal wirkt; in den
+  Menüs gibt der linke Stick eine Richtung ab dem halben Weg, wenn diese
+  Achse führt, und nimmt sie unter 30 % zurück, und eine gehaltene
+  Richtung wiederholt nach 0,4 s alle 0,12 s (`inv_gp_repeat`). Eine
+  Richtung, die beim Wechsel des Bildschirms gehalten wird, wie der
+  Stick bei einer Pause, wiederholt erst, wenn sie losgelassen wurde
+  (`inv_gp_settle`). Ein Pad, das geht, oder ein Fenster, das den Fokus
+  verliert, lässt alles los.
 - F11 bittet TamXOs um das Vollbild (`sys_fullscreen_toggle`, 1.3.0),
   ebenso der erste Finger eines Starts (`sys_fullscreen`, Spiel 1.3.0),
   wenn F11 nicht schon gewählt hat (`inv_full_chosen`); dieser Druck
@@ -320,8 +367,8 @@ braucht, und der längsten Lücke beim Versorgen des Tons.
   maximierten Fensters, sodass das Bild keine Balken hat.
 - Ohne Fenster, wie unter `tamxlc run`, läuft eine feste Minute vom
   Startwert 1 und schreibt ihre Punkte ins Log (`inv_headless`).
-- Das Log: `ready`, `graphics retro` oder `graphics low-poly`,
-  `full screen on` oder `off`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye` und alle fünf
+- Das Log: `gamepads on` oder `off`, `ready`, `graphics retro` oder `graphics low-poly`,
+  `full screen on` oder `off`, `gamepad n here` und `gone`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye` und alle fünf
   Sekunden `fps` mit den Millisekunden, die ein Bild in den Takten, beim
   Zeichnen und beim Übertragen braucht, und der `sound gap`.
 
@@ -356,6 +403,14 @@ statt 19, das Vollbild mit 1280 × 800 in 9 ms.
   der Titelbildschirm auf Fenstern von Handys und PCs mit 0 bis 10
   besten Läufen, auf denen sich nichts überlappt, und Welle und
   Schrottbalken abseits der Knöpfe, während Finger spielen.
+- `gamepad_test.tmxl`: die Totzonen beider Sticks; zwei Pads vereint,
+  eine Pad-Nummer außerhalb des Bereichs, ein Pad, das geht, die Trigger
+  nach ihrem Weg und nach ihrem Bit, der Hat ausgelassen; der linke
+  Stick als Steuerkreuz mit seiner Hysterese und der führenden Achse;
+  die Wiederholung, ihr Anhalten nach einem Wechsel des Bildschirms und
+  ein neuer Druck danach; die Eingabe eines Laufs und der Schub vom
+  rechten Stick; die Initialen mit jedem Knopf; die Hilfe nicht breiter
+  als die der Tastatur.
 - `scripts/live-test.ps1`: installiert mit der Verknüpfung von tam und
   ihrem Bild, gestartet aus dem Shell-Fenster eines Wegwerf-Nutzers, auf
   Low-Poly geschaltet, ein Lauf mit Feuern, Drehen und Schub, die Pause,

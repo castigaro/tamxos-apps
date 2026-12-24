@@ -1,0 +1,254 @@
+-- Host test of TamX Puck's gamepad: 1 the stick's dead zone and response, 2 the paddle's speed from the sticks and the d-pads, kept in the player's half, 3 presses as edges, a pad's first state and PAD_GONE, 4 the stick as a direction with hysteresis, 5 the repeats of a held direction and its muting outside a menu, 6 what Circle and Options do over a match, 7 the keypad's cursor, 8 the pad's help on every window, 9 a match of two opponents runs the same with a pad held.
+
+use "touch.tmxl"
+use "gamepad.tmxl"
+
+proc kmain(u: u64) -> u64 in boot
+    return t_pad()
+end
+
+static t_ws : [u64; 8] = [412, 610, 597, 800, 1024, 1280, 1920, 274]
+static t_hs : [u64; 8] = [800, 235, 207, 480, 640, 720, 1080, 571]
+
+proc t_near(a: f64, b: f64, eps: f64) -> bool in any
+    return pk_absf(a - b) <= eps
+end
+
+-- The word a of an EV_PAD with pad n's state and buttons.
+proc t_a(n: u64, buttons: u64) -> u64 in any
+    return buttons | (n << 40) | (PAD_STATE << 48)
+end
+
+-- The word a of an EV_PAD that says pad n went away.
+proc t_gone(n: u64) -> u64 in any
+    return (n << 40) | (PAD_GONE << 48)
+end
+
+-- The word b of an EV_PAD with the left stick at (x, y) and the right stick at rest.
+proc t_b(x: i64, y: i64) -> u64 in any
+    return ((x as u64) & 0xFFFF) | (((y as u64) & 0xFFFF) << 16)
+end
+
+-- A tilt of the left stick as hundredths of its reach.
+proc t_tilt(p: i64) -> i64 in any
+    return PAD_AXIS_MAX * p / 100
+end
+
+-- 1: tilts inside the round dead zone give nothing, the response starts at 0 just past it, rises with the tilt and reaches 1 at full tilt, also on the diagonal.
+proc t_dead() -> u64 in any
+    pk_gp_stick(t_tilt(20), 0)
+    if pk_gp_sx != 0.0 or pk_gp_sy != 0.0 then return 1 end
+    pk_gp_stick(t_tilt(15), -t_tilt(15))
+    if pk_gp_sx != 0.0 or pk_gp_sy != 0.0 then return 1 end
+    pk_gp_stick(0, t_tilt(23))
+    if pk_gp_sx != 0.0 or pk_gp_sy <= 0.0 or pk_gp_sy > 0.01 then return 1 end
+    pk_gp_stick(PAD_AXIS_MAX, 0)
+    if not t_near(pk_gp_sx, 1.0, 0.000001) or pk_gp_sy != 0.0 then return 1 end
+    pk_gp_stick(-PAD_AXIS_MAX - 1, 0)
+    if not t_near(pk_gp_sx, -1.0, 0.000001) then return 1 end
+    pk_gp_stick(PAD_AXIS_MAX, -PAD_AXIS_MAX)
+    if not t_near(pk_gp_sx * pk_gp_sx + pk_gp_sy * pk_gp_sy, 1.0, 0.000001) or not t_near(pk_gp_sx, -pk_gp_sy, 0.000001) then return 1 end
+    pk_gp_stick(t_tilt(50), 0)
+    if pk_gp_sx < 0.1 or pk_gp_sx > 0.35 then return 1 end
+    var last = 0.0
+    for i in 0 .. 10 do
+        pk_gp_stick(t_tilt(23 + (i as i64) * 8), 0)
+        if pk_gp_sx <= last then return 1 end
+        last <- pk_gp_sx
+    end
+    return 0
+end
+
+-- 2: no pad gives no speed; the stick at full tilt gives PK_GP_SPEED right or towards the far end, the d-pad the arrow keys' speed, a second pad adds its own, a pad gone takes its share away; held for two seconds the paddle's target ends at its half's edges.
+proc t_motion() -> u64 in any
+    pk_gp_release()
+    pk_gp_motion()
+    if pk_gp_vx != 0.0 or pk_gp_vz != 0.0 then return 2 end
+    pk_gp_take(t_a(0, 0), t_b(PAD_AXIS_MAX, 0))
+    pk_gp_motion()
+    if not t_near(pk_gp_vx, PK_GP_SPEED, 0.001) or pk_gp_vz != 0.0 then return 2 end
+    pk_gp_take(t_a(0, 0), t_b(0, -PAD_AXIS_MAX))
+    pk_gp_motion()
+    if pk_gp_vx != 0.0 or not t_near(pk_gp_vz, PK_GP_SPEED, 0.001) then return 2 end
+    pk_gp_take(t_a(0, PAD_UP), t_b(0, 0))
+    pk_gp_take(t_a(1, PAD_RIGHT), t_b(0, 0))
+    pk_gp_motion()
+    if pk_gp_vx != PK_GP_DPAD_SPEED or pk_gp_vz != PK_GP_DPAD_SPEED then return 2 end
+    pk_gp_take(t_gone(1), 0)
+    pk_gp_motion()
+    if pk_gp_vx != 0.0 or pk_gp_vz != PK_GP_DPAD_SPEED then return 2 end
+    pk_table_reset(5)
+    p = &pk_pads[PK_NEAR]
+    z0 = p.tz
+    pk_gp_take(t_a(0, 0), t_b(0, -PAD_AXIS_MAX))
+    pk_gp_steer()
+    if not t_near(p.tz - z0, PK_GP_SPEED * PK_DT, 0.0001) then return 2 end
+    for i in 0 .. 240 do pk_gp_steer() end
+    if not t_near(p.tz, -p.r * 0.5, 0.0001) then return 2 end
+    pk_gp_take(t_a(0, 0), t_b(-PAD_AXIS_MAX, PAD_AXIS_MAX))
+    for i in 0 .. 240 do pk_gp_steer() end
+    if not t_near(p.tx, -PK_HALF_W + p.r, 0.0001) or not t_near(p.tz, -PK_HALF_L + p.r, 0.0001) then return 2 end
+    pk_gp_take(t_a(0, 0), t_b(t_tilt(10), t_tilt(-10)))
+    tx = p.tx
+    tz = p.tz
+    pk_gp_steer()
+    if p.tx != tx or p.tz != tz then return 2 end
+    pk_gp_release()
+    return 0
+end
+
+-- 3: a pad's first state presses nothing, a button counts once as it goes down, Cross, Circle, Options and Square each their action, other buttons none; a pad's number above three and a word of no kind are ignored; PAD_GONE lets everything go, and the d-pad's directions count as the stick's.
+proc t_edges() -> u64 in any
+    pk_gp_release()
+    if pk_gp_take(t_a(0, PAD_SOUTH), 0) != 0 or not pk_gp_known[0] then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH), 0) != 0 then return 3 end
+    if pk_gp_take(t_a(0, 0), 0) != 0 then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH), 0) != 1 << PK_GP_OK then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH | PAD_EAST | PAD_START), 0) != (1 << PK_GP_BACK) | (1 << PK_GP_PAUSE) then return 3 end
+    if pk_gp_take(t_a(0, PAD_WEST), 0) != 1 << PK_GP_ERASE then return 3 end
+    if pk_gp_take(t_a(0, PAD_L1 | PAD_R1 | PAD_L2 | PAD_R2 | PAD_SELECT | PAD_HOME | PAD_TOUCH | PAD_NORTH), 0) != 0 then return 3 end
+    if pk_gp_take(t_a(4, PAD_SOUTH), 0) != 0 or pk_gp_take(t_a(4, 0), 0) != 0 then return 3 end
+    if pk_gp_take(PAD_SOUTH, 0) != 0 or pk_gp_held[0] == PAD_SOUTH then return 3 end
+    pk_gp_take(t_a(0, PAD_RIGHT), t_b(PAD_AXIS_MAX, 0))
+    if pk_gp_take(t_gone(0), 0) != 0 or pk_gp_known[0] or pk_gp_held[0] != 0 or pk_gp_lx[0] != 0 or pk_gp_dir[0] != PK_GP_NONE then return 3 end
+    pk_gp_motion()
+    if pk_gp_vx != 0.0 then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH), 0) != 0 then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH | PAD_UP), 0) != 1 << PK_GP_UP then return 3 end
+    if pk_gp_take(t_a(0, PAD_SOUTH | PAD_UP | PAD_LEFT), 0) != 0 then return 3 end
+    if pk_gp_take(t_a(0, PAD_LEFT), 0) != 1 << PK_GP_LEFT then return 3 end
+    if pk_gp_take(t_a(0, PAD_DOWN | PAD_SOUTH), 0) != (1 << PK_GP_DOWN) | (1 << PK_GP_OK) then return 3 end
+    if pk_gp_take(t_a(0, PAD_RIGHT), t_b(0, -PAD_AXIS_MAX)) != 1 << PK_GP_RIGHT then return 3 end
+    if pk_gp_take(t_a(0, 0), t_b(0, -PAD_AXIS_MAX)) != 1 << PK_GP_UP then return 3 end
+    pk_gp_release()
+    return 0
+end
+
+-- 4: the stick presses a direction from half its reach, keeps it down to three tenths even when the other axis leans further, lets go below, and turns to another direction once its own axis falls short.
+proc t_hysteresis() -> u64 in any
+    pk_gp_release()
+    pk_gp_take(t_a(0, 0), t_b(0, 0))
+    if pk_gp_take(t_a(0, 0), t_b(0, t_tilt(60))) != 1 << PK_GP_DOWN then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(0, t_tilt(40))) != 0 or pk_gp_dir[0] != PK_GP_DOWN then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(t_tilt(70), t_tilt(40))) != 0 or pk_gp_dir[0] != PK_GP_DOWN then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(0, t_tilt(20))) != 0 or pk_gp_dir[0] != PK_GP_NONE then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(0, t_tilt(40))) != 0 or pk_gp_dir[0] != PK_GP_NONE then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(0, t_tilt(60))) != 1 << PK_GP_DOWN then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(t_tilt(70), t_tilt(20))) != 1 << PK_GP_RIGHT then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(-t_tilt(70), 0)) != 1 << PK_GP_LEFT then return 4 end
+    if pk_gp_take(t_a(0, 0), t_b(-t_tilt(20), -t_tilt(60))) != 1 << PK_GP_UP then return 4 end
+    pk_gp_release()
+    return 0
+end
+
+-- 5: a held direction repeats after PK_GP_DELAY and then every PK_GP_REPEAT; held outside a menu it stays muted, also once a menu shows, until it is let go; a direction held in a pad's first state is muted too; two pads repeat each its own.
+proc t_repeats() -> u64 in any
+    pk_gp_release()
+    pk_gp_take(t_a(0, 0), 0)
+    if pk_gp_take(t_a(0, PAD_DOWN), 0) != 1 << PK_GP_DOWN then return 5 end
+    if pk_gp_tick(0.39, true) != 0 then return 5 end
+    if pk_gp_tick(0.02, true) != 1 << PK_GP_DOWN then return 5 end
+    if pk_gp_tick(0.1, true) != 0 then return 5 end
+    if pk_gp_tick(0.03, true) != 1 << PK_GP_DOWN then return 5 end
+    if pk_gp_tick(0.5, false) != 0 or pk_gp_tick(1.0, true) != 0 then return 5 end
+    pk_gp_take(t_a(0, 0), 0)
+    if pk_gp_take(t_a(0, PAD_DOWN), 0) != 1 << PK_GP_DOWN or pk_gp_tick(0.41, true) != 1 << PK_GP_DOWN then return 5 end
+    pk_gp_release()
+    if pk_gp_take(t_a(0, PAD_UP), 0) != 0 or pk_gp_tick(1.0, true) != 0 then return 5 end
+    pk_gp_take(t_a(1, 0), 0)
+    if pk_gp_take(t_a(1, PAD_LEFT), 0) != 1 << PK_GP_LEFT then return 5 end
+    if pk_gp_tick(0.41, true) != 1 << PK_GP_LEFT then return 5 end
+    pk_gp_take(t_a(0, 0), 0)
+    if pk_gp_take(t_a(0, PAD_RIGHT), 0) != 1 << PK_GP_RIGHT then return 5 end
+    if pk_gp_tick(0.12, true) != 1 << PK_GP_LEFT then return 5 end
+    if pk_gp_tick(0.29, true) != (1 << PK_GP_LEFT) | (1 << PK_GP_RIGHT) then return 5 end
+    pk_gp_release()
+    if pk_gp_tick(1.0, true) != 0 then return 5 end
+    return 0
+end
+
+-- 6: Circle does nothing while a match runs and goes back elsewhere; Options goes back over a match and does nothing elsewhere; the rest stays.
+proc t_acts() -> u64 in any
+    if pk_gp_act(PK_GP_BACK, true, true) != PK_GP_NONE or pk_gp_act(PK_GP_BACK, false, false) != PK_GP_BACK then return 6 end
+    if pk_gp_act(PK_GP_PAUSE, true, true) != PK_GP_BACK or pk_gp_act(PK_GP_PAUSE, false, true) != PK_GP_BACK then return 6 end
+    if pk_gp_act(PK_GP_PAUSE, true, false) != PK_GP_NONE or pk_gp_act(PK_GP_PAUSE, false, false) != PK_GP_NONE then return 6 end
+    for a in PK_GP_UP .. PK_GP_BACK do
+        if pk_gp_act(a, false, true) != a then return 6 end
+    end
+    if pk_gp_act(PK_GP_OK, true, false) != PK_GP_OK or pk_gp_act(PK_GP_UP, true, false) != PK_GP_UP then return 6 end
+    return 0
+end
+
+-- 7: the cursor starts on OK; on both keypads each key's slot leads back to it, every move lands on a key, left and right undo each other, the rows and columns wrap, and OK is left and entered as its place says.
+proc t_keypad() -> u64 in any
+    if pk_gp_key != PK_KEY_OK then return 7 end
+    for v in 0 .. 2 do
+        var cols: u64 = 3
+        if v == 1 then cols <- 5 end
+        for k in 0 .. PK_PAD_KEYS do
+            if pk_gp_slot_key(pk_keypad_slot(k, cols), cols) != k then return 7 end
+            for a in PK_GP_UP .. PK_GP_RIGHT + 1 do
+                if pk_gp_key_step(k, a, cols) >= PK_PAD_KEYS then return 7 end
+            end
+            if pk_gp_key_step(pk_gp_key_step(k, PK_GP_LEFT, cols), PK_GP_RIGHT, cols) != k then return 7 end
+            if pk_gp_key_step(pk_gp_key_step(k, PK_GP_RIGHT, cols), PK_GP_LEFT, cols) != k then return 7 end
+        end
+        var key: u64 = 1
+        for i in 0 .. cols do key <- pk_gp_key_step(key, PK_GP_RIGHT, cols) end
+        if key != 1 then return 7 end
+    end
+    if pk_gp_key_step(PK_KEY_OK, PK_GP_LEFT, 5) != PK_KEY_BACK or pk_gp_key_step(PK_KEY_OK, PK_GP_RIGHT, 5) != PK_KEY_DOT then return 7 end
+    if pk_gp_key_step(PK_KEY_OK, PK_GP_UP, 5) != 9 or pk_gp_key_step(9, PK_GP_DOWN, 5) != PK_KEY_OK then return 7 end
+    if pk_gp_key_step(1, PK_GP_UP, 5) != PK_KEY_DOT or pk_gp_key_step(5, PK_GP_DOWN, 5) != 0 or pk_gp_key_step(0, PK_GP_DOWN, 5) != PK_KEY_OK then return 7 end
+    if pk_gp_key_step(PK_KEY_OK, PK_GP_LEFT, 3) != PK_KEY_OK or pk_gp_key_step(PK_KEY_OK, PK_GP_UP, 3) != 0 then return 7 end
+    if pk_gp_key_step(0, PK_GP_DOWN, 3) != PK_KEY_OK or pk_gp_key_step(1, PK_GP_UP, 3) != PK_KEY_OK or pk_gp_key_step(7, PK_GP_DOWN, 3) != PK_KEY_DOT then return 7 end
+    if pk_gp_key_step(PK_KEY_OK, PK_GP_DOWN, 3) != 2 or pk_gp_key_step(PK_KEY_DOT, PK_GP_LEFT, 3) != PK_KEY_BACK then return 7 end
+    return 0
+end
+
+-- 8: the pad's help is no longer than the keys' help, which sets the room the help takes, and fits every window on one line or two.
+proc t_help() -> u64 in any
+    s = PK_HELP_PAD
+    if s.len > PK_HELP_KEYS.len then return 8 end
+    for i in 0 .. 8 do
+        w = t_ws[i]
+        at = pk_help_split(&s.bytes[0], s.len, w)
+        if at == 0 and s.len * 8 > w then return 8 end
+        if at != 0 and ((at - 2) * 8 > w or (s.len - at) * 8 > w or s.bytes[at - 1] != ' ' or s.bytes[at] == ' ') then return 8 end
+    end
+    return 0
+end
+
+-- 9: a match of two opponents, as without a window, runs to the same end with a pad's stick and buttons held.
+proc t_sim() -> u64 in any
+    pk_gp_release()
+    ticks = pk_sim_match(1, 4, 42, 120 * 900)
+    a0 = pk_score[0]
+    a1 = pk_score[1]
+    x = pk_puck.x
+    pk_gp_take(t_a(0, 0), 0)
+    pk_gp_take(t_a(0, PAD_UP | PAD_SOUTH), t_b(PAD_AXIS_MAX, -PAD_AXIS_MAX))
+    if pk_sim_match(1, 4, 42, 120 * 900) != ticks or pk_score[0] != a0 or pk_score[1] != a1 or pk_puck.x != x then return 9 end
+    pk_gp_release()
+    return 0
+end
+
+proc t_pad() -> u64 in any
+    r1 = t_dead()
+    if r1 != 0 then return r1 end
+    r2 = t_motion()
+    if r2 != 0 then return r2 end
+    r3 = t_edges()
+    if r3 != 0 then return r3 end
+    r4 = t_hysteresis()
+    if r4 != 0 then return r4 end
+    r5 = t_repeats()
+    if r5 != 0 then return r5 end
+    r6 = t_acts()
+    if r6 != 0 then return r6 end
+    r7 = t_keypad()
+    if r7 != 0 then return r7 end
+    r8 = t_help()
+    if r8 != 0 then return r8 end
+    return t_sim()
+end

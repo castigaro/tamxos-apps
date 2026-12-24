@@ -1,0 +1,242 @@
+-- TamX Puck with a gamepad (TamXOs 1.30.0): each pad's buttons and left stick from EV_PAD, the stick and the d-pad as the speed of the player's paddle, and presses and held directions as menu actions that repeat; it uses no services, so pad_test.tmxl tries it on the host.
+
+use "/lib/sys.tmxl"
+use "table.tmxl"
+use "layout.tmxl"
+
+-- The pads followed, by their number.
+const PK_GP_PADS: u64 = 4
+-- The stick's dead zone as a share of its reach.
+const PK_GP_DEAD: f64 = 0.22
+-- The paddle's speed in table units a second at the stick's full tilt, and on the d-pad as on the arrow keys.
+const PK_GP_SPEED: f64 = 250.0
+const PK_GP_DPAD_SPEED: f64 = 140.0
+-- The response's share that rises linearly with the tilt, the rest rising with its square, so small tilts place the paddle finely.
+const PK_GP_FINE: f64 = 0.35
+-- In the menus the stick holds a direction from half its reach until it falls under three tenths of it.
+const PK_GP_ON: f64 = 0.5
+const PK_GP_OFF: f64 = 0.3
+-- Seconds a held direction waits before it repeats, and between its repeats.
+const PK_GP_DELAY: f64 = 0.4
+const PK_GP_REPEAT: f64 = 0.12
+
+-- The menu actions, each a bit of a mask as 1 << action: the four directions, Cross confirms, Circle goes back, Options pauses, Square erases.
+const PK_GP_NONE: u64 = 0
+const PK_GP_UP: u64 = 1
+const PK_GP_DOWN: u64 = 2
+const PK_GP_LEFT: u64 = 3
+const PK_GP_RIGHT: u64 = 4
+const PK_GP_OK: u64 = 5
+const PK_GP_BACK: u64 = 6
+const PK_GP_PAUSE: u64 = 7
+const PK_GP_ERASE: u64 = 8
+const PK_GP_ACTS: u64 = 9
+-- The keypad's slot of OK, the last.
+const PK_GP_OK_SLOT: u64 = 12
+
+-- Each pad: whether its state came, its buttons and left stick, the direction it holds in the menus and the stick's share of it, the seconds to its next repeat, and whether the direction is muted because it was held outside a menu.
+static pk_gp_known : [bool; 4]
+static pk_gp_held : [u64; 4]
+static pk_gp_lx : [i64; 4]
+static pk_gp_ly : [i64; 4]
+static pk_gp_dir : [u64; 4]
+static pk_gp_sdir : [u64; 4]
+static pk_gp_wait : [f64; 4]
+static pk_gp_mute : [bool; 4]
+-- One stick after its dead zone, from -1 to 1 with right and down positive, and the paddle's speed from every pad, x across and z towards the far end.
+static pk_gp_sx : f64
+static pk_gp_sy : f64
+static pk_gp_vx : f64
+static pk_gp_vz : f64
+-- A pad was used last, so the texts name its buttons; the key of JOIN's keypad under the pad's cursor.
+static pk_gp_shown : bool
+static pk_gp_key : u64 = PK_KEY_OK
+
+-- Forgets pad n as when it went away: nothing held, the stick at rest.
+proc pk_gp_drop(n: u64) in any
+    pk_gp_known[n] <- false
+    pk_gp_held[n] <- 0
+    pk_gp_lx[n] <- 0
+    pk_gp_ly[n] <- 0
+    pk_gp_dir[n] <- PK_GP_NONE
+    pk_gp_sdir[n] <- PK_GP_NONE
+    pk_gp_wait[n] <- 0.0
+    pk_gp_mute[n] <- false
+end
+
+-- Forgets every pad, as when the window loses the focus and their states stop coming.
+proc pk_gp_release() in any
+    for n in 0 .. PK_GP_PADS do pk_gp_drop(n) end
+end
+
+-- The stick's direction for the menus: the one held stays while its axis stays past PK_GP_OFF that way, else the axis tilted most past PK_GP_ON gives it.
+proc pk_gp_stick_dir(held: u64, x: i64, y: i64) -> u64 in any
+    reach = PAD_AXIS_MAX as f64
+    on = PK_GP_ON * reach
+    off = PK_GP_OFF * reach
+    fx = x as f64
+    fy = y as f64
+    if held == PK_GP_UP and fy <= -off then return held end
+    if held == PK_GP_DOWN and fy >= off then return held end
+    if held == PK_GP_LEFT and fx <= -off then return held end
+    if held == PK_GP_RIGHT and fx >= off then return held end
+    ax = pk_absf(fx)
+    ay = pk_absf(fy)
+    if ay >= ax and ay >= on then
+        if fy < 0.0 then return PK_GP_UP end
+        return PK_GP_DOWN
+    end
+    if ax >= on then
+        if fx < 0.0 then return PK_GP_LEFT end
+        return PK_GP_RIGHT
+    end
+    return PK_GP_NONE
+end
+
+-- The direction held: the d-pad's, up before down, left and right, else the stick's.
+proc pk_gp_dir_of(buttons: u64, stick: u64) -> u64 in any
+    if buttons & PAD_UP != 0 then return PK_GP_UP end
+    if buttons & PAD_DOWN != 0 then return PK_GP_DOWN end
+    if buttons & PAD_LEFT != 0 then return PK_GP_LEFT end
+    if buttons & PAD_RIGHT != 0 then return PK_GP_RIGHT end
+    return stick
+end
+
+-- Takes a pad's state from an EV_PAD's words a and b; the actions of the buttons just pressed and of a new direction as a mask, nothing for a pad's first state, and PAD_GONE forgets the pad.
+proc pk_gp_take(a: u64, b: u64) -> u64 in any
+    n = (a >> 40) & 0xFF
+    if n >= PK_GP_PADS then return 0 end
+    kind = (a >> 48) & 0xFF
+    if kind == PAD_GONE then
+        pk_gp_drop(n)
+        return 0
+    end
+    if kind != PAD_STATE then return 0 end
+    buttons = a & 0xFFFFFFFF
+    fresh = not pk_gp_known[n]
+    var was = pk_gp_held[n]
+    if fresh then was <- buttons end
+    pk_gp_known[n] <- true
+    pk_gp_held[n] <- buttons
+    pk_gp_lx[n] <- pad_axis(b, PAD_LX)
+    pk_gp_ly[n] <- pad_axis(b, PAD_LY)
+    down = buttons & ~was
+    var acts: u64 = 0
+    if down & PAD_SOUTH != 0 then acts <- acts | (1 << PK_GP_OK) end
+    if down & PAD_EAST != 0 then acts <- acts | (1 << PK_GP_BACK) end
+    if down & PAD_START != 0 then acts <- acts | (1 << PK_GP_PAUSE) end
+    if down & PAD_WEST != 0 then acts <- acts | (1 << PK_GP_ERASE) end
+    pk_gp_sdir[n] <- pk_gp_stick_dir(pk_gp_sdir[n], pk_gp_lx[n], pk_gp_ly[n])
+    d = pk_gp_dir_of(buttons, pk_gp_sdir[n])
+    if d != pk_gp_dir[n] then
+        pk_gp_dir[n] <- d
+        pk_gp_wait[n] <- PK_GP_DELAY
+        pk_gp_mute[n] <- fresh
+        if d != PK_GP_NONE and not fresh then acts <- acts | (1 << d) end
+    end
+    return acts
+end
+
+-- The repeats of the directions held after dt more seconds, as a mask; outside a menu a held direction is muted until it changes, so it does not run through the menu that opens.
+proc pk_gp_tick(dt: f64, menu: bool) -> u64 in any
+    var acts: u64 = 0
+    for n in 0 .. PK_GP_PADS do
+        d = pk_gp_dir[n]
+        if d == PK_GP_NONE then continue end
+        if not menu then pk_gp_mute[n] <- true end
+        if pk_gp_mute[n] then continue end
+        pk_gp_wait[n] <- pk_gp_wait[n] - dt
+        if pk_gp_wait[n] <= 0.0 then
+            pk_gp_wait[n] <- pk_gp_wait[n] + PK_GP_REPEAT
+            acts <- acts | (1 << d)
+        end
+    end
+    return acts
+end
+
+-- A stick's tilt into pk_gp_sx and pk_gp_sy: the round dead zone cut away and the rest scaled to reach 1 again, rising finely from 0.
+proc pk_gp_stick(x: i64, y: i64) in any
+    reach = PAD_AXIS_MAX as f64
+    fx = (x as f64) / reach
+    fy = (y as f64) / reach
+    m = float.sqrt(fx * fx + fy * fy)
+    pk_gp_sx <- 0.0
+    pk_gp_sy <- 0.0
+    if m <= PK_GP_DEAD then return end
+    s = (pk_minf(m, 1.0) - PK_GP_DEAD) / (1.0 - PK_GP_DEAD)
+    k = s * (PK_GP_FINE + (1.0 - PK_GP_FINE) * s)
+    pk_gp_sx <- fx / m * k
+    pk_gp_sy <- fy / m * k
+end
+
+-- The paddle's speed from every pad's stick and d-pad into pk_gp_vx and pk_gp_vz, in table units a second, 0 without a pad.
+proc pk_gp_motion() in any
+    var vx = 0.0
+    var vz = 0.0
+    for n in 0 .. PK_GP_PADS do
+        if not pk_gp_known[n] then continue end
+        pk_gp_stick(pk_gp_lx[n], pk_gp_ly[n])
+        vx <- vx + pk_gp_sx * PK_GP_SPEED
+        vz <- vz - pk_gp_sy * PK_GP_SPEED
+        b = pk_gp_held[n]
+        if b & PAD_RIGHT != 0 then vx <- vx + PK_GP_DPAD_SPEED end
+        if b & PAD_LEFT != 0 then vx <- vx - PK_GP_DPAD_SPEED end
+        if b & PAD_UP != 0 then vz <- vz + PK_GP_DPAD_SPEED end
+        if b & PAD_DOWN != 0 then vz <- vz - PK_GP_DPAD_SPEED end
+    end
+    pk_gp_vx <- vx
+    pk_gp_vz <- vz
+end
+
+-- Moves the player's paddle target by one tick at the pads' speed, kept in its half as by the mouse.
+proc pk_gp_steer() in any
+    pk_gp_motion()
+    if pk_gp_vx != 0.0 or pk_gp_vz != 0.0 then pk_pad_nudge(PK_NEAR, pk_gp_vx * PK_DT, pk_gp_vz * PK_DT) end
+end
+
+-- What a pad's action does on the screen shown: Circle nothing while a match runs, Options goes back as Esc only over a match, the rest as it is.
+proc pk_gp_act(act: u64, running: bool, over_match: bool) -> u64 in any
+    if act == PK_GP_BACK and running then return PK_GP_NONE end
+    if act == PK_GP_PAUSE then
+        if over_match then return PK_GP_BACK end
+        return PK_GP_NONE
+    end
+    return act
+end
+
+-- The keypad's key in slot s on cols columns, the reverse of pk_keypad_slot.
+proc pk_gp_slot_key(s: u64, cols: u64) -> u64 in any
+    if s <= 8 then return s + 1 end
+    if s == 11 then return PK_KEY_BACK end
+    if s >= PK_GP_OK_SLOT then return PK_KEY_OK end
+    if cols == 5 then
+        if s == 9 then return 0 end
+        return PK_KEY_DOT
+    end
+    if s == 9 then return PK_KEY_DOT end
+    return 0
+end
+
+-- The key a direction moves the keypad's cursor to from key k on cols columns: rows and columns wrap around, and OK spans three columns of the last row, left and entered from its middle.
+proc pk_gp_key_step(k: u64, act: u64, cols: u64) -> u64 in any
+    rows = PK_GP_OK_SLOT / cols + 1
+    ok_col = PK_GP_OK_SLOT % cols
+    s = pk_keypad_slot(k, cols)
+    var c = s % cols
+    var r = s / cols
+    if s == PK_GP_OK_SLOT then c <- ok_col + 1 end
+    if act == PK_GP_LEFT then
+        if s == PK_GP_OK_SLOT then c <- ok_col end
+        c <- (c + cols - 1) % cols
+    elif act == PK_GP_RIGHT then
+        if s == PK_GP_OK_SLOT then c <- ok_col + 2 end
+        c <- (c + 1) % cols
+    elif act == PK_GP_UP then
+        r <- (r + rows - 1) % rows
+    elif act == PK_GP_DOWN then
+        r <- (r + 1) % rows
+    end
+    var t = r * cols + c
+    if r == rows - 1 and c >= ok_col then t <- PK_GP_OK_SLOT end
+    return pk_gp_slot_key(t, cols)
+end

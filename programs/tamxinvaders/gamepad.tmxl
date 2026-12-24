@@ -1,0 +1,225 @@
+-- TamXInvaders with a gamepad (TamXOs 1.30.0): up to four pads as EV_PAD brings them, merged into one state with dead zones on the sticks, the left stick as the d-pad in the menus, the presses and their repeat, a run's input and the initials; it uses no services, so gamepad_test.tmxl can try it.
+
+const INV_GP_PADS: u64 = 4
+-- The share of a stick's reach that does nothing, and how far a trigger must be pulled to count as pressed.
+const INV_GP_DEAD: f64 = 0.22
+const INV_GP_PULL: i64 = PAD_AXIS_MAX * 3 / 10
+-- The left stick gives the menus a direction past the first share of its push when that axis leads, and takes it back below the second.
+const INV_GP_DIR_ON: f64 = 0.5
+const INV_GP_DIR_OFF: f64 = 0.3
+-- A direction held in the menus repeats after INV_GP_DELAY seconds, then every INV_GP_REPEAT.
+const INV_GP_DELAY: f64 = 0.4
+const INV_GP_REPEAT: f64 = 0.12
+-- Radians per second the left stick turns the ship at its rim, and the shoulders roll it.
+const INV_GP_TURN: f64 = 2.0
+const INV_GP_ROLL: f64 = 1.5
+const INV_GP_DIRS: u64 = PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT
+const INV_GP_FIRE: u64 = PAD_R2 | PAD_SOUTH
+const INV_GP_BLAST: u64 = PAD_L2 | PAD_WEST
+
+-- Each pad's words as its last EV_PAD gave them, whether it is there, and the pads that came since main.tmxl last looked, a bit each.
+static inv_gp_a : [u64; 4]
+static inv_gp_b : [u64; 4]
+static inv_gp_c : [u64; 4]
+static inv_gp_there : [bool; 4]
+static inv_gp_came : u64
+-- The merged state: the buttons held, with the left stick's directions as the d-pad's and triggers pulled far enough as L2 and R2, and the sticks after their dead zones from -1 to 1, right and down positive.
+static inv_gp_btn : u64
+static inv_gp_lx : f64
+static inv_gp_ly : f64
+static inv_gp_rx : f64
+static inv_gp_ry : f64
+-- The directions the left stick gives the menus.
+static inv_gp_sdirs : u64
+-- The directions held for the repeat, the seconds to its next step, and those held when the screen changed, which wait until they are let go.
+static inv_gp_held : u64
+static inv_gp_wait : f64
+static inv_gp_still : u64
+-- A pad was played last, so the screens name its buttons; the letter the pad offers at the next place of the initials.
+static inv_gp_used : bool
+static inv_gp_letter : u8
+
+-- v cut to -1 to 1.
+proc inv_gp_cut(v: f64) -> f64 in any
+    return inv_maxf(-1.0, inv_minf(1.0, v))
+end
+
+-- One axis of the left stick after its round dead zone, d along the axis and other across it as pad_axis reads them: 0 within INV_GP_DEAD of the reach, then rising from 0 to 1 at the rim.
+proc inv_gp_round(d: i64, other: i64) -> f64 in any
+    fd = d as f64
+    fo = other as f64
+    len = float.sqrt(fd * fd + fo * fo)
+    reach = PAD_AXIS_MAX as f64
+    dead = reach * INV_GP_DEAD
+    if len <= dead then return 0.0 end
+    k = inv_minf(1.0, (len - dead) / (reach - dead))
+    return fd / len * k
+end
+
+-- One axis of the right stick after a dead zone of its own, so the throttle and the slide do not move each other: 0 within INV_GP_DEAD of the reach, then from 0 to 1 at the rim with v's sign.
+proc inv_gp_dead(v: i64) -> f64 in any
+    reach = PAD_AXIS_MAX as f64
+    dead = reach * INV_GP_DEAD
+    a = inv_absf(v as f64)
+    if a <= dead then return 0.0 end
+    k = inv_minf(1.0, (a - dead) / (reach - dead))
+    if v < 0 then return -k end
+    return k
+end
+
+-- Whether an axis of the left stick at v, the other at other, gives the menus its direction, was telling whether it did before.
+proc inv_gp_dir_on(v: f64, other: f64, was: bool) -> bool in any
+    a = inv_absf(v)
+    if was then return a > INV_GP_DIR_OFF end
+    return a > INV_GP_DIR_ON and a > inv_absf(other)
+end
+
+-- The left stick at x and y as the d-pad's bits for the menus, was the bits it gave before.
+proc inv_gp_stick_dirs(x: f64, y: f64, was: u64) -> u64 in any
+    var d: u64 = 0
+    if inv_gp_dir_on(x, y, was & (PAD_LEFT | PAD_RIGHT) != 0) then
+        if x < 0.0 then d <- d | PAD_LEFT else d <- d | PAD_RIGHT end
+    end
+    if inv_gp_dir_on(y, x, was & (PAD_UP | PAD_DOWN) != 0) then
+        if y < 0.0 then d <- d | PAD_UP else d <- d | PAD_DOWN end
+    end
+    return d
+end
+
+-- Makes the merged state of all pads anew; the buttons that went down with it.
+proc inv_gp_merge() -> u64 in any
+    var btn: u64 = 0
+    var lx = 0.0
+    var ly = 0.0
+    var rx = 0.0
+    var ry = 0.0
+    for n in 0 .. INV_GP_PADS do
+        b = inv_gp_b[n]
+        c = inv_gp_c[n]
+        var held = inv_gp_a[n] & 0xFFFFFFFF
+        if pad_axis(c, PAD_L2_AXIS) >= INV_GP_PULL then held <- held | PAD_L2 end
+        if pad_axis(c, PAD_R2_AXIS) >= INV_GP_PULL then held <- held | PAD_R2 end
+        btn <- btn | held
+        lx <- lx + inv_gp_round(pad_axis(b, PAD_LX), pad_axis(b, PAD_LY))
+        ly <- ly + inv_gp_round(pad_axis(b, PAD_LY), pad_axis(b, PAD_LX))
+        rx <- rx + inv_gp_dead(pad_axis(b, PAD_RX))
+        ry <- ry + inv_gp_dead(pad_axis(b, PAD_RY))
+    end
+    inv_gp_lx <- inv_gp_cut(lx)
+    inv_gp_ly <- inv_gp_cut(ly)
+    inv_gp_rx <- inv_gp_cut(rx)
+    inv_gp_ry <- inv_gp_cut(ry)
+    inv_gp_sdirs <- inv_gp_stick_dirs(inv_gp_lx, inv_gp_ly, inv_gp_sdirs)
+    btn <- btn | inv_gp_sdirs
+    pressed = btn & ~inv_gp_btn
+    inv_gp_btn <- btn
+    if pressed & INV_GP_DIRS != 0 then
+        inv_gp_still <- inv_gp_still & ~pressed
+        inv_gp_held <- btn & INV_GP_DIRS & ~inv_gp_still
+        inv_gp_wait <- INV_GP_DELAY
+    end
+    if pressed != 0 or inv_gp_lx != 0.0 or inv_gp_ly != 0.0 or inv_gp_rx != 0.0 or inv_gp_ry != 0.0 then inv_gp_used <- true end
+    return pressed
+end
+
+-- Takes one EV_PAD event with its words a, b and c: keeps the pad's state, or forgets it when the pad went away, and merges anew; the buttons that went down.
+proc inv_gp_take(a: u64, b: u64, c: u64) -> u64 in any
+    n = (a >> 40) & 0xFF
+    if n >= INV_GP_PADS then return 0 end
+    if (a >> 48) & 0xFF == PAD_STATE then
+        if not inv_gp_there[n] then inv_gp_came <- inv_gp_came | (1 << n) end
+        inv_gp_there[n] <- true
+        inv_gp_a[n] <- a
+        inv_gp_b[n] <- b
+        inv_gp_c[n] <- c
+    else
+        inv_gp_there[n] <- false
+        inv_gp_a[n] <- 0
+        inv_gp_b[n] <- 0
+        inv_gp_c[n] <- 0
+    end
+    return inv_gp_merge()
+end
+
+-- Lets every button and stick go, as when the window loses the focus; the pads stay known, and their state comes again with the focus.
+proc inv_gp_clear() in any
+    for n in 0 .. INV_GP_PADS do
+        inv_gp_a[n] <- 0
+        inv_gp_b[n] <- 0
+        inv_gp_c[n] <- 0
+    end
+    inv_gp_merge()
+    inv_gp_held <- 0
+    inv_gp_still <- 0
+end
+
+-- Holds back the repeat of the directions held now, as when a run pauses with the left stick pushed.
+proc inv_gp_settle() in any
+    inv_gp_still <- inv_gp_btn & INV_GP_DIRS
+    inv_gp_held <- 0
+end
+
+-- The directions held that repeat in a tick of dt: the first time INV_GP_DELAY after the press, then every INV_GP_REPEAT.
+proc inv_gp_repeat(dt: f64) -> u64 in any
+    inv_gp_still <- inv_gp_still & inv_gp_btn
+    d = inv_gp_btn & INV_GP_DIRS & ~inv_gp_still
+    if d == 0 or d != inv_gp_held then
+        inv_gp_held <- d
+        inv_gp_wait <- INV_GP_DELAY
+        return 0
+    end
+    inv_gp_wait <- inv_gp_wait - dt
+    if inv_gp_wait > 0.0 then return 0 end
+    inv_gp_wait <- inv_gp_wait + INV_GP_REPEAT
+    return d
+end
+
+-- The right stick moves the throttle as W and S do at its rim: up raises it, down lowers it, and it stays where the stick left it.
+proc inv_gp_throttle(dt: f64) in any
+    if inv_gp_ry == 0.0 then return end
+    inv_throttle <- inv_maxf(INV_THROTTLE_MIN, inv_minf(1.0, inv_throttle - inv_gp_ry * INV_THROTTLE_RATE * dt))
+end
+
+-- Adds what the pads hold to a run's tick: the left stick turns the ship by turn at its rim, the right stick slides it, L1 and R1 roll it by roll, R2 or Cross fire the cannons and L2 or Square the blaster.
+proc inv_gp_input(i: @InvInput, turn: f64, roll: f64) in any
+    i.yaw <- i.yaw + inv_gp_lx * turn
+    i.pitch <- i.pitch - inv_gp_ly * turn
+    i.strafe <- inv_gp_cut(i.strafe + inv_gp_rx)
+    if inv_gp_btn & PAD_R1 != 0 then i.roll <- i.roll + roll end
+    if inv_gp_btn & PAD_L1 != 0 then i.roll <- i.roll - roll end
+    if inv_gp_btn & INV_GP_FIRE != 0 then i.fire <- true end
+    if inv_gp_btn & INV_GP_BLAST != 0 then i.blast <- true end
+end
+
+-- Sets the offered letter at the next place of the initials and offers A at the one after.
+proc inv_gp_place(name: @u8, n: @u64) in any
+    name[n^] <- inv_gp_letter
+    n^ <- n^ + 1
+    inv_gp_letter <- 'A'
+end
+
+-- What the presses p do to the initials at name with n^ letters set: up and down change the offered letter, right or Cross set it, left or Circle take the last one back to change it, Options sets it and ends; whether the initials are done, by Cross on the third letter or after it, or by Options.
+proc inv_gp_name(p: u64, name: @u8, n: @u64) -> bool in any
+    if p & PAD_UP != 0 then
+        if inv_gp_letter >= 'Z' then inv_gp_letter <- 'A' else inv_gp_letter <- inv_gp_letter + 1 end
+    elif p & PAD_DOWN != 0 then
+        if inv_gp_letter <= 'A' then inv_gp_letter <- 'Z' else inv_gp_letter <- inv_gp_letter - 1 end
+    end
+    if p & (PAD_LEFT | PAD_EAST) != 0 then
+        if n^ > 0 then
+            n^ <- n^ - 1
+            inv_gp_letter <- name[n^]
+        end
+        return false
+    end
+    if p & PAD_START != 0 then
+        if n^ < 3 then inv_gp_place(name, n) end
+        return true
+    end
+    if p & PAD_SOUTH != 0 then
+        if n^ < 3 then inv_gp_place(name, n) end
+        return n^ == 3
+    end
+    if p & PAD_RIGHT != 0 and n^ < 3 then inv_gp_place(name, n) end
+    return false
+end

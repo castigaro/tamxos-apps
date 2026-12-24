@@ -1,6 +1,6 @@
 # TamX Puck
 
-Air-Hockey für TamXOs ab 1.25.0, in einer schwebenden Arena seiner
+Air-Hockey für TamXOs, in einer schwebenden Arena seiner
 eigenen Sci-Fi-Welt: ein Tisch, der im All schwebt, und sechs Gegner
 von anderen Welten, jeder mit eigenem Himmel, eigener Musik, eigenem
 Tisch und eigener Spezialaktion, oder ein Duell zweier Spieler über das
@@ -10,8 +10,9 @@ Englisch: [tamxpuck.md](../tamxpuck.md).
 
 ## Installieren
 
-Das Spiel braucht TamXOs ab 1.25.0; `version` in einer Shell nennt das
-laufende. Sonst braucht es nichts. Für ein Duell stehen beide Rechner
+Das Spiel braucht TamXOs ab 1.30.0, das Programmen Gamepads brachte;
+`version` in einer Shell nennt das laufende. Sonst braucht es nichts;
+ein Gamepad ist freiwillig. Für ein Duell stehen beide Rechner
 im selben Netz und erreichen einander über TCP-Port 7300; ein TamXOs in
 Docker ist von außen nur über den Port erreichbar, den sein Container
 auf 7300 weiterleitet.
@@ -78,6 +79,27 @@ anderen drei dazu. Wer alle sechs besiegt, ist Champion der Arena.
 | Esc | Pause mit Menü; die Maus ist wieder frei |
 | `M` | schaltet die Musik in den Menüs stumm oder gibt ihr die Lautstärke zurück |
 | F11 | Vollbild an und aus |
+
+Auch ein Gamepad spielt, etwa ein DualShock 4 oder ein Nachbau, den
+TamXOs über Bluetooth gekoppelt hat, neben Maus, Tasten und Fingern:
+
+| Gamepad | Im Match | Sonst |
+| --- | --- | --- |
+| linker Stick | bewegt deinen Schläger, umso schneller, je weiter er geneigt ist; etwa ein Fünftel seines Wegs um die Mitte tut nichts | bewegt die Wahl in den Menüs und der Liste wie die Pfeile, immer wieder, solange er gehalten wird |
+| Steuerkreuz | bewegt den Schläger wie die Pfeiltasten | wie der linke Stick |
+| Kreuz | – | wählt, wie Enter |
+| Kreis | – | geht zurück, wie Esc |
+| Options | pausiert; im Duell fragt es LEAVE DUEL? | setzt die Pause fort und geht von LEAVE DUEL? zurück |
+| Quadrat | – | nimmt das letzte Zeichen einer Adresse zurück |
+
+Links und rechts drehen MUSIC und EFFECTS, schalten die JUKEBOX und die
+STAGE des Duells weiter, wie die Pfeile. Sobald ein Pad benutzt wurde,
+nennen die Hilfe unten und die Hinweise seine Knöpfe, bis wieder eine
+Taste, ein Klick oder ein Finger kommt. Ein Pad wirkt nur, solange das
+Fenster des Spiels vorn liegt; bis zu vier Pads bewegen denselben
+Schläger. Das Log nennt ein Pad, wenn sein Zustand kommt,
+`tamxpuck: pad <n>`, wieder jedes Mal, wenn das Fenster nach vorn
+kommt, und `tamxpuck: pad gone <n>`, wenn es gegangen ist.
 
 ### Arena und klassisch
 
@@ -146,28 +168,32 @@ Menü des Duells:
 - **Gastgeber und Gast.** Der Gastgeber spielt das Match auf seinem
   Tisch; der Gast schickt seinen Schläger und zeigt den Tisch des
   Gastgebers gedreht, sodass jeder sein eigenes Ende vorn sieht. HOST
-  zeigt `HOSTING ON <adresse> PORT 7300`; Esc oder ein Klick oder
-  Tippen auf CANCEL bricht ab, wie beim Beitreten. Sobald ein Gast
+  zeigt `HOSTING ON <adresse> PORT 7300`; Esc, der Kreis eines Pads
+  oder ein Klick oder Tippen auf CANCEL bricht ab, wie beim Beitreten. Sobald ein Gast
   beigetreten ist, hört der Gastgeber nicht mehr zu, und ein dritter
   wird abgewiesen.
 - **Die Adresse.** JOIN bietet die zuletzt genutzte Adresse an, im
   Fortschritt gespeichert; die erste getippte Taste ersetzt sie. Die
   Ziffern beider Tastenreihen, der Punkt und die Rücktaste bearbeiten
   sie, Enter tritt bei, Esc geht zurück; ein Ziffernblock für Finger
-  und Maus hat 0 bis 9, den Punkt, `<` und OK. Eine Adresse, die nicht
-  aus vier Zahlen von 0 bis 255 besteht, blinkt rot.
+  und Maus hat 0 bis 9, den Punkt, `<` und OK. Ein Pad bewegt einen
+  gelben Zeiger über den Ziffernblock, der auf OK beginnt, sodass Kreuz
+  sofort der angebotenen Adresse beitritt; Kreuz drückt die Taste unter
+  dem Zeiger, Quadrat nimmt ein Zeichen zurück und Kreis geht zurück.
+  Eine Adresse, die nicht aus vier Zahlen von 0 bis 255 besteht, blinkt
+  rot.
 - **Das Match.** MODE und STAGE des Gastgebers gelten für beide. In der
   Arena liegen Dinge auf dem Tisch, aber niemand macht eine
   Spezialaktion, keine Figur steht hinter dem Tisch, und der Stand
   lautet YOU gegen RIVAL, der Schläger des Rivalen in Orange. Wer
   zuerst 7 Tore hat, gewinnt.
-- **Keine Pause.** Ein Duell kann nicht einseitig anhalten: Esc oder II
-  fragt LEAVE DUEL? mit LEAVE und BACK, während das Match weiterläuft
+- **Keine Pause.** Ein Duell kann nicht einseitig anhalten: Esc, II oder
+  Options eines Pads fragt LEAVE DUEL? mit LEAVE und BACK, während das Match weiterläuft
   und die Maus frei ist; ein Fenster, das den Fokus verliert, spielt
   weiter.
-- **Revanche.** Nach dem Match wünscht Enter oder ein Tippen das
+- **Revanche.** Nach dem Match wünscht Enter, Kreuz oder ein Tippen das
   nächste, das beginnt, sobald beide es wünschen; bis dahin steht
-  `WAITING FOR THE RIVAL` da. Esc verlässt das Duell.
+  `WAITING FOR THE RIVAL` da. Esc oder Kreis verlässt das Duell.
 - **Der kleine Vorteil des Gastgebers.** Der Gastgeber sieht den Tisch,
   wie es geschieht; der Gast zeigt ihn eine Umlaufzeit und 33 ms später,
   damit das Bild ruhig läuft. Sein eigener Schläger folgt seiner Maus
@@ -221,10 +247,12 @@ in `log <id>`:
 | `net.tmxl` | das Protokoll des Duells: die Sätze, den Stand des Gastgebers als Momentaufnahme, den Leser des Bytestroms, die gedrehte Sicht des Gasts; ohne Dienste |
 | `duel.tmxl` | die Sitzung des Duells: das Match des Gastgebers, die weiche Sicht des Gasts, Handschlag, Revanche, Fristen, die getippte Adresse; ohne Dienste |
 | `touch.tmxl` | einen Finger am Schläger und den Pausenknopf |
+| `gamepad.tmxl` | die Gamepads: Drücke als Flanken, die Totzone des Sticks, das Tempo des Schlägers, die Richtungen der Menüs mit ihren Wiederholungen, den Zeiger des Ziffernblocks; ohne Dienste |
 | `layout.tmxl` | die Plätze des Titels, der Menüs, der Liste, des Stands, des Pausenknopfs und des Ziffernblocks für jedes Fenster |
 | `sound.tmxl` | die Geräusche des Tisches und die Effekte aus Code, die fünf FM-Stücke und die Lautstärken |
-| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Zustände und Bildschirme, die Sockets des Duells, die Fortschrittsdatei |
+| `main.tmxl` | das Fenster, Rohtasten und Rohmaus, Finger, Gamepads, Zustände und Bildschirme, die Sockets des Duells, die Fortschrittsdatei |
 | `puck_test.tmxl` | den Host-Test |
+| `pad_test.tmxl` | den Host-Test des Gamepads |
 | `icon.ppm` | das Bild des Spiels für seine Verknüpfung, 30 × 30 |
 | `app.txt` | Name, Version und das TamXOs, das es braucht |
 
@@ -348,8 +376,8 @@ in `log <id>`:
 ### Das Duell
 
 - Der Gastgeber spielt das Match auf seinem Tisch wie gegen einen
-  Gegner, mit seinem eigenen Schläger von Maus, Tasten, Finger oder
-  seinem Bot und dem Schläger des Gasts, der auf das zuletzt geschickte
+  Gegner, mit seinem eigenen Schläger von Maus, Tasten, Finger, Gamepad
+  oder seinem Bot und dem Schläger des Gasts, der auf das zuletzt geschickte
   Ziel des Gasts zufährt, gedreht (`pk_duel_host_tick`).
   Spezialaktionen sind aus (`pk_moves_on`); die Tore eines Duells
   setzen `pk_to_win`.
@@ -378,6 +406,36 @@ in `log <id>`:
   wenige Millisekunden bevor das Bild sie zeigt.
 - Die Umlaufzeit ist die Zeit des Gasts in seinem INPUT, die der
   nächste STATE des Gastgebers zurückgibt.
+
+### Das Gamepad
+
+- Das Spiel fragt mit `sys_pad` nach den Pads, sobald sein Fenster
+  offen ist. Jedes `EV_PAD` trägt den ganzen Zustand eines Pads, also
+  findet `pk_gp_take` die eben gedrückten Knöpfe gegen den Zustand
+  davor; der erste Zustand eines Pads, auch wenn das Fenster wieder nach
+  vorn kommt, drückt nichts, damit ein Knopf, der von anderswo noch
+  gehalten wird, nicht wirkt. `PAD_GONE` und ein Fenster, das den Fokus
+  verliert, lassen alles eines Pads los.
+- Der linke Stick hat eine runde Totzone von 22 % seines Wegs; der Rest
+  ist so gestreckt, dass er wieder 1 erreicht, und steigt teils mit der
+  Neigung, teils mit ihrem Quadrat, damit kleine Neigungen den Schläger
+  fein setzen (`pk_gp_stick`). Volle Neigung bewegt das Ziel des
+  Schlägers 250 Einheiten je Sekunde, das Steuerkreuz 140 wie die
+  Pfeiltasten; `pk_gp_steer` gibt das nach Maus und Tasten auf das Ziel,
+  sodass die Grenzen des Tisches und das Höchsttempo des Schlägers wie
+  für sie gelten. Die Gegner, das Match im Titel, der Bot eines Duells
+  und die Blindläufe lesen die Pads nie.
+- In den Menüs hält der Stick eine Richtung ab der Hälfte seines Wegs,
+  bis er unter drei Zehntel fällt, das Steuerkreuz vor ihm; eine
+  Richtung wirkt einmal, wenn sie kommt, und wiederholt sich nach 0,4 s
+  alle 0,12 s (`pk_gp_tick`). Eine Richtung, die im Match gehalten wird,
+  bleibt stumm, bis sie losgelassen wird, damit sie nicht durch die
+  Pause läuft, die sich öffnet.
+- Die Aktionen werden zu Drücken der Pfeile, von Enter und Esc
+  (`pk_key_press`), also tut ein Menü mit einem Pad, was es mit den
+  Tasten tut; Kreis schweigt im Match, und Options wirkt nur über einem
+  (`pk_gp_act`). Auf dem Ziffernblock von JOIN bewegen die Richtungen
+  seinen Zeiger (`pk_gp_key_step`).
 
 ### Tests
 
@@ -426,3 +484,13 @@ während ein blinder Gast beitritt; jede Seite muss dasselbe Match
 loggen. Mit `-Peer <adresse>` kopiert es das Spiel auch auf eine
 andere Maschine und lässt einen blinden Gast von `tamxos-next` gegen
 einen blinden Gastgeber dort spielen.
+
+`pad_test.tmxl` prüft das Gamepad: die Totzone des Sticks, seine
+Antwort von 0 bis 1 auch auf der Diagonale, das Tempo des Schlägers von
+Sticks und Steuerkreuzen zweier Pads und sein Ziel, das an den Rändern
+seiner Hälfte gehalten wird, Drücke als Flanken mit dem ersten Zustand
+eines Pads und `PAD_GONE`, die Hysterese des Sticks als Richtung, die
+Wiederholungen und ihr Stummschalten, was Kreis und Options über einem
+Match tun, den Zeiger auf beiden Ziffernblöcken, die Hilfe des Pads auf
+jedem Fenster und ein Match zweier Gegner, das mit gehaltenem Pad
+gleich läuft.

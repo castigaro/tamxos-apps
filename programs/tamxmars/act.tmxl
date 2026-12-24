@@ -87,9 +87,11 @@ proc mr_page_make(w: @MrWorld) in any
     else
     end
     if mr_page != MR_PG_PLAY then mr_pick_hold() end
-    -- Which keys turn the pages, at the window's foot where there is room under the sheet.
+    -- Which keys or buttons turn the pages, at the window's foot where there is room under the sheet.
     u = mr_u_now()
-    if mr_show and not mr_touch_on and (mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) and mr_help_room(mr_ow, mr_oh, u) > 20 and mr_sht.y + mr_sht.h + 14 < mr_oh then mr_write_mid((mr_ow / 2) as i64, mr_oh as i64 - 12, MR_W_PRESS_KEYS, 1, MR_C_TEXT, 220) end
+    var press = MR_W_PRESS_KEYS
+    if mr_pad_on then press <- MR_W_PRESS_PAD end
+    if mr_show and not mr_touch_on and (mr_page == MR_PG_LAB or mr_page == MR_PG_NOTES) and mr_help_room(mr_ow, mr_oh, u) > 20 and mr_sht.y + mr_sht.h + 14 < mr_oh then mr_write_mid((mr_ow / 2) as i64, mr_oh as i64 - 12, press, 1, MR_C_TEXT, 220) end
 end
 
 -- A house just finished, seen without the page over it.
@@ -442,6 +444,12 @@ proc mr_page_key(w: @MrWorld, code: u64, down: bool) in any
         if mr_pick_act == MR_A_ITEM and not (mr_page == MR_PG_NOTES and mr_note_tab == MR_NO_MAP) then mr_item_take(mr_pick_arg) end
         if mr_pick_act == MR_A_MAT or mr_pick_act == MR_A_PART or mr_pick_act == MR_A_NAME or mr_pick_act == MR_A_SUIT then mr_act(w, mr_pick_act, mr_pick_arg, true) end
     end
+end
+
+-- Enter on the name page, from the keyboard or a pad: with a name it begins, without one it presses what is picked.
+proc mr_name_enter(w: @MrWorld) in any
+    if mr_page_t < MR_PAGE_WAIT then return end
+    if mr_typed_n > 0 then mr_act(w, MR_A_BEGIN, 0, true) else mr_field_press(w, mr_field_picked(), true) end
 end
 
 -- A letter typed for the rover's name, 8 for the one that takes the last away.

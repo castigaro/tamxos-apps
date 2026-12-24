@@ -1,6 +1,6 @@
 # TamX Puck
 
-Air hockey for TamXOs 1.25.0 and later, in a floating arena of its own
+Air hockey for TamXOs, in a floating arena of its own
 sci-fi world: a table that hovers in space and six opponents from
 other worlds, each with its own sky, music, table and special move, or
 a duel of two players over the network. Decisions: [ADR
@@ -9,8 +9,9 @@ for the duel. German: [de/tamxpuck.md](de/tamxpuck.md).
 
 ## Installing
 
-The game needs TamXOs 1.25.0 or later; `version` in a shell names the
-running one. It needs nothing else. For a duel both machines are in
+The game needs TamXOs 1.30.0 or later, which brought gamepads to
+programs; `version` in a shell names the running one. It needs nothing
+else; a gamepad is optional. For a duel both machines are in
 the same network and reach each other on TCP port 7300; a TamXOs in
 Docker is reached from outside only on the port its container forwards
 to 7300.
@@ -77,6 +78,27 @@ three arrive. Beat all six and you are the champion of the arena.
 | `M` | silences the music in the menus, or gives its volume back |
 | F11 | full screen on and off |
 
+A gamepad plays too, such as a DualShock 4 or a clone of it that
+TamXOs has paired over Bluetooth, beside the mouse, the keys and the
+fingers:
+
+| Gamepad | In a match | Elsewhere |
+| --- | --- | --- |
+| left stick | moves your paddle, the faster the further it is tilted; about a fifth of its way around the middle does nothing | moves the choice of the menus and the list as the arrows do, again and again while held |
+| d-pad | moves the paddle as the arrow keys do | as the left stick |
+| Cross | – | chooses, as Enter |
+| Circle | – | goes back, as Esc |
+| Options | pauses; in a duel asks LEAVE DUEL? | resumes from the pause, and goes back from LEAVE DUEL? |
+| Square | – | takes the last character of an address back |
+
+Left and right turn MUSIC and EFFECTS, step the JUKEBOX and the duel's
+STAGE, as the arrows do. Once a pad was used, the help at the bottom
+and the hints name its buttons, until a key, a click or a finger comes
+again. A pad acts only while the game's window is on top; up to four
+pads move the same paddle. The log names a pad when its state comes,
+`tamxpuck: pad <n>`, again whenever the window comes on top, and
+`tamxpuck: pad gone <n>` when it went away.
+
 ### Arena and classic
 
 The title's MODE chooses between the arena, the default, and the
@@ -139,24 +161,27 @@ two windows of one machine. DUEL in the title opens the duel's menu:
 - **Host and guest.** The host plays the match on its table; the guest
   sends its paddle and shows the host's table turned round, so that
   each sees their own end in front. HOST shows `HOSTING ON <address>
-  PORT 7300`; Esc or a click or tap on CANCEL goes back, as
-  while joining. Once a guest joined, the host
+  PORT 7300`; Esc, a pad's Circle or a click or tap on CANCEL goes
+  back, as while joining. Once a guest joined, the host
   stops listening, and a third one is refused.
 - **The address.** JOIN offers the last address joined, kept with the
   progress; the first key typed replaces it. Digits of either key row,
   the dot and Backspace edit it, Enter joins, Esc goes back; a keypad
-  for fingers and the mouse has 0 to 9, the dot, `<` and OK. An
+  for fingers and the mouse has 0 to 9, the dot, `<` and OK. A pad
+  moves a yellow cursor over the keypad, starting on OK, so that Cross
+  joins the address offered at once; Cross presses the key under the
+  cursor, Square takes a character back and Circle goes back. An
   address that is not four numbers from 0 to 255 blinks red.
 - **The match.** The host's MODE and STAGE hold for both. Things lie on
   the table in the arena, but nobody makes a special move, no figure
   stands behind the table, and the score reads YOU against RIVAL, the
   rival's paddle in orange. The first to 7 goals wins.
-- **No pause.** A duel cannot stop on one side: Esc or II asks LEAVE
-  DUEL? with LEAVE and BACK while the match runs on and the mouse is
+- **No pause.** A duel cannot stop on one side: Esc, II or a pad's
+  Options asks LEAVE DUEL? with LEAVE and BACK while the match runs on and the mouse is
   free; a window that loses the focus plays on.
-- **Rematch.** After the match Enter or a tap asks for the next one,
-  which begins once both asked; `WAITING FOR THE RIVAL` shows until
-  then. Esc leaves.
+- **Rematch.** After the match Enter, Cross or a tap asks for the next
+  one, which begins once both asked; `WAITING FOR THE RIVAL` shows
+  until then. Esc or Circle leaves.
 - **The host's small advantage.** The host sees the table as it
   happens; the guest shows it a round trip and 33 ms later, so that the
   picture runs smoothly. The guest's own paddle follows its mouse at
@@ -209,10 +234,12 @@ from 1 to 7 shortens a match, for tests. A duel writes these lines into
 | `net.tmxl` | the duel's protocol: the records, the host's state as a snapshot, the reader of the byte stream, the guest's view turned round; no services |
 | `duel.tmxl` | the duel's session: the host's match, the guest's smooth view, handshake, rematch, deadlines, the address typed; no services |
 | `touch.tmxl` | a finger on the paddle and the pause button |
+| `gamepad.tmxl` | the gamepads: presses as edges, the stick's dead zone, the paddle's speed, the directions of the menus with their repeats, the keypad's cursor; no services |
 | `layout.tmxl` | the places of the title, the menus, the list, the score, the pause button and the keypad for any window |
 | `sound.tmxl` | the table's sounds and the effects made in code, the five FM pieces and the volumes |
-| `main.tmxl` | the window, raw keys and mouse, fingers, states and screens, the duel's sockets, the progress file |
+| `main.tmxl` | the window, raw keys and mouse, fingers, gamepads, states and screens, the duel's sockets, the progress file |
 | `puck_test.tmxl` | the host test |
+| `pad_test.tmxl` | the host test of the gamepad |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
 | `app.txt` | name, version and the TamXOs it needs |
 
@@ -323,7 +350,8 @@ from 1 to 7 shortens a match, for tests. A duel writes these lines into
 ### The duel
 
 - The host plays the match on its table as against an opponent, with
-  its own paddle from the mouse, the keys, a finger or its bot, and
+  its own paddle from the mouse, the keys, a finger, a gamepad or its
+  bot, and
   the guest's paddle moving towards the last target the guest sent,
   turned round (`pk_duel_host_tick`). Special moves are off
   (`pk_moves_on`); a duel's goals set `pk_to_win`.
@@ -349,6 +377,33 @@ from 1 to 7 shortens a match, for tests. A duel writes these lines into
   before the picture shows them.
 - The round trip is the guest's time in its INPUT, echoed by the
   host's next STATE.
+
+### The gamepad
+
+- The game asks for the pads with `sys_pad` once its window is open.
+  Every `EV_PAD` carries a pad's whole state, so `pk_gp_take` finds
+  the buttons just pressed against the state before; a pad's first
+  state, also when the window comes on top again, presses nothing, so
+  a button still held from elsewhere does not act. `PAD_GONE` and a
+  window that loses the focus let everything of a pad go.
+- The left stick has a round dead zone of 22 % of its reach; the rest
+  is scaled to reach 1 again, rising partly with the tilt and partly
+  with its square, so that small tilts place the paddle finely
+  (`pk_gp_stick`). Full tilt moves the paddle's target 250 units a
+  second, the d-pad 140 as the arrow keys; `pk_gp_steer` adds that to
+  the target after the mouse and the keys, so the table's limits and
+  the paddle's own top speed hold as for them. The opponents, the
+  title's match, a duel's bot and the blind runs never read the pads.
+- In the menus the stick holds a direction from half its reach until
+  it falls under three tenths, the d-pad before it; a direction acts
+  once when it comes and repeats after 0.4 s every 0.12 s
+  (`pk_gp_tick`). A direction held during a match stays muted until it
+  is let go, so it does not run through the pause that opens.
+- The actions become the presses of the arrows, Enter and Esc
+  (`pk_key_press`), so a menu does with a pad what it does with the
+  keys; Circle is silent during a match and Options acts only over one
+  (`pk_gp_act`). On JOIN's keypad the directions move its cursor
+  (`pk_gp_key_step`).
 
 ### Tests
 
@@ -393,3 +448,12 @@ and the window hosts with its bot while a blind guest joins; each side
 must log the same match. With `-Peer <address>` it also copies the
 game to another machine and plays a blind guest from `tamxos-next`
 against a blind host there.
+
+`pad_test.tmxl` checks the gamepad: the stick's dead zone, its
+response from 0 to 1 also on the diagonal, the paddle's speed from the
+sticks and d-pads of two pads and its target held at the edges of its
+half, presses as edges with a pad's first state and `PAD_GONE`, the
+stick's hysteresis as a direction, the repeats and their muting, what
+Circle and Options do over a match, the keypad's cursor on both
+keypads, the pad's help on every window, and a match of two opponents
+that runs the same with a pad held.

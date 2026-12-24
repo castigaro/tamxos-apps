@@ -628,7 +628,7 @@ end
 
 proc mr_help_lines() in any
     u = mr_u_now()
-    if mr_help_room(mr_ow, mr_oh, u) < 20 or mr_touch_on or not mr_show then return end
+    if mr_help_room(mr_ow, mr_oh, u) < 20 or mr_touch_on or mr_pad_on or not mr_show then return end
     mid = (mr_ow / 2) as i64
     mr_write_mid(mid, mr_oh as i64 - 30, MR_W_KEYS_1, 1, MR_C_TEXT, 230)
     mr_write_mid(mid, mr_oh as i64 - 16, MR_W_KEYS_2, 1, MR_C_TEXT, 230)

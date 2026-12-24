@@ -6,19 +6,19 @@ kleinen Basis, einem Labor, einem Kaffee, der noch warm ist, und einem
 Rover, der gern einen Namen hätte. Was da draußen liegt, kann dir
 niemand sagen. Du musst schon selbst nachsehen.
 
-TamX Mars ist ein ruhiges 3D-Spiel für TamXOs ab 1.28.0: Zu Fuß und mit
-dem Rover erkundest du das Land, sammelst, was dir begegnet, findest im
-Labor heraus, was sich daraus machen lässt, und baust eine Station aus
-dem, was der Mars hergibt. Nichts jagt dich, nichts geht verloren, und
-keine falsche Entscheidung lauert. Ein Tag dauert etwa so lange wie eine
-Tasse Kaffee und noch ein bisschen. Jede Welt wächst aus einer Zahl,
-deine gehört also nur dir. Entscheidungen:
+TamX Mars ist ein ruhiges 3D-Spiel für TamXOs: Zu Fuß und mit dem Rover
+erkundest du das Land, sammelst, was dir begegnet, findest im Labor
+heraus, was sich daraus machen lässt, und baust eine Station aus dem,
+was der Mars hergibt. Nichts jagt dich, nichts geht verloren, und keine
+falsche Entscheidung lauert. Ein Tag dauert etwa so lange wie eine Tasse
+Kaffee und noch ein bisschen. Jede Welt wächst aus einer Zahl, deine
+gehört also nur dir. Entscheidungen:
 [ADR 0006](../decisions/0006-tamx-mars.md). Englisch:
 [tamxmars.md](../tamxmars.md).
 
 ## Installieren
 
-Das Spiel braucht TamXOs 1.28.0 oder neuer; `version` in einer Shell
+Das Spiel braucht TamXOs 1.30.0 oder neuer; `version` in einer Shell
 nennt das laufende. Sonst braucht es nichts, kein Netz und keine
 Grafikkarte.
 
@@ -141,6 +141,39 @@ benutzen, springen, scannen und rufen den Rover, und im Buch oben stecken
 die Karte und die Notizen. Auf den Seiten wählt ein Tipp. Es spielt sich
 hochkant und quer.
 
+### Gamepad
+
+Ein Gamepad, das mit TamXOs verbunden ist, spielt ebenfalls, neben
+Tastatur, Maus und Fingern, solange das Fenster des Spiels vorne liegt.
+Die Knöpfe heißen wie auf einem PlayStation-Controller; auf anderen Pads
+ist Kreuz der untere der vier Knöpfe rechts, Kreis der rechte, Quadrat
+der linke und Dreieck der obere.
+
+| Knopf | Macht |
+| --- | --- |
+| linker Stick oder Steuerkreuz | gehen und den Rover fahren; je weiter der Stick, desto schneller |
+| rechter Stick | umsehen; MAUS in den Einstellungen bestimmt das Tempo |
+| R2, L2 | vorwärts und rückwärts, so weit gedrückt: das Gaspedal des Rovers |
+| R1 gedrückt halten, oder den linken Stick drücken | laufen; nach dem Drücken, bis der Stick ruht |
+| Kreis | springen, und den Rover bremsen |
+| Kreuz | was `E` tut: nehmen, öffnen, bauen, ein- und aussteigen, schlafen |
+| Quadrat | schickt den Puls des Scanners los |
+| Dreieck | ruft den Rover |
+| Touchpad drücken | öffnet die Karte |
+| Share | öffnet das Notizbuch |
+| L1 gedrückt halten | lässt die Stunden vergehen |
+| Options | das Menü, und schließt es wieder |
+
+Auf den Seiten wählen das Steuerkreuz und der linke Stick und machen
+weiter, solange sie gehalten werden, Kreuz drückt, Kreis und Options gehen
+zurück, L1 und R1 blättern durch die Reiter von Labor und Notizbuch, und
+Share schließt das Notizbuch. Auf der Seite für den Namen wählt das
+Steuerkreuz einen der angebotenen Namen, und Kreuz beginnt; einen eigenen
+Namen tippst du auf der Tastatur. Sobald das Pad benutzt wurde, nennt die
+Seite der Steuerung seine Knöpfe. Ein Knopf, der gehalten wird, während
+eine Seite auf- oder zugeht, zählt erst wieder, nachdem er losgelassen
+wurde.
+
 ### Ein Tag
 
 Ein Tag dauert etwa 18 Minuten, von der Dämmerung bis in den späten
@@ -194,11 +227,11 @@ feiner, sobald Zeit ist.
 | `render.tmxl` | das Licht jeder Stunde, den Himmel, das Land in Ringen, die Lampen, ein ganzes Bild |
 | `text.tmxl` | jeden Text, Englisch und Deutsch nebeneinander unter einem Schlüssel |
 | `layout.tmxl`, `fields.tmxl`, `pages.tmxl`, `menus.tmxl`, `lab.tmxl`, `screens.tmxl` | die Plätze in jedem Fenster, die Felder, die Tasten, Zeiger und Finger drücken, die Seiten und die Anzeige |
-| `touch.tmxl`, `act.tmxl` | Finger über dem Land, und was ein gedrücktes Feld tut |
+| `touch.tmxl`, `pad.tmxl`, `act.tmxl` | Finger über dem Land, die Knöpfe und Sticks des Gamepads, und was ein gedrücktes Feld tut |
 | `sound.tmxl` | die im Code gemachten Klänge und die fünf ruhigen Stücke für den FM-Synthesizer |
 | `save.tmxl` | die gespeicherte Welt und die Einstellungen |
 | `bot.tmxl` | den einfachen Spieler von `blind` und der Tests |
-| `main.tmxl` | das Fenster, Tasten, Maus, Finger, Dateien, die Pumpe des Tons, die Startwörter |
+| `main.tmxl` | das Fenster, Tasten, Maus, Finger, Gamepads, Dateien, die Pumpe des Tons, die Startwörter |
 | `*_test.tmxl` | die Host-Tests |
 | `icon.ppm`, `app.txt` | das Bild für die Verknüpfung; Name, Version und das TamXOs, das es braucht |
 
@@ -292,8 +325,9 @@ Regeln und die Texte in beiden Sprachen, `pages_test.tmxl` jede Seite in
 den Fenstern von Handys und PCs, dass kein Text abgeschnitten ist und dass
 Tasten, Zeiger und Finger jedes Feld erreichen, `stay_test.tmxl` 200 ganze
 Aufenthalte, die der Bot vom ersten Tag bis zum letzten Haus spielt, und
-`caves_test.tmxl` und `feast_test.tmxl`, was später kommt. Zehntausend
-beschädigte Dateien müssen abgelehnt werden. `scripts/live-test.ps1` spielt
+`caves_test.tmxl` und `feast_test.tmxl`, was später kommt,
+`pad_test.tmxl` das Gamepad von der toten Zone bis zu jeder Seite allein
+mit dem Pad. Zehntausend beschädigte Dateien müssen abgelehnt werden. `scripts/live-test.ps1` spielt
 die ersten Schritte auf `tamxos-next`: Sprache, Name, Gehen, den Rover,
 einen Fund, eine Nacht, Speichern und Weitermachen, und vergleicht die
 Summe von `blind` mit der des Entwicklungsrechners.
