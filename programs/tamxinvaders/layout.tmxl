@@ -8,6 +8,10 @@ const INV_HELP_TOUCH: str = "TAP TO CHOOSE  LEFT THUMB AIMS  RIGHT FIRE GO BLAST
 const INV_HELP_KEYS: str = "MOUSE AIM  W S THROTTLE  A D SLIDE  Q E ROLL  LEFT FIRE  RIGHT BLASTER  ESC PAUSE"
 const INV_HELP_KEYS_1: str = "MOUSE AIM  W S THROTTLE  A D SLIDE  Q E ROLL"
 const INV_HELP_KEYS_2: str = "LEFT FIRE  RIGHT BLASTER  ESC PAUSE"
+-- The gamepad's help, no wider than the keyboard's, so it takes the same lines.
+const INV_HELP_PAD: str = "L STICK AIM  R STICK THROTTLE SLIDE  L1 R1 ROLL  R2 FIRE  L2 BLAST  OPTIONS PAUSE"
+const INV_HELP_PAD_1: str = "L STICK AIM  R STICK THROTTLE SLIDE"
+const INV_HELP_PAD_2: str = "L1 R1 ROLL  R2 FIRE  L2 BLAST  OPTIONS PAUSE"
 
 -- The title's letter size for a window w wide: nine tenths of the width for its 13 letters, 2 to 7.
 proc inv_title_scale(w: u64) -> u64 in any

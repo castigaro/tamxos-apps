@@ -77,6 +77,8 @@ static mr_prefs : MrPrefs
 -- Whether fingers play, so that their buttons show, and whether the mouse turns the camera.
 static mr_touch_on : bool
 static mr_mouse_on : bool
+-- Whether a gamepad was used last, so that the keys page and the notebook's foot name its buttons and neither the hint to click nor the title's key lines show.
+static mr_pad_on : bool
 -- The share of the light while a night passes or a world begins, from 0 to 1.
 static mr_light : f64
 -- The message shown at the top: its letters, its heading, its seconds left and in all, and those that wait behind it.
@@ -300,7 +302,7 @@ proc mr_hint(w: @MrWorld) -> u64 in any
     else
     end
     if mr_rv.coming then return MR_W_HINT_CALL end
-    if not mr_mouse_on and not mr_touch_on then return MR_W_HINT_CLICK end
+    if not mr_mouse_on and not mr_touch_on and not mr_pad_on then return MR_W_HINT_CLICK end
     return MR_NONE
 end
 

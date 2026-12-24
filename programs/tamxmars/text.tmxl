@@ -270,7 +270,22 @@ const MR_W_WISH_TEXT: u64 = MR_W_CAVES + 70
 const MR_W_WISH_DONE: u64 = MR_W_CAVES + 78
 const MR_W_WISH_LATER: u64 = MR_W_CAVES + 86
 const MR_W_KEPT_IN: u64 = MR_W_CAVES + 87
-const MR_WORDS: u64 = MR_W_CAVES + 88
+-- A gamepad's buttons on the keys page, what the triggers do, and the line under the lab and the notebook.
+const MR_W_PAD: u64 = MR_W_CAVES + 88
+const MR_W_P_GO: u64 = MR_W_PAD + 0
+const MR_W_P_LOOK: u64 = MR_W_PAD + 1
+const MR_W_P_RUN: u64 = MR_W_PAD + 2
+const MR_W_P_JUMP: u64 = MR_W_PAD + 3
+const MR_W_P_USE: u64 = MR_W_PAD + 4
+const MR_W_P_SCAN: u64 = MR_W_PAD + 5
+const MR_W_P_CALL: u64 = MR_W_PAD + 6
+const MR_W_P_MAP: u64 = MR_W_PAD + 7
+const MR_W_P_BOOK: u64 = MR_W_PAD + 8
+const MR_W_P_MENU: u64 = MR_W_PAD + 9
+const MR_W_P_DRIVE: u64 = MR_W_PAD + 10
+const MR_W_DP_DRIVE: u64 = MR_W_PAD + 11
+const MR_W_PRESS_PAD: u64 = MR_W_PAD + 12
+const MR_WORDS: u64 = MR_W_PAD + 13
 
 const MR_LETTERS: u64 = 65536
 
@@ -425,6 +440,7 @@ proc mr_words_init() in any
     mr_words_help()
     mr_words_caves()
     mr_words_feast()
+    mr_words_pad()
     mr_group(MR_WORDS)
 end
 
@@ -1243,4 +1259,21 @@ proc mr_words_feast() in any
     mr_t(MR_F_NOTE, "Half a minute. It was longer than it sounds.", "Eine halbe Minute. Sie war länger, als sie klingt.")
     mr_t(MR_F_NOTE, "A new wish comes tomorrow. Today is yours.", "Morgen kommt ein neuer Wunsch. Heute gehört dir.")
     mr_t(MR_F_LINE, "Kept in /", "Sie liegen in /")
+end
+
+proc mr_words_pad() in any
+    mr_group(MR_W_PAD)
+    mr_t(MR_F_ROW, "LEFT STICK", "LINKER STICK")
+    mr_t(MR_F_ROW, "RIGHT STICK", "RECHTER STICK")
+    mr_t(MR_F_ROW, "R1, L3", "R1, L3")
+    mr_t(MR_F_ROW, "CIRCLE", "KREIS")
+    mr_t(MR_F_ROW, "CROSS", "KREUZ")
+    mr_t(MR_F_ROW, "SQUARE", "QUADRAT")
+    mr_t(MR_F_ROW, "TRIANGLE", "DREIECK")
+    mr_t(MR_F_ROW, "TOUCHPAD", "TOUCHPAD")
+    mr_t(MR_F_ROW, "SHARE", "SHARE")
+    mr_t(MR_F_ROW, "OPTIONS", "OPTIONS")
+    mr_t(MR_F_ROW, "R2, L2", "R2, L2")
+    mr_t(MR_F_LINE, "ahead and back", "vorwärts und rückwärts")
+    mr_t(MR_F_HELP, "CIRCLE: CLOSE   L1, R1: TURN PAGES   D-PAD AND CROSS: CHOOSE", "KREIS: SCHLIESSEN   L1, R1: BLÄTTERN   STEUERKREUZ, KREUZ: WÄHLEN")
 end

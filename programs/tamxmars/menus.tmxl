@@ -7,6 +7,9 @@ static mr_key_does : [u64; 11] = [MR_W_D_GO, MR_W_D_LOOK, MR_W_D_RUN, MR_W_D_JUM
 -- The same for fingers: the halves and the buttons.
 static mr_tip_word : [u64; 7] = [MR_W_F_LEFT, MR_W_F_RIGHT, MR_W_K_USE, MR_W_K_SCAN, MR_W_K_CALL, MR_W_F_ARROW, MR_W_F_BOOK]
 static mr_tip_does : [u64; 7] = [MR_W_DF_LEFT, MR_W_DF_RIGHT, MR_W_D_USE, MR_W_D_SCAN, MR_W_D_CALL, MR_W_D_JUMP, MR_W_DF_BOOK]
+-- The same for a gamepad's buttons.
+static mr_pad_word : [u64; 11] = [MR_W_P_GO, MR_W_P_LOOK, MR_W_P_RUN, MR_W_P_JUMP, MR_W_P_USE, MR_W_P_SCAN, MR_W_P_CALL, MR_W_P_MAP, MR_W_P_BOOK, MR_W_P_MENU, MR_W_P_DRIVE]
+static mr_pad_does : [u64; 11] = [MR_W_D_GO, MR_W_D_LOOK, MR_W_D_RUN, MR_W_D_JUMP, MR_W_D_USE, MR_W_D_SCAN, MR_W_D_CALL, MR_W_D_MAP, MR_W_D_BOOK, MR_W_D_MENU, MR_W_DP_DRIVE]
 
 -- The folder the saves lie in, as the start gave it, without its first slash.
 static mr_folder : [u8; 60]
@@ -118,10 +121,10 @@ proc mr_page_pause() in any
     mr_row_word(y, 5, MR_A_LEAVE, 0, MR_W_LEAVE)
 end
 
--- The keys and what they do, or the fingers' ways.
+-- The keys and what they do, the fingers' ways, or a gamepad's buttons when one was used last.
 proc mr_page_keys() in any
     var n: u64 = 11
-    if mr_touch_on then n <- 7 end
+    if mr_touch_on and not mr_pad_on then n <- 7 end
     u = mr_u_now()
     mr_sheet_begin(350, 34 + n * 13)
     mr_head_plain(MR_W_KEYS)
@@ -130,7 +133,10 @@ proc mr_page_keys() in any
     for i in 0 .. n do
         var k = mr_key_word[i]
         var d = mr_key_does[i]
-        if mr_touch_on then
+        if mr_pad_on then
+            k <- mr_pad_word[i]
+            d <- mr_pad_does[i]
+        elif mr_touch_on then
             k <- mr_tip_word[i]
             d <- mr_tip_does[i]
         end

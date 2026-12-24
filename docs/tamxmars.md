@@ -5,18 +5,18 @@ you. You have landed in a wide basin on Mars, with a small base, a lab,
 a coffee that is still warm and a rover that would like a name. What
 lies out there, nobody can tell you. You will have to go and see.
 
-TamX Mars is a quiet 3D game for TamXOs 1.28.0 and later: on foot and
-with the rover you explore the land, bring back what you find, learn in
-the lab what can be made of it and build a station from what Mars has to
-offer. Nothing chases you, nothing can be lost, and no wrong decision is
-waiting. A day takes about as long as a cup of coffee and a little more.
-Every world grows from one number, so yours is yours alone. Decisions:
+TamX Mars is a quiet 3D game for TamXOs: on foot and with the rover you
+explore the land, bring back what you find, learn in the lab what can be
+made of it and build a station from what Mars has to offer. Nothing
+chases you, nothing can be lost, and no wrong decision is waiting. A day
+takes about as long as a cup of coffee and a little more. Every world
+grows from one number, so yours is yours alone. Decisions:
 [ADR 0006](decisions/0006-tamx-mars.md). German:
 [de/tamxmars.md](de/tamxmars.md).
 
 ## Installing
 
-The game needs TamXOs 1.28.0 or later; `version` in a shell names the
+The game needs TamXOs 1.30.0 or later; `version` in a shell names the
 running one. It needs nothing else, no network and no graphics card.
 
 1. Get the folder `tamxmars`: from `tamxmars.zip` of the release
@@ -131,6 +131,37 @@ on the right half to look around; the round buttons take and use, jump,
 scan and call the rover, and the book at the top opens the map and the
 notes. On the pages a tap chooses. It plays upright and sideways.
 
+### Gamepad
+
+A gamepad connected to TamXOs plays as well, beside the keyboard, the
+mouse and the fingers, while the game's window is in front. The buttons
+are named as on a PlayStation controller; on other pads Cross is the
+lower, Circle the right, Square the left and Triangle the upper face
+button.
+
+| Button | Does |
+| --- | --- |
+| left stick or d-pad | go, and drive the rover; the farther the stick, the faster |
+| right stick | looks around; MOUSE in the settings sets its speed |
+| R2, L2 | ahead and back, as far as pressed: the rover's throttle |
+| R1 held, or a press of the left stick | runs; after the press until the stick rests |
+| Circle | jumps, and brakes the rover |
+| Cross | what `E` does: takes, opens, builds, gets in and out, sleeps |
+| Square | sends the scanner's pulse |
+| Triangle | calls the rover |
+| touchpad, pressed | opens the map |
+| Share | opens the notebook |
+| L1 held | lets the hours pass |
+| Options | the menu, and closes it again |
+
+On the pages the d-pad and the left stick choose and go on while held,
+Cross does it, Circle and Options go back, L1 and R1 turn the tabs of the
+lab and the notebook, and Share closes the notebook. On the name page the
+d-pad picks one of the names offered and Cross begins; a name of your own
+is typed on the keyboard. Once the pad was used, the keys page names its
+buttons. A button held while a page opens or closes counts again after it
+was let go.
+
 ### A day
 
 A day lasts about 18 minutes, from dawn to late evening, with the blue
@@ -182,11 +213,11 @@ for a while, and finer again when there is time.
 | `render.tmxl` | the light of every hour, the sky, the land in rings, the lamps, a whole picture |
 | `text.tmxl` | every text, English and German side by side under one key |
 | `layout.tmxl`, `fields.tmxl`, `pages.tmxl`, `menus.tmxl`, `lab.tmxl`, `screens.tmxl` | the places on any window, the fields that keys, pointer and fingers press, the pages and the display |
-| `touch.tmxl`, `act.tmxl` | fingers over the land, and what a pressed field does |
+| `touch.tmxl`, `pad.tmxl`, `act.tmxl` | fingers over the land, the gamepad's buttons and sticks, and what a pressed field does |
 | `sound.tmxl` | the effects made in code and the five quiet pieces for the FM synthesizer |
 | `save.tmxl` | the saved world and the settings |
 | `bot.tmxl` | the simple player of `blind` and of the tests |
-| `main.tmxl` | the window, keys, mouse, fingers, files, the sound's pump, the start words |
+| `main.tmxl` | the window, keys, mouse, fingers, gamepads, files, the sound's pump, the start words |
 | `*_test.tmxl` | the host tests |
 | `icon.ppm`, `app.txt` | the picture for the shortcut; name, version and the TamXOs it needs |
 
@@ -273,7 +304,8 @@ texts in both languages, `pages_test.tmxl` every page on the windows of
 phones and PCs, that no text is cut off and that keys, pointer and
 fingers reach every field, `stay_test.tmxl` 200 whole stays played by the
 bot from the first day to the last house, and `caves_test.tmxl` and
-`feast_test.tmxl` what comes later. Ten thousand damaged files have to be
-refused. `scripts/live-test.ps1` plays the first steps on `tamxos-next`:
+`feast_test.tmxl` what comes later, `pad_test.tmxl` the gamepad from the
+dead zone to every page with the pad alone. Ten thousand damaged files
+have to be refused. `scripts/live-test.ps1` plays the first steps on `tamxos-next`:
 language, name, walking, the rover, a find, a night, saving and going on,
 and compares the sum of `blind` with the developer machine's.

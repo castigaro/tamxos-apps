@@ -1,4 +1,4 @@
--- TamX Invaders: fly through space, shoot the rocks that split and the aliens that keep you from your work, collect scrap for upgrades and chase the best ten runs; start /programs/tamxinvaders from a desktop session or its icon. The mouse aims, W and S raise and lower the throttle, A and D slide, Q and E roll, the left button fires, the right one the blaster, Esc pauses.
+-- TamX Invaders: fly through space, shoot the rocks that split and the aliens that keep you from your work, collect scrap for upgrades and chase the best ten runs; start /programs/tamxinvaders from a desktop session or its icon. The mouse aims, W and S raise and lower the throttle, A and D slide, Q and E roll, the left button fires, the right one the blaster, Esc pauses; a gamepad plays too (gamepad.tmxl).
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
@@ -7,6 +7,7 @@ use "render.tmxl"
 use "sound.tmxl"
 use "touch.tmxl"
 use "layout.tmxl"
+use "gamepad.tmxl"
 
 const INV_START_W: u64 = 1024
 const INV_START_H: u64 = 640
@@ -149,6 +150,7 @@ proc inv_pause() in any
     inv_state <- INV_ST_PAUSE
     inv_sel <- 0
     inv_keys_clear()
+    inv_gp_settle()
     inv_take_mouse(false)
     sys_print("tamxinvaders: pause\n")
 end
@@ -171,6 +173,17 @@ proc inv_choose(k: u64) in any
         inv_music_set(not inv_music)
     elif k == 3 then
         if inv_state == INV_ST_TITLE then inv_quit <- true else inv_to_title() end
+    end
+end
+
+-- Moves the menu's choice a row down, or up, around its ends.
+proc inv_menu_step(down: bool) in any
+    if down then
+        inv_sel <- (inv_sel + 1) % INV_MENU_ITEMS
+    elif inv_sel == 0 then
+        inv_sel <- INV_MENU_ITEMS - 1
+    else
+        inv_sel <- inv_sel - 1
     end
 end
 
@@ -208,6 +221,7 @@ proc inv_game_over() in any
     inv_new_rank <- INV_NONE
     inv_take_mouse(false)
     inv_keys_clear()
+    inv_gp_settle()
     inv_log_num("tamxinvaders: over score ", inv_ship.score)
     inv_log_num(" wave ", inv_wave)
     sys_print("\n")
@@ -217,6 +231,8 @@ proc inv_over_done() in any
     if inv_rank != INV_NONE then
         inv_state <- INV_ST_ENTRY
         inv_name_n <- 0
+        inv_gp_letter <- 'A'
+        inv_gp_settle()
     else
         inv_to_title()
     end
@@ -280,6 +296,7 @@ end
 proc inv_on_key(code: u64, down: bool) in any
     inv_keys[code & 511] <- down
     if not down then return end
+    inv_gp_used <- false
     if code == INV_K_F11 then
         inv_full_chosen <- true
         if sys_fullscreen_toggle() then sys_print("tamxinvaders: full screen on\n") else sys_print("tamxinvaders: full screen off\n") end
@@ -291,9 +308,9 @@ proc inv_on_key(code: u64, down: bool) in any
         if code == INV_K_ESC then inv_pause() end
     elif st == INV_ST_TITLE or st == INV_ST_PAUSE then
         if code == INV_K_UP or code == INV_K_W then
-            if inv_sel == 0 then inv_sel <- INV_MENU_ITEMS - 1 else inv_sel <- inv_sel - 1 end
+            inv_menu_step(false)
         elif code == INV_K_DOWN or code == INV_K_S then
-            inv_sel <- (inv_sel + 1) % INV_MENU_ITEMS
+            inv_menu_step(true)
         elif code == INV_K_ENTER or code == INV_K_SPACE then
             inv_choose(inv_sel)
         elif code == INV_K_ESC and st == INV_ST_PAUSE then
@@ -317,6 +334,48 @@ proc inv_on_key(code: u64, down: bool) in any
             end
         end
     end
+end
+
+-- What the pads' presses p do outside a run's held input: Options pauses a run, starts or resumes from the menus, where the d-pad or the left stick moves, Cross chooses and Circle resumes; after a run Cross goes on, and the initials take the d-pad, Cross, Circle and Options (gamepad.tmxl).
+proc inv_on_pad(p: u64) in any
+    if p == 0 then return end
+    st = inv_state
+    if st == INV_ST_PLAY then
+        if p & PAD_START != 0 then inv_pause() end
+    elif st == INV_ST_TITLE or st == INV_ST_PAUSE then
+        if p & PAD_UP != 0 then
+            inv_menu_step(false)
+        elif p & PAD_DOWN != 0 then
+            inv_menu_step(true)
+        end
+        if p & PAD_SOUTH != 0 then
+            inv_choose(inv_sel)
+        elif p & PAD_START != 0 then
+            inv_choose(0)
+        elif p & PAD_EAST != 0 and st == INV_ST_PAUSE then
+            inv_resume()
+        end
+    elif st == INV_ST_OVER then
+        if inv_over_time > 1.0 and p & (PAD_SOUTH | PAD_EAST | PAD_START) != 0 then inv_over_done() end
+    elif st == INV_ST_ENTRY then
+        if inv_gp_name(p, &inv_name[0], &inv_name_n) then inv_entry_done() end
+    end
+end
+
+-- An EV_PAD event: the pad's state goes to gamepad.tmxl, a pad that comes or goes is logged, and its presses act.
+proc inv_pad_event(a: u64, b: u64, c: u64) in any
+    n = (a >> 40) & 0xFF
+    if (a >> 48) & 0xFF == PAD_GONE then
+        inv_log_num("tamxinvaders: gamepad ", n)
+        sys_print(" gone\n")
+    end
+    p = inv_gp_take(a, b, c)
+    if inv_gp_came != 0 then
+        inv_log_num("tamxinvaders: gamepad ", n)
+        sys_print(" here\n")
+        inv_gp_came <- 0
+    end
+    inv_on_pad(p)
 end
 
 -- Sends the frame in stripes of about INV_FLUSH_PIXELS and feeds the sound between them, since one long flush of a big window outlasts the mixer's lead.
@@ -369,11 +428,14 @@ proc inv_event() -> bool in any
         inv_resize(e.a, e.b)
     elif k == EV_FOCUS and e.a == 0 then
         inv_keys_clear()
+        inv_gp_clear()
         if inv_state == INV_ST_PLAY then inv_pause() end
     elif k == EV_KEYCODE then
         inv_on_key(e.a, e.b != 0)
     elif k == EV_TOUCH then
         inv_on_touch(e.a & 0xFF, (e.a >> 8) & 0xFF, e.b as i64, e.c as i64)
+    elif k == EV_PAD then
+        inv_pad_event(e.a, e.b, e.c)
     elif k == EV_MOUSERAW then
         inv_mdx <- inv_mdx + e.a as i64
         inv_mdy <- inv_mdy + e.b as i64
@@ -384,6 +446,7 @@ proc inv_event() -> bool in any
             if at != INV_NONE then inv_sel <- at end
         end
     elif k == EV_DOWN then
+        inv_gp_used <- false
         if inv_state == INV_ST_TITLE or inv_state == INV_ST_PAUSE then
             at = inv_menu_at(e.a, e.b)
             if at != INV_NONE then
@@ -399,13 +462,14 @@ proc inv_event() -> bool in any
     return true
 end
 
--- One tick: steering from the keys and the mouse while playing, the title's world drifting while the camera turns slowly.
+-- One tick: steering from the keys, the mouse, the fingers and the pads while playing, the title's world drifting while the camera turns slowly.
 proc inv_tick() in any
     st = inv_state
     if st == INV_ST_PAUSE then return end
     i = &inv_input
     if st == INV_ST_PLAY then
         inv_throttle_step(inv_keys[INV_K_W], inv_keys[INV_K_S], INV_DT)
+        inv_gp_throttle(INV_DT)
         i.thrust <- inv_throttle
         i.strafe <- inv_key(INV_K_D) - inv_key(INV_K_A)
         i.yaw <- (inv_mdx as f64) * INV_MOUSE_TURN + (inv_key(INV_K_RIGHT) - inv_key(INV_K_LEFT)) * INV_KEY_TURN * INV_DT
@@ -414,6 +478,7 @@ proc inv_tick() in any
         i.fire <- inv_buttons & 1 != 0 or inv_keys[INV_K_SPACE]
         i.blast <- inv_buttons & 2 != 0 or inv_keys[INV_K_F]
         inv_touch_input(i, inv_w, inv_h, INV_KEY_TURN * INV_DT)
+        inv_gp_input(i, INV_GP_TURN * INV_DT, INV_GP_ROLL * INV_DT)
         inv_mdx <- 0
         inv_mdy <- 0
         was = inv_wave
@@ -535,6 +600,11 @@ proc inv_draw() in any
         inv_draw_scores()
         if inv_touch_on then
             inv_str_mid(h - 14 * u, INV_HELP_TOUCH, 1, 0x6A8CC8)
+        elif inv_gp_used and inv_help_two(inv_w, false) then
+            inv_str_mid(h - 26 * u, INV_HELP_PAD_1, 1, 0x6A8CC8)
+            inv_str_mid(h - 14 * u, INV_HELP_PAD_2, 1, 0x6A8CC8)
+        elif inv_gp_used then
+            inv_str_mid(h - 14 * u, INV_HELP_PAD, 1, 0x6A8CC8)
         elif inv_help_two(inv_w, false) then
             inv_str_mid(h - 26 * u, INV_HELP_KEYS_1, 1, 0x6A8CC8)
             inv_str_mid(h - 14 * u, INV_HELP_KEYS_2, 1, 0x6A8CC8)
@@ -554,14 +624,22 @@ proc inv_draw() in any
         inv_str_mid(h * 30 / 100, "GAME OVER", 4 * u, 0xFF4A3A)
         x = inv_str((inv_w - 12 * 8 * 2 * u) / 2, h * 30 / 100 + 44 * u, "SCORE ", 2 * u, 0xFFE27A)
         inv_num(x, h * 30 / 100 + 44 * u, inv_ship.score, 6, 2 * u, 0xFFE27A)
-        if inv_over_time > 1.0 and inv_rank == INV_NONE then inv_str_mid(h * 30 / 100 + 70 * u, "PRESS ENTER", u, 0xC8D8FF) end
+        if inv_over_time > 1.0 and inv_rank == INV_NONE then
+            if inv_gp_used then inv_str_mid(h * 30 / 100 + 70 * u, "PRESS CROSS", u, 0xC8D8FF) else inv_str_mid(h * 30 / 100 + 70 * u, "PRESS ENTER", u, 0xC8D8FF) end
+        end
     elif st == INV_ST_ENTRY then
         inv_str_mid(h * 25 / 100, "NEW HIGHSCORE", 3 * u, 0xFFE27A)
-        inv_str_mid(h * 25 / 100 + 34 * u, "TYPE YOUR INITIALS AND PRESS ENTER", u, 0xC8D8FF)
+        if inv_gp_used then
+            inv_str_mid(h * 25 / 100 + 34 * u, "UP DOWN LETTER  RIGHT NEXT  CROSS OK", u, 0xC8D8FF)
+        else
+            inv_str_mid(h * 25 / 100 + 34 * u, "TYPE YOUR INITIALS AND PRESS ENTER", u, 0xC8D8FF)
+        end
         var shown: [u8; 3]
         for c in 0 .. 3 do
             if c < inv_name_n then
                 shown[c] <- inv_name[c]
+            elif c == inv_name_n and inv_gp_used then
+                if (inv_blink / 12) % 2 == 0 then shown[c] <- inv_gp_letter else shown[c] <- '_' end
             elif c == inv_name_n and (inv_blink / 12) % 2 == 0 then
                 shown[c] <- '_'
             else
@@ -622,6 +700,7 @@ proc kmain(u: u64) -> u64 in boot
         return 2
     end
     sys_touch_raw(true)
+    if sys_pad(true) then sys_print("tamxinvaders: gamepads on\n") else sys_print("tamxinvaders: gamepads off\n") end
     now0 = sys_uptime_ms()
     if inv_sound_init(now0) then sys_print("tamxinvaders: sound on\n") else sys_print("tamxinvaders: sound off\n") end
     inv_hs_load()
@@ -647,6 +726,7 @@ proc kmain(u: u64) -> u64 in boot
         last <- now
         if acc > 250.0 then acc <- 250.0 end
         while acc >= INV_TICK_MS do
+            inv_on_pad(inv_gp_repeat(INV_DT))
             inv_tick()
             acc <- acc - INV_TICK_MS
         end

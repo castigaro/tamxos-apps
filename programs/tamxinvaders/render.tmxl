@@ -560,13 +560,16 @@ proc inv_next_name() -> str in any
     return "UPGRADE: 1000 POINTS"
 end
 
--- What the last upgrade brought and how to use it, for its banner.
+-- What the last upgrade brought and how to use it, for its banner; the blaster's names L2 once a gamepad played (gamepad.tmxl).
 proc inv_up_text() -> str in any
     k = inv_up_kind
     if k == INV_UP_CANNON3 then return "3RD CANNON: IT FIRES WITH THE OTHERS" end
     if k == INV_UP_CANNON4 then return "4TH CANNON: IT FIRES WITH THE OTHERS" end
     if k == INV_UP_LASER then return "LASER: A RED SHOT WITH EVERY VOLLEY" end
-    if k == INV_UP_BLASTER then return "BLASTER: SCRAP CHARGES IT, RIGHT BUTTON FIRES" end
+    if k == INV_UP_BLASTER then
+        if inv_gp_used then return "BLASTER: SCRAP CHARGES IT, L2 FIRES" end
+        return "BLASTER: SCRAP CHARGES IT, RIGHT BUTTON FIRES"
+    end
     return "+1000 POINTS"
 end
 
@@ -667,6 +670,7 @@ proc inv_draw_hud() in any
         var label = "BLASTER: SCRAP CHARGES IT"
         if s.charge >= INV_BLAST_CHARGE then
             label <- "BLASTER READY: RIGHT BUTTON"
+            if inv_gp_used then label <- "BLASTER READY: L2" end
             if (inv_blink / 8) % 2 == 0 then bc <- 0xFFFFFF end
         end
         inv_bar(sx, sy, bw, bh, s.charge / INV_BLAST_CHARGE, bc, label)

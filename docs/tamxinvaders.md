@@ -1,14 +1,14 @@
 # TamX Invaders
 
-A game in space for TamXOs 1.4.0 and later, version 1.4.2. It shows
-what the system can do: floating point, raw keys and mouse, threads on
-every core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
+A game in space for TamXOs 1.30.0 and later. It shows what the system
+can do: floating point, raw keys and mouse, gamepads, threads on every
+core, the FM synthesizer and the mixer. Decision: [ADR 0002](decisions/0002-tamx-invaders.md).
 German: [de/tamxinvaders.md](de/tamxinvaders.md).
 
 ## Installing
 
-The game needs TamXOs 1.4.0 or later (1.3.0 for its version 1.1.1, 1.1.0 for 1.1.0); `version` in a shell names the
-running one. It needs nothing else.
+The game needs TamXOs 1.30.0 or later (1.4.0 for its version 1.4.2, 1.3.0 for 1.1.1, 1.1.0 for 1.1.0); `version` in a shell names the
+running one. It needs nothing else; a gamepad is optional.
 
 1. Get the folder `tamxinvaders`: from `tamxinvaders.zip` of the
    release `tamxinvaders-latest` of this repository, which always
@@ -83,6 +83,31 @@ the scrap bar above the energy, away from the buttons. On a short
 window the best runs stand beside the menu, and the keyboard's help
 takes two lines when one is too wide.
 
+A gamepad plays too (TamXOs 1.30.0), such as a DualShock 4 or a
+compatible one paired over Bluetooth; keys, mouse and fingers keep
+working beside it. The buttons are named as on a PlayStation pad; on
+others Cross is the bottom face button (A), Circle the right one,
+Square the left one and Options the start button.
+
+| Button or stick | Does |
+| --- | --- |
+| left stick | turns the ship the way it is pushed, like the mouse |
+| right stick | up and down raise and lower the throttle, as `W` and `S`; left and right slide |
+| L1, R1 | roll |
+| R2, Cross | fire the cannons |
+| L2, Square | fire the blaster |
+| Options | pause and resume; on the title screen it starts a run |
+| d-pad, left stick | move through the menus; held, they repeat |
+| Cross | chooses in the menus and goes on after a run |
+| Circle | resumes from the pause and goes on after a run |
+
+A new best run takes the pad as well: up and down change the blinking
+letter, right or Cross set it and go to the next place, left or Circle
+take the last one back, and Cross on the third letter or Options save
+the initials. Once the pad played, the title screen's help, the
+blaster's labels and the texts after a run name its buttons; a key or a
+click brings the keyboard's back.
+
 - **Energy** goes from 100 to 0. A rock takes the more the bigger it
   is (6, 12, 18), an alien's shot 8, running into an alien 15. After
   four seconds without a hit it comes back slowly. At 0 the ship breaks
@@ -102,7 +127,8 @@ takes two lines when one is too wide.
 - **The blaster** charges in 60 seconds, or sooner with scrap; the full
   bar, `BLASTER READY: RIGHT BUTTON`, waits until a fresh press of the
   right button or `F` takes the rock or alien nearest the crosshair,
-  whole. Holding the button does not fire it again (1.4.2).
+  whole, on a gamepad L2 or Square (`BLASTER READY: L2`). Holding the
+  button does not fire it again (1.4.2).
 - **Points**: 20 for a big rock, 50 for a middle one, 100 for a small
   one, 250 for an alien.
 - **The scanner** at the bottom shows the space around the ship from
@@ -110,10 +136,11 @@ takes two lines when one is too wide.
   far above or below the ship it is.
 - **The best ten runs** stand on the title screen with three letters
   each; a run that makes the list asks for them (letters, Backspace,
-  Enter). They are kept in `tamxinvaders.scores` in the working
+  Enter, or the gamepad as above). They are kept in `tamxinvaders.scores` in the working
   directory, your home when the icon starts the game.
 
-The menu takes the arrows or `W` and `S`, Enter or Space, or a click.
+The menu takes the arrows or `W` and `S`, Enter or Space, a click, or
+a gamepad's d-pad, left stick and Cross.
 It starts a run, switches the graphics between retro, glowing vector
 lines with a soft piece, and low-poly, lit faces with a faster synth
 piece, switches the music on and off, and quits. The window can be
@@ -134,8 +161,10 @@ the screen, and the longest gap in feeding the sound.
 | `sound.tmxl` | effects and drums made in code, their placing, the two FM pieces |
 | `touch.tmxl` | the fingers: the places of the stick and the buttons, the roles fingers take, their input for a run, the rings drawn over the picture |
 | `layout.tmxl` | small windows: the title screen's menu, best runs and help, and the places of the wave and the scrap bar while fingers play (game 1.3.1) |
+| `gamepad.tmxl` | the gamepads: their states merged, the dead zones, the left stick as the d-pad, presses and their repeat, a run's input and the initials; no services |
 | `main.tmxl` | the window, raw keys and mouse, states and menus, the 60 Hz tick, the file of the best runs |
 | `game_test.tmxl` | the host test of the world, both looks and the synth piece |
+| `gamepad_test.tmxl` | the host test of the gamepad |
 | `icon.ppm` | the game's picture for its shortcut, 30 × 30 |
 | `app.txt` | name, version and the TamXOs it needs |
 
@@ -269,8 +298,8 @@ the screen, and the longest gap in feeding the sound.
 - States: the title (the world drifts without the ship while the camera
   turns), play, pause, game over and the initials. The mouse is taken
   only while playing (`sys_mouse_raw`), the keys are raw all the time,
-  so the menus take the arrows, `W`, `S`, Enter and Space, and the mouse
-  while it is free.
+  so the menus take the arrows, `W`, `S`, Enter and Space, the mouse
+  while it is free, and the gamepads.
 - The window opens at 1024 × 640 or what the screen allows and can be
   resized and maximized up to the screen (`ui_win_area`,
   `sys_resizable`); a resize clears the frame. It is at least 480 × 320,
@@ -284,6 +313,22 @@ the screen, and the longest gap in feeding the sound.
   like the arrow keys at full push, with a dead zone of 8 %
   (`inv_stick_axis`), and the buttons' size is a ninth of the shorter
   side, at least 26 pixels (`inv_tb_r`).
+- The gamepads (`sys_pad`, TamXOs 1.30.0) come as `EV_PAD` while the
+  window is on top, each event with a pad's whole state; `inv_gp_take`
+  keeps up to four and merges them, the buttons together and the sticks
+  added. The left stick has a round dead zone of 22 % of its reach
+  (`inv_gp_round`), the right stick one per axis, so the throttle and
+  the slide do not move each other (`inv_gp_dead`); past it the push
+  rises from 0 at its edge to 1 at the rim. At the rim the left stick
+  turns 2 radians a second, the right stick moves the throttle as fast
+  as `W` and `S`, and a trigger counts as pressed from 30 % of its pull.
+  A press is a button that went down since the state before, so a held
+  one acts once; in the menus the left stick gives a direction past half
+  its push when that axis leads and takes it back below 30 %, and a held
+  direction repeats after 0.4 s every 0.12 s (`inv_gp_repeat`). A
+  direction held when the screen changes, as the stick at a pause, does
+  not repeat until it is let go (`inv_gp_settle`). A pad that goes away,
+  or the window losing the focus, lets everything go.
 - F11 asks TamXOs for full screen (`sys_fullscreen_toggle`, 1.3.0),
   and so does the first finger of a start (`sys_fullscreen`, game
   1.3.0) unless F11 chose before (`inv_full_chosen`); that press does
@@ -294,8 +339,8 @@ the screen, and the longest gap in feeding the sound.
   picture has no bars.
 - Without a window, as under `tamxlc run`, a fixed minute from seed 1
   runs and logs its score (`inv_headless`).
-- The log: `ready`, `graphics retro` or `graphics low-poly`,
-  `full screen on` or `off`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye`, and every five
+- The log: `gamepads on` or `off`, `ready`, `graphics retro` or `graphics low-poly`,
+  `full screen on` or `off`, `gamepad n here` and `gone`, `start`, `wave`, `pause`, `over`, `highscores saved`, `bye`, and every five
   seconds `fps` with the milliseconds a frame spends in the ticks, the
   drawing and the flush, and the `sound gap`.
 
@@ -326,6 +371,13 @@ to 9 ms instead of 19, and full screen at 1280 × 800 in 9 ms.
   title screen on windows of phones and PCs with 0 to 10 best runs,
   where nothing overlaps, and the wave and the scrap bar off the
   buttons while fingers play.
+- `gamepad_test.tmxl`: the dead zones of both sticks; two pads merged,
+  a pad's number out of range, a pad that goes, the triggers by their
+  pull and by their bit, the hat left out; the left stick as the d-pad
+  with its hysteresis and the leading axis; the repeat, its hold after a
+  change of screen and a fresh press after it; a run's input and the
+  throttle from the right stick; the initials with every button; the
+  help no wider than the keyboard's.
 - `scripts/live-test.ps1`: installed with tam's shortcut and its
   picture, started from a shell window of a throwaway user, switched to
   low-poly, a run with firing, turning and thrust, the pause, back to

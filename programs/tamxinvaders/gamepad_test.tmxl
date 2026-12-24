@@ -1,0 +1,162 @@
+-- Host test of TamX Invaders' gamepad (gamepad.tmxl): 1 the dead zones, 2 merging pads, the triggers and a pad that goes, 3 the left stick as the d-pad with its hysteresis, 4 the repeat and its hold after a change of screen, 5 a run's input and the throttle, 6 the initials, 7 the help's width.
+
+use "/lib/sys.tmxl"
+use "game.tmxl"
+use "layout.tmxl"
+use "gamepad.tmxl"
+
+proc kmain(u: u64) -> u64 in boot
+    return t_gp()
+end
+
+proc t_near(a: f64, b: f64, eps: f64) -> bool in any
+    return inv_absf(a - b) < eps
+end
+
+-- The word a of an EV_PAD event: pad n's state with these buttons.
+proc t_a(n: u64, buttons: u64) -> u64 in any
+    return buttons | n << 40 | PAD_STATE << 48
+end
+
+-- The word b of an EV_PAD event: the left and the right stick.
+proc t_b(lx: i64, ly: i64, rx: i64, ry: i64) -> u64 in any
+    return (lx as u64 & 0xFFFF) | (ly as u64 & 0xFFFF) << 16 | (rx as u64 & 0xFFFF) << 32 | (ry as u64 & 0xFFFF) << 48
+end
+
+-- The word c of an EV_PAD event: the triggers L2 and R2.
+proc t_c(l2: i64, r2: i64) -> u64 in any
+    return (l2 as u64 & 0xFFFF) | (r2 as u64 & 0xFFFF) << 16
+end
+
+-- Pad 0 with these buttons and the left stick at (lx, ly); the buttons that went down.
+proc t_left(buttons: u64, lx: i64, ly: i64) -> u64 in any
+    return inv_gp_take(t_a(0, buttons), t_b(lx, ly, 0, 0), 0)
+end
+
+-- Every pad gone and nothing held, as at a start.
+proc t_reset() in any
+    for n in 0 .. INV_GP_PADS do inv_gp_take(n << 40 | PAD_GONE << 48, 0, 0) end
+    inv_gp_clear()
+    inv_gp_came <- 0
+    inv_gp_used <- false
+    inv_gp_sdirs <- 0
+end
+
+-- How many times the held directions repeat in ticks ticks.
+proc t_repeats(ticks: u64) -> u64 in any
+    var k: u64 = 0
+    for t in 0 .. ticks do
+        if inv_gp_repeat(INV_DT) != 0 then k <- k + 1 end
+    end
+    return k
+end
+
+-- The gamepad of TamX Invaders, 1 to 7 as above; 0 when all hold.
+proc t_gp() -> u64 in any
+    if inv_gp_round(0, 0) != 0.0 or inv_gp_round(7000, 0) != 0.0 or inv_gp_round(5000, 5000) != 0.0 then return 1 end
+    if not t_near(inv_gp_round(7300, 0), 0.0036, 0.001) or not t_near(inv_gp_round(19988, 0), 0.5, 0.001) then return 1 end
+    if inv_gp_round(32767, 0) != 1.0 or inv_gp_round(-32767, 0) != -1.0 or inv_gp_round(0, 32767) != 0.0 then return 1 end
+    if not t_near(inv_gp_round(30000, 30000), 0.7071, 0.001) or not t_near(inv_gp_round(-32767, -32767), -0.7071, 0.001) then return 1 end
+    if inv_gp_dead(7000) != 0.0 or inv_gp_dead(-7000) != 0.0 or not t_near(inv_gp_dead(19988), 0.5, 0.001) or not t_near(inv_gp_dead(-19988), -0.5, 0.001) then return 1 end
+    if inv_gp_dead(32767) != 1.0 or inv_gp_dead(-32767) != -1.0 then return 1 end
+    t_reset()
+    if inv_gp_take(t_a(0, PAD_SOUTH), t_b(0, 0, 0, 0), 0) != PAD_SOUTH or inv_gp_came != 1 or not inv_gp_used then return 2 end
+    if inv_gp_take(t_a(0, PAD_SOUTH), t_b(0, 0, 0, 0), 0) != 0 then return 2 end
+    if inv_gp_take(t_a(1, PAD_SOUTH | PAD_L1), 0, 0) != PAD_L1 or inv_gp_came != 3 then return 2 end
+    inv_gp_take(t_a(0, PAD_SOUTH), t_b(16000, 0, 0, 0), 0)
+    inv_gp_take(t_a(1, PAD_SOUTH | PAD_L1), t_b(32767, 0, 0, 0), 0)
+    if inv_gp_lx != 1.0 then return 2 end
+    inv_gp_take(t_a(1, PAD_SOUTH | PAD_L1), t_b(-16000, 0, 0, 0), 0)
+    if inv_gp_lx != 0.0 then return 2 end
+    if inv_gp_take(t_a(9, PAD_NORTH), 0, 0) != 0 or inv_gp_btn & PAD_NORTH != 0 then return 2 end
+    inv_gp_take(PAD_GONE << 48, 0, 0)
+    if inv_gp_btn & PAD_SOUTH == 0 or inv_gp_there[0] then return 2 end
+    inv_gp_take(1 << 40 | PAD_GONE << 48, 0, 0)
+    if inv_gp_btn != 0 or inv_gp_lx != 0.0 then return 2 end
+    if inv_gp_take(t_a(0, 0), 0, t_c(0, 20000)) != PAD_R2 or inv_gp_take(t_a(0, 0), 0, t_c(0, 5000)) != 0 or inv_gp_btn != 0 then return 2 end
+    if inv_gp_take(t_a(0, PAD_L2), 0, t_c(0, 0)) != PAD_L2 then return 2 end
+    if inv_gp_take(t_a(0, PAD_UP) | PAD_HAT_N << 32, 0, 0) != PAD_UP or inv_gp_btn != PAD_UP then return 2 end
+    t_reset()
+    if t_left(0, 0, -32767) != PAD_UP or t_left(0, 0, -12000) != 0 or inv_gp_btn != 0 then return 3 end
+    if t_left(0, 0, -15000) != 0 or inv_gp_btn != 0 then return 3 end
+    if t_left(0, 0, -22000) != PAD_UP or t_left(0, 0, -15000) != 0 or inv_gp_btn != PAD_UP then return 3 end
+    if t_left(0, 0, -13000) != 0 or inv_gp_btn != 0 then return 3 end
+    if t_left(0, -22000, -25000) != PAD_UP or inv_gp_btn != PAD_UP then return 3 end
+    t_left(0, 0, 0)
+    if t_left(0, 32767, 0) != PAD_RIGHT or t_left(0, -32767, 0) != PAD_LEFT or inv_gp_btn != PAD_LEFT then return 3 end
+    if t_left(PAD_DOWN, 0, 0) != PAD_DOWN or inv_gp_btn != PAD_DOWN then return 3 end
+    t_reset()
+    if t_left(PAD_DOWN, 0, 0) != PAD_DOWN or t_repeats(23) != 0 then return 4 end
+    r = t_repeats(37)
+    if r < 4 or r > 6 then return 4 end
+    t_left(0, 0, 0)
+    if t_repeats(60) != 0 then return 4 end
+    t_left(0, 0, 32767)
+    inv_gp_settle()
+    if t_repeats(60) != 0 then return 4 end
+    t_left(0, 0, 0)
+    if t_left(0, 0, 32767) != PAD_DOWN or t_repeats(60) == 0 then return 4 end
+    t_left(PAD_DOWN, 0, 0)
+    inv_gp_settle()
+    t_left(0, 0, 0)
+    t_left(PAD_DOWN, 0, 0)
+    if t_repeats(60) == 0 then return 4 end
+    t_reset()
+    inv_throttle <- 0.0
+    inv_gp_take(t_a(0, 0), t_b(0, 0, 0, -32767), 0)
+    for k in 0 .. 60 do inv_gp_throttle(INV_DT) end
+    if not t_near(inv_throttle, 0.8, 0.01) then return 5 end
+    inv_gp_take(t_a(0, 0), t_b(0, 0, 0, 32767), 0)
+    for k2 in 0 .. 240 do inv_gp_throttle(INV_DT) end
+    if not t_near(inv_throttle, INV_THROTTLE_MIN, 0.0001) then return 5 end
+    inv_gp_take(t_a(0, 0), t_b(0, 0, 0, 7000), 0)
+    inv_gp_throttle(INV_DT)
+    if not t_near(inv_throttle, INV_THROTTLE_MIN, 0.0001) then return 5 end
+    i = &inv_input
+    i.yaw <- 0.0
+    i.pitch <- 0.0
+    i.roll <- 0.0
+    i.strafe <- 0.0
+    i.fire <- false
+    i.blast <- false
+    inv_gp_take(t_a(0, PAD_R1 | PAD_WEST), t_b(32767, 0, -32767, 0), t_c(0, 32767))
+    inv_gp_input(i, 0.03, 0.02)
+    if not t_near(i.yaw, 0.03, 0.0001) or i.pitch != 0.0 or i.strafe != -1.0 or not t_near(i.roll, 0.02, 0.0001) or not i.fire or not i.blast then return 5 end
+    i.yaw <- 0.0
+    i.roll <- 0.0
+    i.strafe <- 1.0
+    i.fire <- false
+    i.blast <- false
+    inv_gp_take(t_a(0, PAD_L1 | PAD_SOUTH), t_b(0, -32767, -32767, 0), 0)
+    inv_gp_input(i, 0.03, 0.02)
+    if not t_near(i.pitch, 0.03, 0.0001) or i.yaw != 0.0 or i.strafe != 0.0 or not t_near(i.roll, -0.02, 0.0001) or not i.fire or i.blast then return 5 end
+    i.pitch <- 0.0
+    i.roll <- 0.0
+    i.strafe <- 1.0
+    i.fire <- false
+    inv_gp_take(t_a(0, PAD_EAST | PAD_NORTH), t_b(0, 0, 0, 0), t_c(32767, 5000))
+    inv_gp_input(i, 0.03, 0.02)
+    if i.yaw != 0.0 or i.pitch != 0.0 or i.strafe != 1.0 or i.roll != 0.0 or i.fire or not i.blast then return 5 end
+    t_reset()
+    var name: [u8; 3]
+    var n: u64 = 0
+    inv_gp_letter <- 'A'
+    if inv_gp_name(PAD_UP, &name[0], &n) or inv_gp_letter != 'B' then return 6 end
+    if inv_gp_name(PAD_SOUTH, &name[0], &n) or n != 1 or name[0] != 'B' or inv_gp_letter != 'A' then return 6 end
+    inv_gp_name(PAD_DOWN, &name[0], &n)
+    if inv_gp_letter != 'Z' or inv_gp_name(PAD_RIGHT, &name[0], &n) or n != 2 or name[1] != 'Z' then return 6 end
+    if inv_gp_name(PAD_LEFT, &name[0], &n) or n != 1 or inv_gp_letter != 'Z' then return 6 end
+    inv_gp_name(PAD_UP, &name[0], &n)
+    if inv_gp_letter != 'A' or inv_gp_name(PAD_EAST, &name[0], &n) or n != 0 or inv_gp_letter != 'B' then return 6 end
+    if inv_gp_name(PAD_EAST, &name[0], &n) or n != 0 then return 6 end
+    if inv_gp_name(PAD_SOUTH, &name[0], &n) or inv_gp_name(PAD_SOUTH, &name[0], &n) or n != 2 then return 6 end
+    if not inv_gp_name(PAD_SOUTH, &name[0], &n) or n != 3 or name[0] != 'B' or name[1] != 'A' or name[2] != 'A' then return 6 end
+    if inv_gp_name(PAD_RIGHT, &name[0], &n) or n != 3 or not inv_gp_name(PAD_SOUTH, &name[0], &n) or n != 3 then return 6 end
+    n <- 0
+    inv_gp_letter <- 'C'
+    if not inv_gp_name(PAD_START, &name[0], &n) or n != 1 or name[0] != 'C' then return 6 end
+    n <- 3
+    if not inv_gp_name(PAD_START, &name[0], &n) or n != 3 then return 6 end
+    if INV_HELP_PAD.len > INV_HELP_KEYS.len or INV_HELP_PAD_1.len > INV_HELP_KEYS_1.len or INV_HELP_PAD_2.len > INV_HELP_KEYS_1.len then return 7 end
+    return 0
+end

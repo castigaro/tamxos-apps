@@ -1,0 +1,327 @@
+-- TamX Mars with a gamepad: the words of EV_PAD become what the keys do, edge by edge, and over the land the sticks, the d-pad and the triggers go, drive and look, past a dead zone. Over the land Cross does what E does, Circle jumps and brakes, Square scans, Triangle calls the rover, R1 or a press of the left stick runs, L1 lets the hours fly, the touchpad opens the map, Share the notebook and Options the menu; on a page the d-pad and the left stick choose and repeat while held, Cross presses, Circle and Options go back, L1 and R1 turn the tabs. It uses no services, so pad_test.tmxl tries it on the host.
+
+use "act.tmxl"
+
+const MR_PADS: u64 = 4
+-- The share of a stick's way that does nothing, the same for a trigger, and where a stick pushed aside presses a direction of the d-pad and where it lets go again.
+const MR_PD_DEAD: f64 = 0.22
+const MR_PD_PULL_DEAD: f64 = 0.08
+const MR_PD_PRESS: f64 = 0.55
+const MR_PD_FREE: f64 = 0.35
+-- The seconds a direction is held on a page before it is pressed again, and between the presses after that.
+const MR_PD_DELAY: f64 = 0.40
+const MR_PD_EVERY: f64 = 0.12
+-- The radians a second the right stick turns the camera at full way with the mouse at its middle setting, and the share of that up and down.
+const MR_PD_TURN: f64 = 2.8
+const MR_PD_TILT: f64 = 0.65
+-- The buttons looked at, from Cross to the touchpad's click, and the four directions of the d-pad among them.
+const MR_PD_MASK: u64 = 0x3FFFF
+const MR_PD_DIRS: u64 = 0xF000
+-- The key that turns a page's tabs back, which the keyboard does not have.
+const MR_PD_K_BACK: u64 = 0x1F0
+-- What an event told besides the state: a pad that came, or one that went away.
+const MR_PD_CAME: u64 = 1
+const MR_PD_WENT: u64 = 2
+
+-- Each pad's last words, whether it is there, whether its state is known since the window came on top, what it held then or when the page changed, which counts only after it was let go, and the direction its left stick presses.
+static mr_pd_a : [u64; 4]
+static mr_pd_b : [u64; 4]
+static mr_pd_c : [u64; 4]
+static mr_pd_here : [bool; 4]
+static mr_pd_known : [bool; 4]
+static mr_pd_stale : [u64; 4]
+static mr_pd_dir : [u64; 4]
+-- What all pads hold with the left sticks' directions, the same of the buttons alone, what was pressed and let go since it was last taken, and the direction that repeats with its seconds.
+static mr_pd_held : u64
+static mr_pd_keys : u64
+static mr_pd_fresh : u64
+static mr_pd_gone : u64
+static mr_pd_rep : u64
+static mr_pd_rep_t : f64
+-- Running after a press of the left stick, until it rests.
+static mr_pd_dash : bool
+
+-- A stick's axes from -32767 to 32767 past the dead zone into x and y, each from -1 to 1, rising from 0 at the zone's edge in the direction the stick points.
+proc mr_pad_stick(ax: i64, ay: i64, x: @f64, y: @f64) in any
+    fx = ax as f64 / PAD_AXIS_MAX as f64
+    fy = ay as f64 / PAD_AXIS_MAX as f64
+    m = float.sqrt(fx * fx + fy * fy)
+    x^ <- 0.0
+    y^ <- 0.0
+    if m <= MR_PD_DEAD then return end
+    k = (mr_minf(m, 1.0) - MR_PD_DEAD) / (1.0 - MR_PD_DEAD) / m
+    x^ <- fx * k
+    y^ <- fy * k
+end
+
+-- A trigger from 0 to 32767 past its dead zone, from 0 to 1.
+proc mr_pad_pull(v: i64) -> f64 in any
+    f = v as f64 / PAD_AXIS_MAX as f64
+    if f <= MR_PD_PULL_DEAD then return 0.0 end
+    return mr_minf((f - MR_PD_PULL_DEAD) / (1.0 - MR_PD_PULL_DEAD), 1.0)
+end
+
+-- The direction of the d-pad a stick at x and y from -1 to 1 presses after the one it pressed: along its longer axis once past MR_PD_PRESS, kept until it falls under MR_PD_FREE; 0 for none.
+proc mr_pad_dir_of(had: u64, x: f64, y: f64) -> u64 in any
+    if had == PAD_RIGHT and x > MR_PD_FREE then return had end
+    if had == PAD_LEFT and x < -MR_PD_FREE then return had end
+    if had == PAD_DOWN and y > MR_PD_FREE then return had end
+    if had == PAD_UP and y < -MR_PD_FREE then return had end
+    if mr_absf(x) < MR_PD_PRESS and mr_absf(y) < MR_PD_PRESS then return 0 end
+    if mr_absf(x) >= mr_absf(y) then
+        if x > 0.0 then return PAD_RIGHT end
+        return PAD_LEFT
+    end
+    if y > 0.0 then return PAD_DOWN end
+    return PAD_UP
+end
+
+-- What pad n holds: its buttons and its left stick's direction.
+proc mr_pad_own(n: u64) -> u64 in any
+    return (mr_pd_a[n] & MR_PD_MASK) | mr_pd_dir[n]
+end
+
+-- Whether pad n's sticks or triggers are out of their dead zones.
+proc mr_pad_busy(n: u64) -> bool in any
+    var x = 0.0
+    var y = 0.0
+    b = mr_pd_b[n]
+    mr_pad_stick(pad_axis(b, PAD_LX), pad_axis(b, PAD_LY), &x, &y)
+    if x != 0.0 or y != 0.0 then return true end
+    mr_pad_stick(pad_axis(b, PAD_RX), pad_axis(b, PAD_RY), &x, &y)
+    if x != 0.0 or y != 0.0 then return true end
+    return mr_pad_pull(pad_axis(mr_pd_c[n], PAD_L2_AXIS)) > 0.0 or mr_pad_pull(pad_axis(mr_pd_c[n], PAD_R2_AXIS)) > 0.0
+end
+
+-- Whether no pad goes anywhere: the left sticks rest and no direction of a d-pad is held.
+proc mr_pad_still() -> bool in any
+    if mr_pd_keys & MR_PD_DIRS != 0 then return false end
+    for n in 0 .. MR_PADS do
+        if not mr_pd_known[n] then continue end
+        var x = 0.0
+        var y = 0.0
+        mr_pad_stick(pad_axis(mr_pd_b[n], PAD_LX), pad_axis(mr_pd_b[n], PAD_LY), &x, &y)
+        if x != 0.0 or y != 0.0 then return false end
+    end
+    return true
+end
+
+-- Puts together what all pads hold, without what is stale, and notes what that pressed and let go, a fresh direction beginning to wait for its repeat.
+proc mr_pad_sum() in any
+    var held: u64 = 0
+    var keys: u64 = 0
+    for n in 0 .. MR_PADS do
+        if not mr_pd_known[n] then continue end
+        held <- held | (mr_pad_own(n) & ~mr_pd_stale[n])
+        keys <- keys | (mr_pd_a[n] & MR_PD_MASK & ~mr_pd_stale[n])
+    end
+    fresh = held & ~mr_pd_held
+    mr_pd_fresh <- mr_pd_fresh | fresh
+    mr_pd_gone <- mr_pd_gone | (mr_pd_held & ~held)
+    mr_pd_held <- held
+    mr_pd_keys <- keys
+    if fresh & MR_PD_DIRS != 0 then
+        mr_pd_rep <- fresh & MR_PD_DIRS & (~(fresh & MR_PD_DIRS) + 1)
+        mr_pd_rep_t <- MR_PD_DELAY
+    end
+    if fresh & PAD_L3 != 0 then mr_pd_dash <- true end
+    if mr_pad_still() then mr_pd_dash <- false end
+end
+
+-- Takes the words of an EV_PAD, a pad's whole state or that it went away, which lets go of all it held, and a state just after the window came on top as it stands, so that a button held then counts only once it was let go; MR_PD_CAME for a pad that came, MR_PD_WENT for one that went, else 0.
+proc mr_pad_take(a: u64, b: u64, c: u64) -> u64 in any
+    n = (a >> 40) & 0xFF
+    kind = (a >> 48) & 0xFF
+    if n >= MR_PADS or (kind != PAD_STATE and kind != PAD_GONE) then return 0 end
+    var told: u64 = 0
+    if kind == PAD_GONE then
+        if mr_pd_here[n] then told <- MR_PD_WENT end
+        mr_pd_a[n] <- 0
+        mr_pd_b[n] <- 0
+        mr_pd_c[n] <- 0
+        mr_pd_dir[n] <- 0
+        mr_pd_stale[n] <- 0
+        mr_pd_here[n] <- false
+        mr_pd_known[n] <- false
+        mr_pad_sum()
+        return told
+    end
+    if not mr_pd_here[n] then told <- MR_PD_CAME end
+    mr_pd_here[n] <- true
+    mr_pd_a[n] <- a
+    mr_pd_b[n] <- b
+    mr_pd_c[n] <- c
+    x = pad_axis(b, PAD_LX) as f64 / PAD_AXIS_MAX as f64
+    y = pad_axis(b, PAD_LY) as f64 / PAD_AXIS_MAX as f64
+    mr_pd_dir[n] <- mr_pad_dir_of(mr_pd_dir[n], x, y)
+    if not mr_pd_known[n] then
+        mr_pd_known[n] <- true
+        mr_pd_stale[n] <- mr_pad_own(n)
+    end
+    mr_pd_stale[n] <- mr_pd_stale[n] & mr_pad_own(n)
+    mr_pad_sum()
+    if mr_pd_fresh != 0 or mr_pad_busy(n) then mr_pad_on <- true end
+    return told
+end
+
+-- Forgets the state of every pad as the window goes behind another, letting go of all they held, so that the state that comes with the window on top again is taken as it stands.
+proc mr_pad_forget() in any
+    for n in 0 .. MR_PADS do mr_pd_known[n] <- false end
+    mr_pad_sum()
+    mr_pd_fresh <- 0
+    mr_pd_rep <- 0
+    mr_pd_dash <- false
+end
+
+-- Lets go of what the pads hold as a page opens or closes, as the keys do: it counts again only once it was let go and pressed anew.
+proc mr_pad_settle() in any
+    for n in 0 .. MR_PADS do
+        if mr_pd_known[n] then mr_pd_stale[n] <- mr_pad_own(n) end
+    end
+    mr_pd_held <- 0
+    mr_pd_keys <- 0
+    mr_pd_fresh <- 0
+    mr_pd_gone <- 0
+    mr_pd_rep <- 0
+    mr_pd_dash <- false
+end
+
+-- Lets secs pass for the direction held on a page: after MR_PD_DELAY it is pressed again, then every MR_PD_EVERY.
+proc mr_pad_repeat(secs: f64) in any
+    if mr_pd_rep == 0 then return end
+    if mr_pd_held & mr_pd_rep == 0 then
+        mr_pd_rep <- 0
+        return
+    end
+    mr_pd_rep_t -= secs
+    if mr_pd_rep_t > 0.0 then return end
+    mr_pd_rep_t += MR_PD_EVERY
+    mr_pd_fresh <- mr_pd_fresh | mr_pd_rep
+end
+
+-- The next of the pads' changes since the last look, the buttons let go before those pressed, the lowest first, and whether it went down; MR_NONE when there is none.
+proc mr_pad_next(down: @bool) -> u64 in any
+    if mr_pd_gone != 0 then
+        bit = mr_pd_gone & (~mr_pd_gone + 1)
+        mr_pd_gone <- mr_pd_gone & ~bit
+        down^ <- false
+        return bit
+    end
+    if mr_pd_fresh != 0 then
+        bit = mr_pd_fresh & (~mr_pd_fresh + 1)
+        mr_pd_fresh <- mr_pd_fresh & ~bit
+        down^ <- true
+        return bit
+    end
+    return MR_NONE
+end
+
+-- The key a pad's button stands for on page p, MR_NONE for none: over the land E, F, R, Tab, M and Esc, the rest being held; on a page Enter, Esc, the arrows, Tab and MR_PD_K_BACK, Share closing the notebook.
+proc mr_pad_key_of(bit: u64, p: u64) -> u64 in any
+    if p == MR_PG_PLAY then
+        match bit
+        case PAD_SOUTH then return MR_K_E
+        case PAD_WEST then return MR_K_F
+        case PAD_NORTH then return MR_K_R
+        case PAD_SELECT then return MR_K_TAB
+        case PAD_TOUCH then return MR_K_M
+        case PAD_START then return MR_K_ESC
+        else return MR_NONE
+        end
+        return MR_NONE
+    end
+    match bit
+    case PAD_SOUTH then return MR_K_ENTER
+    case PAD_EAST, PAD_START then return MR_K_ESC
+    case PAD_SELECT then
+        if p == MR_PG_NOTES then return MR_K_ESC end
+        return MR_NONE
+    case PAD_TOUCH then return MR_K_M
+    case PAD_R1 then return MR_K_TAB
+    case PAD_L1 then return MR_PD_K_BACK
+    case PAD_UP then return MR_K_UP
+    case PAD_DOWN then return MR_K_DOWN
+    case PAD_LEFT then return MR_K_LEFT
+    case PAD_RIGHT then return MR_K_RIGHT
+    else return MR_NONE
+    end
+    return MR_NONE
+end
+
+-- A pad's key on a page: L1 turns the tabs back, Enter on the name page is that page's Enter, the rest goes as from the keyboard.
+proc mr_pad_page_key(w: @MrWorld, code: u64, down: bool) in any
+    if code == MR_PD_K_BACK then
+        if down and mr_page == MR_PG_LAB then mr_tab_open(w, mr_lab_tab + MR_LB_TABS - 1) end
+        if down and mr_page == MR_PG_NOTES then mr_tab_open(w, mr_note_tab + MR_NO_TABS - 1) end
+        return
+    end
+    if code == MR_K_ENTER and mr_page == MR_PG_NAME then
+        if down then mr_name_enter(w) end
+        return
+    end
+    mr_page_key(w, code, down)
+end
+
+-- How far the pads go ahead over the land, from -1 to 1: the left sticks, the d-pads and the triggers, R2 ahead and L2 back; a trigger without a value counts by its button.
+proc mr_pad_ahead() -> f64 in any
+    var v = 0.0
+    for n in 0 .. MR_PADS do
+        if not mr_pd_known[n] then continue end
+        var x = 0.0
+        var y = 0.0
+        mr_pad_stick(pad_axis(mr_pd_b[n], PAD_LX), pad_axis(mr_pd_b[n], PAD_LY), &x, &y)
+        v -= y
+        own = mr_pd_a[n] & ~mr_pd_stale[n]
+        var r = mr_pad_pull(pad_axis(mr_pd_c[n], PAD_R2_AXIS))
+        var l = mr_pad_pull(pad_axis(mr_pd_c[n], PAD_L2_AXIS))
+        if pad_axis(mr_pd_c[n], PAD_R2_AXIS) == 0 and own & PAD_R2 != 0 then r <- 1.0 end
+        if pad_axis(mr_pd_c[n], PAD_L2_AXIS) == 0 and own & PAD_L2 != 0 then l <- 1.0 end
+        v += r - l
+    end
+    if mr_pd_keys & PAD_UP != 0 then v += 1.0 end
+    if mr_pd_keys & PAD_DOWN != 0 then v -= 1.0 end
+    return mr_clampf(v, -1.0, 1.0)
+end
+
+-- How far the pads go to the right over the land, from -1 to 1: the left sticks and the d-pads.
+proc mr_pad_side() -> f64 in any
+    var v = 0.0
+    for n in 0 .. MR_PADS do
+        if not mr_pd_known[n] then continue end
+        var x = 0.0
+        var y = 0.0
+        mr_pad_stick(pad_axis(mr_pd_b[n], PAD_LX), pad_axis(mr_pd_b[n], PAD_LY), &x, &y)
+        v += x
+    end
+    if mr_pd_keys & PAD_RIGHT != 0 then v += 1.0 end
+    if mr_pd_keys & PAD_LEFT != 0 then v -= 1.0 end
+    return mr_clampf(v, -1.0, 1.0)
+end
+
+-- The camera's turn for one tick from the right sticks in radians, to the right or with up upwards, growing with the square of their way and with the mouse's setting.
+proc mr_pad_look(up: bool, mouse: u64) -> f64 in any
+    var v = 0.0
+    for n in 0 .. MR_PADS do
+        if not mr_pd_known[n] then continue end
+        var x = 0.0
+        var y = 0.0
+        mr_pad_stick(pad_axis(mr_pd_b[n], PAD_RX), pad_axis(mr_pd_b[n], PAD_RY), &x, &y)
+        if up then v -= y * mr_absf(y) * MR_PD_TILT else v += x * mr_absf(x) end
+    end
+    return mr_clampf(v, -1.0, 1.0) * MR_PD_TURN * mouse as f64 / 5.0 * MR_DT
+end
+
+-- Whether the pads run: R1 held, or since a press of the left stick until it rests.
+proc mr_pad_run() -> bool in any
+    return mr_pd_keys & PAD_R1 != 0 or mr_pd_dash
+end
+
+-- Whether Circle is held, which jumps and brakes the rover.
+proc mr_pad_jump() -> bool in any
+    return mr_pd_keys & PAD_EAST != 0
+end
+
+-- Whether L1 is held, which lets the hours fly.
+proc mr_pad_fast() -> bool in any
+    return mr_pd_keys & PAD_L1 != 0
+end

@@ -1,0 +1,565 @@
+-- Host test of TamX Mars with a gamepad: 1 the sticks' dead zone and the triggers; 2 a stick as a direction of the d-pad that holds on and lets go; 3 presses and releases as edges, of several pads, with the buttons held as the window comes on top, a pad that goes and words that do not count; 4 a direction held on a page repeats; 5 what each button stands for over the land and on a page; 6 going, driving, looking, running, jumping and the fast hours; 7 a page that opens lets go of what is held, and so does the window behind another; 8 with the pad alone from the title to a named rover, back from every page, the settings, the notebook's tabs, the lens and over the land; 9 the keys page names the buttons on every window in both languages, and no hint asks for the mouse.
+
+use "pad.tmxl"
+
+const T_WINDOWS: u64 = 15
+static t_ws : [u64; 15] = [274, 610, 320, 568, 412, 915, 480, 640, 800, 900, 1024, 1280, 1920, 2560, 4096]
+static t_hs : [u64; 15] = [571, 240, 568, 274, 800, 366, 320, 360, 480, 560, 640, 720, 1080, 1440, 2560]
+static t_px : [u32; 655360]
+static t_in : MrInput
+static t_had : u64
+-- What the keys over the land were asked for since the last look: E, F, R, Tab, M and Esc.
+static t_used : u64
+-- The buttons that press no key over the land.
+static t_held_bits : [u64; 12] = [PAD_EAST, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_L3, PAD_R3, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_HOME]
+
+proc t_fail(test: u64, at: u64) -> u64 in any
+    return test * 100000000 + at
+end
+
+proc t_near(a: f64, b: f64) -> bool in any
+    return mr_absf(a - b) < 0.000001
+end
+
+-- Enters world s with a fresh stay behind the pages and no pad.
+proc t_enter(s: u64) in any
+    w = &mr_world
+    mr_world_make(w, s)
+    mr_world_fill(w)
+    mr_houses_use(s)
+    mr_start(w)
+    mr_stay_new(w, 0)
+    mr_stay_on <- true
+    mr_visit <- false
+    mr_say_clear()
+    mr_page_open(MR_PG_PLAY)
+    t_had <- MR_PG_PLAY
+    mr_wish <- MR_WI_NONE
+    mr_probe.on <- false
+    mr_mo_night <- MR_NONE
+    mr_name_set(&"Wunderbiene 7".bytes[0], 12)
+    t_none()
+end
+
+-- Every pad gone, nothing held.
+proc t_none() in any
+    for n in 0 .. MR_PADS do mr_pad_take(n << 40 | PAD_GONE << 48, 0, 0) end
+    mr_pad_settle()
+    mr_pd_fresh <- 0
+    mr_pd_gone <- 0
+end
+
+-- The words of pad n's state from its buttons, its sticks and its triggers, taken as an EV_PAD.
+proc t_pad(n: u64, buttons: u64, lx: i64, ly: i64, rx: i64, ry: i64, l2: i64, r2: i64) -> u64 in any
+    a = buttons | n << 40 | PAD_STATE << 48
+    b = ((lx as u64) & 0xFFFF) | ((ly as u64) & 0xFFFF) << 16 | ((rx as u64) & 0xFFFF) << 32 | ((ry as u64) & 0xFFFF) << 48
+    c = (l2 as u64) | (r2 as u64) << 16
+    return mr_pad_take(a, b, c)
+end
+
+proc t_buttons(n: u64, buttons: u64) -> u64 in any
+    return t_pad(n, buttons, 0, 0, 0, 0, 0, 0)
+end
+
+-- The next change as bit, with 1 << 40 when it went down; 0 for none.
+proc t_next() -> u64 in any
+    var down = false
+    bit = mr_pad_next(&down)
+    if bit == MR_NONE then return 0 end
+    if down then return bit | 1 << 40 end
+    return bit
+end
+
+-- What the window does with the pads' changes: over the land the keys, on a page those keys, and a page that changed lets go of what is held.
+proc t_do() in any
+    w = &mr_world
+    var down = false
+    loop
+        bit = mr_pad_next(&down)
+        if bit == MR_NONE then break end
+        code = mr_pad_key_of(bit, mr_page)
+        if code == MR_NONE then continue end
+        if mr_page != MR_PG_PLAY then
+            mr_pad_page_key(w, code, down)
+        elif down then
+            match code
+            case MR_K_ESC then
+                t_used <- t_used | 32
+                mr_page_open(MR_PG_PAUSE)
+            case MR_K_E then t_used <- t_used | 1
+            case MR_K_F then t_used <- t_used | 2
+            case MR_K_R then t_used <- t_used | 4
+            case MR_K_TAB then
+                t_used <- t_used | 8
+                mr_notes_open(mr_note_tab)
+            case MR_K_M then
+                t_used <- t_used | 16
+                mr_notes_open(MR_NO_MAP)
+            else
+            end
+        end
+    end
+    if mr_page != t_had then
+        t_had <- mr_page
+        mr_pad_settle()
+    end
+    if mr_page != MR_PG_PLAY then mr_page_make(w) end
+end
+
+-- Presses and lets go a button of pad 0, the page laid out before and the window's work after each.
+proc t_tap(bit: u64) in any
+    w = &mr_world
+    if mr_page != MR_PG_PLAY then mr_page_make(w) end
+    t_buttons(0, bit)
+    t_do()
+    t_buttons(0, 0)
+    t_do()
+end
+
+-- Lets ticks pass on a page as the window does, the held direction repeating.
+proc t_ticks(n: u64) in any
+    w = &mr_world
+    for i in 0 .. n do
+        if mr_page == MR_PG_PLAY then continue end
+        mr_pad_repeat(MR_DT)
+        t_do()
+        mr_page_step(w, MR_DT)
+    end
+end
+
+-- 1: nothing inside the dead zone, from 0 at its edge to 1 at the end in every direction, and the triggers.
+proc t_dead() -> u64 in any
+    var x = 0.0
+    var y = 0.0
+    m = PAD_AXIS_MAX
+    mr_pad_stick(0, 0, &x, &y)
+    if x != 0.0 or y != 0.0 then return t_fail(1, 1) end
+    mr_pad_stick(m / 5, 0, &x, &y)
+    if x != 0.0 or y != 0.0 then return t_fail(1, 2) end
+    mr_pad_stick(m * 15 / 100, -m * 15 / 100, &x, &y)
+    if x != 0.0 or y != 0.0 then return t_fail(1, 3) end
+    mr_pad_stick(m * 3 / 10, 0, &x, &y)
+    if not t_near(x, ((m * 3 / 10) as f64 / m as f64 - MR_PD_DEAD) / (1.0 - MR_PD_DEAD)) or y != 0.0 then return t_fail(1, 4) end
+    mr_pad_stick(m, 0, &x, &y)
+    if not t_near(x, 1.0) or y != 0.0 then return t_fail(1, 5) end
+    mr_pad_stick(0, -m, &x, &y)
+    if x != 0.0 or not t_near(y, -1.0) then return t_fail(1, 6) end
+    mr_pad_stick(-32768, 0, &x, &y)
+    if not t_near(x, -1.0) then return t_fail(1, 7) end
+    mr_pad_stick(m, m, &x, &y)
+    if not t_near(x * x + y * y, 1.0) or not t_near(x, y) then return t_fail(1, 8) end
+    -- The response grows with the way, from just past the zone's edge.
+    var last = 0.0
+    for k in 23 ..= 100 do
+        mr_pad_stick(m * k as i64 / 100, 0, &x, &y)
+        if x <= last or x > 1.0 then return t_fail(1, 10 + k) end
+        last <- x
+    end
+    if mr_pad_pull(0) != 0.0 or mr_pad_pull(m / 20) != 0.0 or not t_near(mr_pad_pull(m), 1.0) then return t_fail(1, 200) end
+    if not t_near(mr_pad_pull(m / 2), ((m / 2) as f64 / m as f64 - MR_PD_PULL_DEAD) / (1.0 - MR_PD_PULL_DEAD)) then return t_fail(1, 201) end
+    return 0
+end
+
+-- 2: the longer axis presses past MR_PD_PRESS, the direction holds down to MR_PD_FREE and lets go under it.
+proc t_dirs() -> u64 in any
+    if mr_pad_dir_of(0, 0.5, 0.0) != 0 then return t_fail(2, 1) end
+    if mr_pad_dir_of(0, 0.6, 0.0) != PAD_RIGHT then return t_fail(2, 2) end
+    if mr_pad_dir_of(PAD_RIGHT, 0.4, 0.0) != PAD_RIGHT then return t_fail(2, 3) end
+    if mr_pad_dir_of(PAD_RIGHT, 0.3, 0.0) != 0 then return t_fail(2, 4) end
+    if mr_pad_dir_of(0, -0.6, 0.2) != PAD_LEFT then return t_fail(2, 5) end
+    if mr_pad_dir_of(0, 0.6, 0.7) != PAD_DOWN then return t_fail(2, 6) end
+    if mr_pad_dir_of(0, 0.1, -0.9) != PAD_UP then return t_fail(2, 7) end
+    if mr_pad_dir_of(PAD_UP, 0.9, -0.4) != PAD_UP then return t_fail(2, 8) end
+    if mr_pad_dir_of(PAD_UP, 0.9, -0.2) != PAD_RIGHT then return t_fail(2, 9) end
+    if mr_pad_dir_of(PAD_LEFT, 0.0, 0.0) != 0 or mr_pad_dir_of(PAD_DOWN, 0.0, 0.3) != 0 then return t_fail(2, 10) end
+    return 0
+end
+
+-- 3: presses and releases as edges.
+proc t_edges() -> u64 in any
+    t_none()
+    m = PAD_AXIS_MAX
+    -- Cross held as the pad comes counts only after it was let go.
+    if t_buttons(0, PAD_SOUTH) != MR_PD_CAME or t_next() != 0 then return t_fail(3, 1) end
+    if t_buttons(0, 0) != 0 or t_next() != 0 then return t_fail(3, 2) end
+    t_buttons(0, PAD_SOUTH)
+    if t_next() != PAD_SOUTH | 1 << 40 or t_next() != 0 then return t_fail(3, 3) end
+    t_buttons(0, PAD_SOUTH)
+    if t_next() != 0 then return t_fail(3, 4) end
+    t_buttons(0, 0)
+    if t_next() != PAD_SOUTH or t_next() != 0 then return t_fail(3, 5) end
+    -- Two at once come lowest first, a release before a press.
+    t_buttons(0, PAD_SOUTH | PAD_START)
+    if t_next() != PAD_SOUTH | 1 << 40 or t_next() != PAD_START | 1 << 40 then return t_fail(3, 6) end
+    t_buttons(0, PAD_EAST)
+    if t_next() != PAD_SOUTH or t_next() != PAD_START or t_next() != PAD_EAST | 1 << 40 or t_next() != 0 then return t_fail(3, 7) end
+    -- A second pad: what both hold counts once, and lets go when neither holds it.
+    if t_buttons(1, 0) != MR_PD_CAME then return t_fail(3, 8) end
+    t_buttons(1, PAD_EAST | PAD_NORTH)
+    if t_next() != PAD_NORTH | 1 << 40 or t_next() != 0 then return t_fail(3, 9) end
+    t_buttons(0, 0)
+    if t_next() != 0 or not mr_pad_jump() then return t_fail(3, 10) end
+    t_buttons(0, PAD_WEST)
+    if t_next() != PAD_WEST | 1 << 40 then return t_fail(3, 11) end
+    -- A pad that goes lets go of what only it held.
+    if mr_pad_take(1 << 40 | PAD_GONE << 48, 0, 0) != MR_PD_WENT then return t_fail(3, 12) end
+    if t_next() != PAD_EAST or t_next() != PAD_NORTH or t_next() != 0 or mr_pad_jump() then return t_fail(3, 13) end
+    if mr_pad_take(1 << 40 | PAD_GONE << 48, 0, 0) != 0 then return t_fail(3, 14) end
+    -- Words of a fifth pad or of no known kind do nothing.
+    if t_buttons(5, PAD_SOUTH) != 0 or mr_pad_take(PAD_SOUTH, 0, 0) != 0 or mr_pad_take(PAD_SOUTH | 7 << 48, 0, 0) != 0 or t_next() != 0 then return t_fail(3, 15) end
+    -- The left stick presses a direction, holds it and lets go.
+    t_pad(0, PAD_WEST, m * 6 / 10, 0, 0, 0, 0, 0)
+    if t_next() != PAD_RIGHT | 1 << 40 then return t_fail(3, 16) end
+    t_pad(0, PAD_WEST, m * 4 / 10, 0, 0, 0, 0, 0)
+    if t_next() != 0 then return t_fail(3, 17) end
+    t_pad(0, PAD_WEST, m * 2 / 10, m / 10, 0, 0, 0, 0)
+    if t_next() != PAD_RIGHT or t_next() != 0 then return t_fail(3, 18) end
+    -- The d-pad and the stick on the same direction are one press.
+    t_pad(0, PAD_UP, 0, -m, 0, 0, 0, 0)
+    if t_next() != PAD_WEST or t_next() != PAD_UP | 1 << 40 or t_next() != 0 then return t_fail(3, 19) end
+    t_pad(0, 0, 0, -m, 0, 0, 0, 0)
+    if t_next() != 0 then return t_fail(3, 20) end
+    t_none()
+    return 0
+end
+
+-- 4: a direction held on a page waits MR_PD_DELAY, then repeats every MR_PD_EVERY, and stops when it is let go.
+proc t_repeat() -> u64 in any
+    t_none()
+    t_buttons(0, 0)
+    t_buttons(0, PAD_DOWN)
+    if t_next() != PAD_DOWN | 1 << 40 then return t_fail(4, 1) end
+    mr_pad_repeat(MR_PD_DELAY - 0.01)
+    if t_next() != 0 then return t_fail(4, 2) end
+    mr_pad_repeat(0.02)
+    if t_next() != PAD_DOWN | 1 << 40 then return t_fail(4, 3) end
+    mr_pad_repeat(MR_PD_EVERY - 0.02)
+    if t_next() != 0 then return t_fail(4, 4) end
+    mr_pad_repeat(0.03)
+    if t_next() != PAD_DOWN | 1 << 40 then return t_fail(4, 5) end
+    -- A new direction repeats instead, a button does not.
+    t_buttons(0, PAD_DOWN | PAD_LEFT | PAD_SOUTH)
+    if t_next() != PAD_SOUTH | 1 << 40 or t_next() != PAD_LEFT | 1 << 40 then return t_fail(4, 6) end
+    mr_pad_repeat(MR_PD_DELAY + 0.01)
+    if t_next() != PAD_LEFT | 1 << 40 or t_next() != 0 then return t_fail(4, 7) end
+    t_buttons(0, PAD_SOUTH)
+    t_next()
+    t_next()
+    mr_pad_repeat(5.0)
+    if t_next() != 0 then return t_fail(4, 8) end
+    t_none()
+    return 0
+end
+
+-- 5: over the land Cross is E, Square F, Triangle R, Share Tab, the touchpad M and Options Esc, the rest being held; on a page Cross is Enter, Circle and Options Esc, the d-pad the arrows, R1 Tab and L1 the tabs back, Share Esc only on the notebook.
+proc t_keys() -> u64 in any
+    p = MR_PG_PLAY
+    if mr_pad_key_of(PAD_SOUTH, p) != MR_K_E or mr_pad_key_of(PAD_WEST, p) != MR_K_F or mr_pad_key_of(PAD_NORTH, p) != MR_K_R then return t_fail(5, 1) end
+    if mr_pad_key_of(PAD_SELECT, p) != MR_K_TAB or mr_pad_key_of(PAD_TOUCH, p) != MR_K_M or mr_pad_key_of(PAD_START, p) != MR_K_ESC then return t_fail(5, 2) end
+    for k in 0 .. 12 do
+        if mr_pad_key_of(t_held_bits[k], p) != MR_NONE then return t_fail(5, 10 + k) end
+    end
+    for q in MR_PG_LANG ..= MR_PG_FEAST do
+        at = q * 100
+        if mr_pad_key_of(PAD_SOUTH, q) != MR_K_ENTER or mr_pad_key_of(PAD_EAST, q) != MR_K_ESC or mr_pad_key_of(PAD_START, q) != MR_K_ESC then return t_fail(5, at + 1) end
+        if mr_pad_key_of(PAD_UP, q) != MR_K_UP or mr_pad_key_of(PAD_DOWN, q) != MR_K_DOWN or mr_pad_key_of(PAD_LEFT, q) != MR_K_LEFT or mr_pad_key_of(PAD_RIGHT, q) != MR_K_RIGHT then return t_fail(5, at + 2) end
+        if mr_pad_key_of(PAD_R1, q) != MR_K_TAB or mr_pad_key_of(PAD_L1, q) != MR_PD_K_BACK or mr_pad_key_of(PAD_TOUCH, q) != MR_K_M then return t_fail(5, at + 3) end
+        if (mr_pad_key_of(PAD_SELECT, q) == MR_K_ESC) != (q == MR_PG_NOTES) then return t_fail(5, at + 4) end
+        if mr_pad_key_of(PAD_WEST, q) != MR_NONE or mr_pad_key_of(PAD_NORTH, q) != MR_NONE or mr_pad_key_of(PAD_HOME, q) != MR_NONE or mr_pad_key_of(PAD_L3, q) != MR_NONE then return t_fail(5, at + 5) end
+    end
+    return 0
+end
+
+-- 6: going and driving, looking, running, jumping and the fast hours from what the pads hold.
+proc t_held() -> u64 in any
+    t_none()
+    m = PAD_AXIS_MAX
+    t_buttons(0, 0)
+    if mr_pad_ahead() != 0.0 or mr_pad_side() != 0.0 or mr_pad_look(false, 5) != 0.0 or mr_pad_look(true, 5) != 0.0 or mr_pad_run() or mr_pad_jump() or mr_pad_fast() then return t_fail(6, 1) end
+    t_pad(0, 0, m / 8, -m / 8, m / 8, m / 8, m / 20, m / 20)
+    if mr_pad_ahead() != 0.0 or mr_pad_side() != 0.0 or mr_pad_look(false, 5) != 0.0 or mr_pad_look(true, 5) != 0.0 then return t_fail(6, 2) end
+    t_pad(0, 0, 0, -m, 0, 0, 0, 0)
+    if not t_near(mr_pad_ahead(), 1.0) or mr_pad_side() != 0.0 then return t_fail(6, 3) end
+    t_pad(0, 0, m / 2, 0, 0, 0, 0, 0)
+    if mr_pad_ahead() != 0.0 or not t_near(mr_pad_side(), ((m / 2) as f64 / m as f64 - MR_PD_DEAD) / (1.0 - MR_PD_DEAD)) then return t_fail(6, 4) end
+    t_pad(0, 0, -m, m, 0, 0, 0, 0)
+    if mr_pad_ahead() >= -0.7 or mr_pad_side() >= -0.7 then return t_fail(6, 5) end
+    -- The d-pad goes as the arrows do, the triggers ahead and back, a trigger without a value by its button.
+    t_buttons(0, PAD_UP | PAD_RIGHT)
+    if mr_pad_ahead() != 1.0 or mr_pad_side() != 1.0 then return t_fail(6, 6) end
+    t_buttons(0, PAD_DOWN | PAD_LEFT)
+    if mr_pad_ahead() != -1.0 or mr_pad_side() != -1.0 then return t_fail(6, 7) end
+    t_pad(0, 0, 0, 0, 0, 0, 0, m)
+    if not t_near(mr_pad_ahead(), 1.0) then return t_fail(6, 8) end
+    t_pad(0, 0, 0, 0, 0, 0, m, m / 4)
+    if mr_pad_ahead() >= -0.5 then return t_fail(6, 9) end
+    t_pad(0, PAD_R2, 0, 0, 0, 0, 0, 0)
+    if mr_pad_ahead() != 1.0 then return t_fail(6, 10) end
+    t_pad(0, PAD_R2, 0, 0, 0, 0, 0, m / 4)
+    if mr_pad_ahead() >= 0.5 then return t_fail(6, 11) end
+    -- The right stick turns as fast as its square, faster with the mouse set higher, and up is up.
+    full = MR_PD_TURN * MR_DT
+    t_pad(0, 0, 0, 0, m, 0, 0, 0)
+    if not t_near(mr_pad_look(false, 5), full) or mr_pad_look(true, 5) != 0.0 or not t_near(mr_pad_look(false, 10), 2.0 * full) then return t_fail(6, 12) end
+    t_pad(0, 0, 0, 0, -m, 0, 0, 0)
+    if not t_near(mr_pad_look(false, 5), -full) then return t_fail(6, 13) end
+    half = ((m / 2) as f64 / m as f64 - MR_PD_DEAD) / (1.0 - MR_PD_DEAD)
+    t_pad(0, 0, 0, 0, m / 2, 0, 0, 0)
+    if not t_near(mr_pad_look(false, 5), full * half * half) then return t_fail(6, 14) end
+    t_pad(0, 0, 0, 0, 0, -m, 0, 0)
+    if not t_near(mr_pad_look(true, 5), full * MR_PD_TILT) or mr_pad_look(false, 5) != 0.0 then return t_fail(6, 15) end
+    -- R1 runs while held, a press of the left stick until the stick rests.
+    t_buttons(0, PAD_R1)
+    if not mr_pad_run() then return t_fail(6, 16) end
+    t_pad(0, 0, 0, -m, 0, 0, 0, 0)
+    if mr_pad_run() then return t_fail(6, 17) end
+    t_pad(0, PAD_L3, 0, -m, 0, 0, 0, 0)
+    t_pad(0, 0, m / 2, -m, 0, 0, 0, 0)
+    if not mr_pad_run() then return t_fail(6, 18) end
+    t_pad(0, 0, m / 10, 0, 0, 0, 0, 0)
+    if mr_pad_run() then return t_fail(6, 19) end
+    t_pad(0, 0, 0, -m, 0, 0, 0, 0)
+    if mr_pad_run() then return t_fail(6, 20) end
+    t_buttons(0, PAD_EAST | PAD_L1)
+    if not mr_pad_jump() or not mr_pad_fast() or mr_pad_run() then return t_fail(6, 21) end
+    -- A pad that goes stops at once.
+    t_pad(0, PAD_EAST, 0, -m, m, 0, 0, 0)
+    mr_pad_take(PAD_GONE << 48, 0, 0)
+    if mr_pad_ahead() != 0.0 or mr_pad_look(false, 5) != 0.0 or mr_pad_jump() then return t_fail(6, 22) end
+    t_none()
+    return 0
+end
+
+-- 7: what is held as a page opens counts again only once it was let go, and the window behind another lets go of everything.
+proc t_settle() -> u64 in any
+    t_none()
+    m = PAD_AXIS_MAX
+    t_buttons(0, 0)
+    t_pad(0, PAD_EAST | PAD_SOUTH, 0, -m, 0, 0, 0, 0)
+    t_next()
+    t_next()
+    t_next()
+    mr_pad_settle()
+    if mr_pad_jump() or t_next() != 0 then return t_fail(7, 1) end
+    if not t_near(mr_pad_ahead(), 1.0) then return t_fail(7, 2) end
+    t_pad(0, PAD_EAST | PAD_SOUTH | PAD_WEST, 0, -m, 0, 0, 0, 0)
+    if t_next() != PAD_WEST | 1 << 40 or t_next() != 0 then return t_fail(7, 3) end
+    t_pad(0, PAD_EAST | PAD_WEST, 0, 0, 0, 0, 0, 0)
+    t_pad(0, PAD_EAST | PAD_WEST | PAD_SOUTH, 0, -m, 0, 0, 0, 0)
+    if t_next() != PAD_SOUTH | 1 << 40 or t_next() != PAD_UP | 1 << 40 or t_next() != 0 or mr_pad_jump() then return t_fail(7, 4) end
+    -- Behind another window: everything is let go, and what comes with the window on top again counts as it stands.
+    t_buttons(0, PAD_LEFT | PAD_EAST)
+    t_buttons(0, PAD_LEFT)
+    t_buttons(0, PAD_LEFT | PAD_EAST)
+    while t_next() != 0 do end
+    mr_pad_forget()
+    if t_next() != PAD_EAST or t_next() != PAD_LEFT or t_next() != 0 or mr_pad_side() != 0.0 then return t_fail(7, 5) end
+    if t_pad(0, PAD_LEFT, -m, 0, 0, 0, 0, 0) != 0 or t_next() != 0 or mr_pad_side() != -1.0 then return t_fail(7, 6) end
+    t_pad(0, 0, 0, 0, 0, 0, 0, 0)
+    t_buttons(0, PAD_LEFT)
+    if t_next() != PAD_LEFT | 1 << 40 then return t_fail(7, 7) end
+    t_none()
+    return 0
+end
+
+-- 8: everything the pages ask for with the pad alone.
+proc t_alone() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    mr_write_on(&t_px[0], 1024, 640)
+    mr_show <- false
+    t_buttons(0, 0)
+    -- From the title over the first free place to the name page, a name picked with the d-pad, and Cross begins.
+    mr_stay_on <- false
+    for k in 0 .. MR_SLOTS do mr_slot_at[k].kept <- MR_SV_NONE end
+    mr_page_open(MR_PG_TITLE)
+    t_had <- MR_PG_TITLE
+    mr_page_make(w)
+    t_ticks(20)
+    if not mr_picked(MR_A_SLOT, 0) then return t_fail(8, 1) end
+    t_tap(PAD_SOUTH)
+    if mr_page != MR_PG_NAME or mr_typed_n != 0 then return t_fail(8, 2) end
+    t_ticks(20)
+    t_tap(PAD_RIGHT)
+    if not mr_picked(MR_A_NAME, 1) or mr_typed_n != mr_word_len(MR_W_NAME_2) then return t_fail(8, 3) end
+    t_tap(PAD_SOUTH)
+    if mr_wish != MR_WI_NEW or mr_wish_arg != 0 then return t_fail(8, 4) end
+    mr_wish <- MR_WI_NONE
+    -- Cross without a name takes the one picked, the next begins.
+    mr_name_open(2, false)
+    t_do()
+    t_ticks(20)
+    t_tap(PAD_SOUTH)
+    if mr_typed_n != mr_word_len(MR_W_NAME_1) or mr_wish != MR_WI_NONE then return t_fail(8, 5) end
+    t_tap(PAD_SOUTH)
+    if mr_wish != MR_WI_NEW or mr_wish_arg != 2 then return t_fail(8, 6) end
+    mr_wish <- MR_WI_NONE
+    -- The settings: right raises the music, held it goes on to the top, down goes to the next row.
+    mr_page_back <- MR_PG_TITLE
+    mr_page_open(MR_PG_SETTINGS)
+    t_do()
+    t_ticks(20)
+    if not mr_picked(MR_A_SET, MR_SE_VOLUME) then return t_fail(8, 7) end
+    mr_prefs.music <- 3
+    t_tap(PAD_RIGHT)
+    if mr_prefs.music != 4 then return t_fail(8, 8) end
+    t_buttons(0, PAD_RIGHT)
+    t_do()
+    t_ticks(120)
+    t_buttons(0, 0)
+    t_do()
+    if mr_prefs.music != MR_VOL_MAX then return t_fail(8, 9) end
+    t_tap(PAD_DOWN)
+    if not mr_picked(MR_A_SET, MR_SE_EFFECTS) then return t_fail(8, 10) end
+    t_tap(PAD_EAST)
+    if mr_page != MR_PG_TITLE then return t_fail(8, 11) end
+    mr_prefs_default(&mr_prefs)
+    mr_prefs_new <- false
+    -- Circle, Options and Share on the notebook lead back from every page to the land or to the title.
+    for stay in 0 .. 2 do
+        for p in MR_PG_LANG ..= MR_PG_FEAST do
+            if stay == 0 and p >= MR_PG_PAUSE then continue end
+            if stay == 1 and p < MR_PG_PAUSE then continue end
+            for b in 0 .. 3 do
+                mr_stay_on <- stay == 1
+                mr_page_back <- MR_PG_TITLE
+                mr_page_open(p)
+                t_do()
+                var bit = PAD_EAST
+                if b == 1 then bit <- PAD_START end
+                if b == 2 then
+                    if p != MR_PG_NOTES then continue end
+                    bit <- PAD_SELECT
+                end
+                for k in 0 .. 5 do
+                    if mr_page == MR_PG_PLAY or mr_page == MR_PG_TITLE or mr_page == MR_PG_LANG then break end
+                    t_tap(bit)
+                end
+                if stay == 1 and mr_page != MR_PG_PLAY then return t_fail(8, 100 + p * 10 + b) end
+                if stay == 0 and mr_page != MR_PG_TITLE and mr_page != MR_PG_LANG then return t_fail(8, 300 + p * 10 + b) end
+            end
+        end
+    end
+    mr_feast_card <- 0
+    -- Over the land: Share opens the notebook, R1 and L1 turn its tabs both ways, the touchpad goes to the map and closes it.
+    mr_stay_on <- true
+    mr_page_open(MR_PG_PLAY)
+    t_do()
+    t_used <- 0
+    mr_note_tab <- MR_NO_JOBS
+    t_tap(PAD_SELECT)
+    if mr_page != MR_PG_NOTES or mr_note_tab != MR_NO_JOBS or t_used != 8 then return t_fail(8, 12) end
+    t_tap(PAD_R1)
+    if mr_note_tab != MR_NO_GOODS then return t_fail(8, 13) end
+    t_tap(PAD_L1)
+    t_tap(PAD_L1)
+    if mr_note_tab != MR_NO_MAP then return t_fail(8, 14) end
+    t_tap(PAD_L1)
+    if mr_note_tab != MR_NO_SEEN then return t_fail(8, 15) end
+    t_tap(PAD_TOUCH)
+    if mr_page != MR_PG_NOTES or mr_note_tab != MR_NO_MAP then return t_fail(8, 16) end
+    t_tap(PAD_TOUCH)
+    if mr_page != MR_PG_PLAY then return t_fail(8, 17) end
+    t_tap(PAD_TOUCH)
+    if mr_page != MR_PG_NOTES or mr_note_tab != MR_NO_MAP or t_used != 24 then return t_fail(8, 18) end
+    t_tap(PAD_EAST)
+    -- The other keys over the land, and Options the menu, which Options closes again.
+    t_tap(PAD_SOUTH)
+    t_tap(PAD_WEST)
+    t_tap(PAD_NORTH)
+    if t_used != 31 or mr_page != MR_PG_PLAY then return t_fail(8, 19) end
+    t_tap(PAD_START)
+    if mr_page != MR_PG_PAUSE or t_used != 63 then return t_fail(8, 20) end
+    t_tap(PAD_START)
+    if mr_page != MR_PG_PLAY then return t_fail(8, 21) end
+    -- The lab: L1 and R1 turn its tabs, the d-pad held slides the lens and lets go of it.
+    mr_lab_open(w)
+    t_do()
+    mr_lab_tab <- MR_LB_LENS
+    mr_probe_begin(1, 4)
+    mr_page_make(w)
+    t_buttons(0, PAD_LEFT)
+    t_do()
+    if not mr_lens_left or mr_lens_right then return t_fail(8, 22) end
+    t_buttons(0, PAD_RIGHT)
+    t_do()
+    if mr_lens_left or not mr_lens_right then return t_fail(8, 23) end
+    t_buttons(0, 0)
+    t_do()
+    if mr_lens_left or mr_lens_right then return t_fail(8, 24) end
+    t_tap(PAD_R1)
+    if mr_lab_tab != MR_LB_OVEN then return t_fail(8, 25) end
+    t_tap(PAD_L1)
+    t_tap(PAD_L1)
+    if mr_lab_tab != MR_LB_SHELF then return t_fail(8, 26) end
+    t_tap(PAD_EAST)
+    if mr_page != MR_PG_PLAY then return t_fail(8, 27) end
+    -- The morning's card goes with Cross.
+    mr_page_open(MR_PG_MORNING)
+    t_do()
+    t_ticks(20)
+    t_tap(PAD_SOUTH)
+    if mr_page != MR_PG_PLAY then return t_fail(8, 28) end
+    mr_probe.on <- false
+    t_none()
+    return 0
+end
+
+-- 9: the keys page names the pad's buttons on every window in both languages without a text cut short, the notebook's line says how the pad turns its pages, and with a pad no hint asks to click.
+proc t_names() -> u64 in any
+    w = &mr_world
+    t_enter(4)
+    mr_show <- false
+    mr_pad_on <- true
+    for lang in 0 .. 2 do
+        mr_lang <- lang
+        for i in 0 .. T_WINDOWS do
+            mr_write_on(&t_px[0], t_ws[i], t_hs[i])
+            for touch in 0 .. 2 do
+                mr_touch_on <- touch == 1
+                mr_page_open(MR_PG_KEYS)
+                mr_tight <- 0
+                mr_page_make(w)
+                if mr_tight != 0 then return t_fail(9, lang * 100 + i * 2 + touch) end
+            end
+        end
+    end
+    mr_touch_on <- false
+    mr_lang <- MR_ENGLISH
+    for k in MR_W_PAD .. MR_WORDS do
+        if mr_word_len(k) == 0 then return t_fail(9, 300 + k - MR_W_PAD) end
+    end
+    if mr_word_len(MR_W_PRESS_PAD) > MR_HELP_LETTERS then return t_fail(9, 400) end
+    mr_lang <- MR_GERMAN
+    if mr_word_len(MR_W_PRESS_PAD) > MR_HELP_LETTERS then return t_fail(9, 401) end
+    mr_lang <- MR_ENGLISH
+    -- Out in the land with nothing near, only a player without mouse and pad is asked to click.
+    mr_page_open(MR_PG_PLAY)
+    mr_mouse_on <- false
+    mr_rv.coming <- false
+    mr_mode <- MR_M_FOOT
+    mr_rover_place(w, w.base_x - 20.0, w.base_z - 20.0, 0.0)
+    mr_walker_place(w, w.base_x, w.base_z - 8.0, 0.0)
+    mr_eye_place(w, 0.0)
+    mr_pad_on <- false
+    if mr_hint(w) != MR_W_HINT_CLICK then return t_fail(9, 500) end
+    mr_pad_on <- true
+    if mr_hint(w) == MR_W_HINT_CLICK then return t_fail(9, 501) end
+    mr_pad_on <- false
+    return 0
+end
+
+proc kmain(u: u64) -> u64 in boot
+    mr_words_init()
+    mr_prefs_default(&mr_prefs)
+    var e = t_dead()
+    if e == 0 then e <- t_dirs() end
+    if e == 0 then e <- t_edges() end
+    if e == 0 then e <- t_repeat() end
+    if e == 0 then e <- t_keys() end
+    if e == 0 then e <- t_held() end
+    if e == 0 then e <- t_settle() end
+    if e == 0 then e <- t_alone() end
+    if e == 0 then e <- t_names() end
+    return e
+end

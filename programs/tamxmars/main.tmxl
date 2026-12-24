@@ -1,10 +1,11 @@
--- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes, opens, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, M shows the map, Tab the notebook, Esc the menu, F11 switches the full screen, and T held down lets the hours fly; on a phone the left half walks, the right half looks and buttons stand for the keys. The start words: bench measures the picture without a window into the log, with a number the farther regions and the caves, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved ones.
+-- TamX Mars: a quiet expedition on foot and with a rover through a Mars basin that grows from one number; start /programs/tamxmars from a desktop session or its icon. WASD or the arrows go, the mouse looks about, Shift runs, Space jumps, E takes, opens, gets in and out and sleeps at the dome's door, F sends the scanner's pulse, R calls the rover, M shows the map, Tab the notebook, Esc the menu, F11 switches the full screen, and T held down lets the hours fly; on a phone the left half walks, the right half looks and buttons stand for the keys; with a gamepad the left stick goes, the right stick looks, Cross does what E does and Options opens the menu. The start words: bench measures the picture without a window into the log, with a number the farther regions and the caves, blind lets a simple bot play three Mars days into the log, seed <n> visits world n without touching the saved ones.
 
 use "/lib/sys.tmxl"
 use "/lib/ui/ui.tmxl"
 use "/lib/ui/keys.tmxl"
 use "act.tmxl"
 use "touch.tmxl"
+use "pad.tmxl"
 use "bot.tmxl"
 
 const MR_START_W: u64 = 1024
@@ -266,6 +267,7 @@ proc mr_page_follow() in any
     mr_page_had <- mr_page
     mr_keys_clear()
     mr_fingers_clear()
+    mr_pad_settle()
     mr_take_mouse(mr_page == MR_PG_PLAY and mr_stay_on and not mr_touch_on)
     want = mr_page == MR_PG_NAME
     if want != mr_letters then
@@ -500,6 +502,7 @@ end
 proc mr_on_key(code: u64, down: bool) in any
     fresh = down and not mr_keys[code & 511]
     mr_keys[code & 511] <- down
+    if fresh then mr_pad_on <- false end
     if fresh and code == MR_K_F11 then
         mr_full_chosen <- true
         if sys_fullscreen_toggle() then sys_print("tamxmars: full screen on\n") else sys_print("tamxmars: full screen off\n") end
@@ -509,7 +512,12 @@ proc mr_on_key(code: u64, down: bool) in any
         if fresh or not down then mr_page_key(&mr_world, code, down) end
         return
     end
-    if not fresh or mr_sleep_t > 0.0 then return end
+    if fresh then mr_play_key(code) end
+end
+
+-- A key pressed over the land, from the keyboard or a pad: Esc the menu, E uses, R calls, F scans, M the map, Tab the notebook.
+proc mr_play_key(code: u64) in any
+    if mr_sleep_t > 0.0 then return end
     match code
     case MR_K_ESC then mr_pause()
     case MR_K_E then mr_use_key <- true
@@ -536,9 +544,7 @@ proc mr_letter_key() in any
     case UI_KEY_CHAR then
         if not k.ctrl then mr_name_letter(k.ch) end
     case UI_KEY_BACKSPACE then mr_name_letter(8)
-    case UI_KEY_ENTER then
-        if mr_page_t < MR_PAGE_WAIT then return end
-        if mr_typed_n > 0 then mr_act(&mr_world, MR_A_BEGIN, 0, true) else mr_field_press(&mr_world, mr_field_picked(), true) end
+    case UI_KEY_ENTER then mr_name_enter(&mr_world)
     case UI_KEY_ESC then mr_page_key(&mr_world, MR_K_ESC, true)
     case UI_KEY_UP then mr_page_key(&mr_world, MR_K_UP, true)
     case UI_KEY_DOWN then mr_page_key(&mr_world, MR_K_DOWN, true)
@@ -551,6 +557,7 @@ end
 
 -- A press of the pointer: what stands under it on a page, or the wish to look about.
 proc mr_press(x: u64, y: u64) in any
+    mr_pad_on <- false
     if mr_page == MR_PG_PLAY then
         if not mr_touch_on then mr_take_mouse(true) end
         return
@@ -565,6 +572,7 @@ proc mr_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
         mr_take_mouse(false)
         sys_print("tamxmars: fingers\n")
     end
+    mr_pad_on <- false
     if phase == TOUCH_DOWN and not mr_full_chosen then
         mr_full_chosen <- true
         if sys_fullscreen(true) then
@@ -588,6 +596,31 @@ proc mr_on_touch(n: u64, phase: u64, x: i64, y: i64) in any
         mr_page_sound()
     case MR_B_MENU then mr_pause()
     else
+    end
+end
+
+-- An event of a gamepad: its state is taken, a pad that comes or goes is logged, and what it pressed and let go is done.
+proc mr_on_pad(a: u64, b: u64, c: u64) in any
+    told = mr_pad_take(a, b, c)
+    if told == MR_PD_CAME then mr_log("tamxmars: pad came ", (a >> 40) & 0xFF) end
+    if told == MR_PD_WENT then mr_log("tamxmars: pad went ", (a >> 40) & 0xFF) end
+    if told != 0 then sys_print("\n") end
+    mr_pad_do()
+end
+
+-- Does what the pads pressed and let go since the last look: over the land the keys they stand for, on a page those keys down and up.
+proc mr_pad_do() in any
+    var down = false
+    loop
+        bit = mr_pad_next(&down)
+        if bit == MR_NONE then return end
+        code = mr_pad_key_of(bit, mr_page)
+        if code == MR_NONE then continue end
+        if mr_page != MR_PG_PLAY then
+            mr_pad_page_key(&mr_world, code, down)
+        elif down then
+            mr_play_key(code)
+        end
     end
 end
 
@@ -637,6 +670,8 @@ proc mr_event_take() -> bool in any
             mr_keys_clear()
             mr_fingers_clear()
             mr_page_release()
+            mr_pad_forget()
+            mr_pad_do()
             if mr_page == MR_PG_PLAY and mr_stay_on and mr_sleep_t <= 0.0 then mr_pause() end
         end
     case EV_KEYCODE then mr_on_key(e.a, e.b != 0)
@@ -650,6 +685,7 @@ proc mr_event_take() -> bool in any
     case EV_DOWN then mr_press(e.a, e.b)
     case EV_UP then mr_page_release()
     case EV_TOUCH then mr_on_touch(e.a & 0xFF, (e.a >> 8) & 0xFF, e.b as i64, e.c as i64)
+    case EV_PAD then mr_on_pad(e.a, e.b, e.c)
     else
     end
     return true
@@ -802,18 +838,18 @@ proc mr_key(code: u64) -> f64 in any
     return 0.0
 end
 
--- The player's wishes for a tick from the keys and the mouse's travel since the last.
+-- The player's wishes for a tick from the keys, the mouse's travel since the last, the fingers and the pads.
 proc mr_wishes() in any
     i = &mr_in
-    i.ahead <- mr_clampf(mr_key(MR_K_W) + mr_key(MR_K_UP) - mr_key(MR_K_S) - mr_key(MR_K_DOWN) + mr_fg_ahead, -1.0, 1.0)
-    i.side <- mr_clampf(mr_key(MR_K_D) + mr_key(MR_K_RIGHT) - mr_key(MR_K_A) - mr_key(MR_K_LEFT) + mr_fg_side, -1.0, 1.0)
-    i.run <- mr_keys[MR_K_SHIFT] or mr_keys[MR_K_SHIFT_R] or mr_fg_run
-    i.jump <- mr_keys[MR_K_SPACE] or mr_fg_jump != MR_NO_FINGER
+    i.ahead <- mr_clampf(mr_key(MR_K_W) + mr_key(MR_K_UP) - mr_key(MR_K_S) - mr_key(MR_K_DOWN) + mr_fg_ahead + mr_pad_ahead(), -1.0, 1.0)
+    i.side <- mr_clampf(mr_key(MR_K_D) + mr_key(MR_K_RIGHT) - mr_key(MR_K_A) - mr_key(MR_K_LEFT) + mr_fg_side + mr_pad_side(), -1.0, 1.0)
+    i.run <- mr_keys[MR_K_SHIFT] or mr_keys[MR_K_SHIFT_R] or mr_fg_run or mr_pad_run()
+    i.jump <- mr_keys[MR_K_SPACE] or mr_fg_jump != MR_NO_FINGER or mr_pad_jump()
     i.use_it <- mr_use_key
     i.call <- mr_call_key
     k = mr_prefs.mouse as f64 * 0.0006
-    i.look_x <- mr_mdx as f64 * k + mr_fg_turn_x
-    i.look_y <- -(mr_mdy as f64) * k + mr_fg_turn_y
+    i.look_x <- mr_mdx as f64 * k + mr_fg_turn_x + mr_pad_look(false, mr_prefs.mouse)
+    i.look_y <- -(mr_mdy as f64) * k + mr_fg_turn_y + mr_pad_look(true, mr_prefs.mouse)
     mr_fg_turn_x <- 0.0
     mr_fg_turn_y <- 0.0
     mr_use_key <- false
@@ -967,6 +1003,11 @@ end
 -- One tick of the game: the movement while one plays, the circling camera behind the title, and a still picture behind a page.
 proc mr_tick() in any
     mr_sway += MR_DT
+    -- A direction held on a page goes on choosing.
+    if mr_page != MR_PG_PLAY then
+        mr_pad_repeat(MR_DT)
+        mr_pad_do()
+    end
     for i in 0 .. MR_POSE do mr_old_pose[i] <- mr_new_pose[i] end
     if not mr_stay_on then
         mr_page_step(&mr_world, MR_DT)
@@ -991,7 +1032,7 @@ proc mr_tick() in any
     mr_light <- mr_toward(mr_light, 1.0, 0.8 * MR_DT)
     mr_played += MR_DT
     var pace = 1.0
-    if mr_keys[MR_K_T] then pace <- 45.0 end
+    if mr_keys[MR_K_T] or mr_pad_fast() then pace <- 45.0 end
     mr_time_step(MR_DT, pace)
     mr_ev_n <- 0
     if mr_scan_key then mr_scan_here(&mr_world) end
@@ -1336,6 +1377,7 @@ proc mr_open() -> u64 in any
         return 3
     end
     sys_touch_raw(true)
+    if sys_pad(true) then sys_print("tamxmars: pads on\n") end
     return 0
 end
 
